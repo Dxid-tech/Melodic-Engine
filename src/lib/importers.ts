@@ -144,38 +144,65 @@ function detectCsvDelimiter(headerLine: string): string {
   return ',';
 }
 
-function splitCsvRow(line: string, delimiter: string): string[] {
-  const out: string[] = [];
-  let cur = '';
-  let inQuotes = false;
-  for (let i = 0; i < line.length; i++) {
-    const c = line[i];
-    if (c === '"') {
-      if (inQuotes && line[i + 1] === '"') {
-        cur += '"';
-        i++;
-        continue;
+function detectCsvContentDelimiter(content: string): string {
+  const firstRecordEnd = (() => {
+    let inQuotes = false;
+    for (let i = 0; i < content.length; i++) {
+      if (content[i] === '"') {
+        if (inQuotes && content[i + 1] === '"') {
+          i++;
+        } else {
+          inQuotes = !inQuotes;
+        }
+      } else if (!inQuotes && (content[i] === '\n' || content[i] === '\r')) {
+        return i;
       }
-      inQuotes = !inQuotes;
-      continue;
     }
-    if (c === delimiter && !inQuotes) {
-      out.push(cur.trim());
-      cur = '';
-      continue;
+    return content.length;
+  })();
+  return detectCsvDelimiter(content.slice(0, firstRecordEnd));
+}
+
+function parseCsvRows(content: string): string[][] {
+  const delimiter = detectCsvContentDelimiter(content);
+  const rows: string[][] = [];
+  let row: string[] = [];
+  let field = '';
+  let inQuotes = false;
+
+  for (let i = 0; i < content.length; i++) {
+    const char = content[i];
+    if (char === '"') {
+      if (inQuotes && content[i + 1] === '"') {
+        field += '"';
+        i++;
+      } else {
+        inQuotes = !inQuotes;
+      }
+    } else if (char === delimiter && !inQuotes) {
+      row.push(field.trim());
+      field = '';
+    } else if ((char === '\n' || char === '\r') && !inQuotes) {
+      row.push(field.trim());
+      if (row.some((cell) => cell)) rows.push(row);
+      row = [];
+      field = '';
+      if (char === '\r' && content[i + 1] === '\n') i++;
+    } else {
+      field += char;
     }
-    cur += c;
   }
-  out.push(cur.trim());
-  return out;
+
+  row.push(field.trim());
+  if (row.some((cell) => cell)) rows.push(row);
+  return rows;
 }
 
 export function isArtistOnlyCsv(content: string): boolean {
   const clean = stripBom(content);
-  const lines = clean.split(/\r?\n/).filter((l) => l.trim());
-  if (!lines.length) return false;
-  const delim = detectCsvDelimiter(lines[0]);
-  const cols = splitCsvRow(lines[0], delim).map((c) => c.toLowerCase().trim());
+  const rows = parseCsvRows(clean);
+  if (!rows.length) return false;
+  const cols = rows[0].map((c) => c.toLowerCase().trim());
 
   const hasArtistHeader = cols.some((c) =>
     /^(artist|artista|artists|artistas|artist name|artist name\(s\)|nombre|name|cantante|band|banda)$/.test(c)
@@ -186,8 +213,8 @@ export function isArtistOnlyCsv(content: string): boolean {
 
   if (hasArtistHeader && !hasTrackHeader) return true;
   // Single column without URLs = list of artists
-  if (cols.length === 1 && !/https?:\/\/|[\w-]{11}/i.test(lines[0])) {
-    const sample = lines.slice(0, 5).join('\n');
+  if (cols.length === 1 && !/https?:\/\/|[\w-]{11}/i.test(rows[0][0])) {
+    const sample = rows.slice(0, 5).flat().join('\n');
     if (!/https?:\/\//i.test(sample)) return true;
   }
   return false;
@@ -197,11 +224,10 @@ export function parseArtistsCsvContent(
   content: string
 ): Array<{ name: string; genre?: string; cover?: string }> {
   const clean = stripBom(content);
-  const lines = clean.split(/\r?\n/).filter((l) => l.trim());
-  if (!lines.length) return [];
+  const rows = parseCsvRows(clean);
+  if (!rows.length) return [];
 
-  const delim = detectCsvDelimiter(lines[0]);
-  const firstCols = splitCsvRow(lines[0], delim).map((c) => c.toLowerCase().trim());
+  const firstCols = rows[0].map((c) => c.toLowerCase().trim());
 
   const findCol = (patterns: RegExp[]): number =>
     firstCols.findIndex((c) => patterns.some((rx) => rx.test(c)));
@@ -224,14 +250,14 @@ export function parseArtistsCsvContent(
   const seen = new Set<string>();
   const artists: Array<{ name: string; genre?: string; cover?: string }> = [];
 
-  for (let i = start; i < lines.length; i++) {
-    const cols = splitCsvRow(lines[i], delim);
+  for (let i = start; i < rows.length; i++) {
+    const cols = rows[i];
     const rawName = String(cols[artistIdx] || '').trim();
     if (!rawName) continue;
 
     // Handle multi-artist Spotify CSV fields separated by semicolons/pipes if any
     const subNames =
-      delim === ',' && rawName.includes(';')
+      detectCsvContentDelimiter(clean) === ',' && rawName.includes(';')
         ? rawName.split(';').map((x) => x.trim()).filter(Boolean)
         : [rawName];
 
@@ -251,11 +277,10 @@ export function parseArtistsCsvContent(
 
 export function parseCsvContent(content: string): Track[] {
   const clean = stripBom(content);
-  const lines = clean.split(/\r?\n/).filter((l) => l.trim());
-  if (!lines.length) return [];
-  const delim = detectCsvDelimiter(lines[0]);
-  const firstCols = splitCsvRow(lines[0], delim).map((c) => c.toLowerCase().trim());
-  const headerJoined = lines[0].toLowerCase();
+  const rows = parseCsvRows(clean);
+  if (!rows.length) return [];
+  const firstCols = rows[0].map((c) => c.toLowerCase().trim());
+  const headerJoined = rows[0].join(',').toLowerCase();
   const hasHeader =
     headerJoined.includes('title') ||
     headerJoined.includes('titulo') ||
@@ -284,8 +309,8 @@ export function parseCsvContent(content: string): Track[] {
 
   const tracks: Track[] = [];
 
-  for (let i = start; i < lines.length; i++) {
-    const cols = splitCsvRow(lines[i], delim);
+  for (let i = start; i < rows.length; i++) {
+    const cols = rows[i];
     const title = (titleCol >= 0 ? cols[titleCol] : cols[0])?.trim() || '';
     const artist = (artistCol >= 0 ? cols[artistCol] : cols[1])?.trim() || 'Unknown';
     const rawYt = (ytCol >= 0 ? cols[ytCol] : '')?.trim() || '';

@@ -1087,9 +1087,9 @@ async function startServer() {
       timedOut = true;
       controller.abort();
     }, 8000);
-    req.on('close', () => {
+    res.on('close', () => {
       clearTimeout(connectTimer);
-      controller.abort();
+      if (!res.writableEnded) controller.abort();
     });
 
     try {
