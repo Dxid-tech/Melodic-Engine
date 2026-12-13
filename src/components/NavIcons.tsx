@@ -1,0 +1,82 @@
+import React from 'react';
+
+interface NavIconProps {
+  active?: boolean;
+  className?: string;
+}
+
+export const HomeNavIcon: React.FC<NavIconProps> = ({ active, className = 'w-6 h-6' }) => (
+  <svg viewBox="0 0 24 24" fill="none" className={className} aria-hidden="true">
+    {active ? (
+      <>
+        <path
+          d="M4.5 9.8C4.5 9.05 4.86 8.35 5.47 7.91L10.72 4.13C11.48 3.58 12.52 3.58 13.28 4.13L18.53 7.91C19.14 8.35 19.5 9.05 19.5 9.8V17.6C19.5 19.04 18.34 20.2 16.9 20.2H7.1C5.66 20.2 4.5 19.04 4.5 17.6V9.8Z"
+          fill="currentColor"
+        />
+        <rect x="9.5" y="15.2" width="5" height="1.8" rx="0.9" fill="#161618" />
+      </>
+    ) : (
+      <path
+        d="M4.75 9.9C4.75 9.18 5.1 8.51 5.68 8.09L10.78 4.41C11.51 3.88 12.49 3.88 13.22 4.41L18.32 8.09C18.9 8.51 19.25 9.18 19.25 9.9V17.4C19.25 18.78 18.13 19.9 16.75 19.9H7.25C5.87 19.9 4.75 18.78 4.75 17.4V9.9Z"
+        stroke="currentColor"
+        strokeWidth="1.8"
+        strokeLinejoin="round"
+      />
+    )}
+  </svg>
+);
+
+export const LibraryFolderIcon: React.FC<NavIconProps> = ({ active, className = 'w-6 h-6' }) => (
+  <svg viewBox="0 0 24 24" fill="none" className={className} aria-hidden="true">
+    <path
+      d="M4.5 7.5C4.5 6.12 5.62 5 7 5H9.6C10.22 5 10.82 5.25 11.26 5.69L12.31 6.74C12.75 7.18 13.35 7.43 13.97 7.43H17C18.38 7.43 19.5 8.55 19.5 9.93V16.5C19.5 17.88 18.38 19 17 19H7C5.62 19 4.5 17.88 4.5 16.5V7.5Z"
+      fill={active ? 'currentColor' : 'none'}
+      stroke="currentColor"
+      strokeWidth="1.8"
+      strokeLinejoin="round"
+    />
+    <path
+      d="M4.5 10.2H19.5"
+      stroke={active ? '#161618' : 'currentColor'}
+      strokeWidth="1.6"
+      strokeLinecap="round"
+    />
+  </svg>
+);
+
+export const SearchNavIcon: React.FC<NavIconProps> = ({ active, className = 'w-6 h-6' }) => (
+  <svg viewBox="0 0 24 24" fill="none" className={className} aria-hidden="true">
+    <circle
+      cx="11"
+      cy="11"
+      r="6.25"
+      stroke="currentColor"
+      strokeWidth={active ? '2.2' : '1.8'}
+    />
+    <path
+      d="M15.8 15.8L19.5 19.5"
+      stroke="currentColor"
+      strokeWidth={active ? '2.2' : '1.8'}
+      strokeLinecap="round"
+    />
+  </svg>
+);
+
+export const SettingsHexIcon: React.FC<NavIconProps> = ({ active, className = 'w-6 h-6' }) => (
+  <svg viewBox="0 0 24 24" fill="none" className={className} aria-hidden="true">
+    <path
+      d="M10.75 4.42C11.52 3.98 12.48 3.98 13.25 4.42L17.65 6.96C18.42 7.41 18.9 8.23 18.9 9.13V14.21C18.9 15.11 18.42 15.93 17.65 16.38L13.25 18.92C12.48 19.36 11.52 19.36 10.75 18.92L6.35 16.38C5.58 15.93 5.1 15.11 5.1 14.21V9.13C5.1 8.23 5.58 7.41 6.35 6.96L10.75 4.42Z"
+      fill={active ? 'currentColor' : 'none'}
+      stroke="currentColor"
+      strokeWidth="1.8"
+      strokeLinejoin="round"
+    />
+    <circle
+      cx="12"
+      cy="11.67"
+      r="2.6"
+      stroke={active ? '#161618' : 'currentColor'}
+      strokeWidth="1.8"
+    />
+  </svg>
+);

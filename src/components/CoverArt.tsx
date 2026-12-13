@@ -1,0 +1,84 @@
+import React, { useEffect, useMemo, useState } from 'react';
+import { Disc3 } from 'lucide-react';
+import { extractYouTubeId, getYouTubeCoverCandidates, resolveTrackCover, upgradeCoverUrl } from '../lib/importers';
+import type { Track } from '../types';
+
+interface CoverArtProps {
+  track?: Partial<Track> | null;
+  src?: string;
+  alt?: string;
+  className?: string;
+  rounded?: string;
+}
+
+export const CoverArt: React.FC<CoverArtProps> = ({
+  track,
+  src,
+  alt = 'Album cover',
+  className = 'w-12 h-12',
+  rounded = 'rounded-xl',
+}) => {
+  const ytId = useMemo(
+    () => track?.youtubeId || extractYouTubeId(track?.src || '') || null,
+    [track?.youtubeId, track?.src]
+  );
+
+  const candidates = useMemo(() => {
+    const primary = src ? upgradeCoverUrl(src) : resolveTrackCover(track);
+    const list: string[] = [];
+    if (primary) list.push(primary);
+    if (ytId) {
+      for (const c of getYouTubeCoverCandidates(ytId)) {
+        if (!list.includes(c)) list.push(c);
+      }
+    }
+    return list;
+  }, [src, track, ytId]);
+
+  const [candidateIdx, setCandidateIdx] = useState(0);
+  const [failed, setFailed] = useState(false);
+
+  useEffect(() => {
+    setCandidateIdx(0);
+    setFailed(false);
+  }, [candidates.join('|')]);
+
+  const imgSrc = candidates[candidateIdx] || '';
+
+  const tryNextCandidate = () => {
+    if (candidateIdx + 1 < candidates.length) {
+      setCandidateIdx((i) => i + 1);
+    } else {
+      setFailed(true);
+    }
+  };
+
+  if (failed || !imgSrc) {
+    return (
+      <div
+        className={`${className} ${rounded} bg-gradient-to-br from-zinc-800 via-zinc-900 to-black border border-white/10 flex items-center justify-center shrink-0 overflow-hidden`}
+        aria-label={alt}
+      >
+        <Disc3 className="w-1/2 h-1/2 text-zinc-500" />
+      </div>
+    );
+  }
+
+  return (
+    <img
+      src={imgSrc}
+      alt={alt}
+      loading="lazy"
+      decoding="async"
+      referrerPolicy="no-referrer"
+      onLoad={(e) => {
+        // YouTube returns a 120x90 gray placeholder when maxresdefault.jpg is unavailable
+        if (imgSrc.includes('ytimg.com') && e.currentTarget.naturalWidth <= 120) {
+          tryNextCandidate();
+        }
+      }}
+      onError={tryNextCandidate}
+      className={`${className} ${rounded} object-cover bg-zinc-900 shrink-0`}
+    />
+  );
+};

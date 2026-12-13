@@ -1,0 +1,8 @@
+{
+  "name": "Melodic",
+  "description": "Nocturnal multi-source music player with 5-band equalizer, live visualizer, playlist import, and offline-ready library.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
