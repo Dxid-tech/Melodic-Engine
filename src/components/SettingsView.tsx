@@ -14,11 +14,9 @@ import {
   HardDrive,
   Heart,
   Layers,
-  Lock,
   Palette,
   PlaySquare,
   Radio,
-  Shield,
   Sliders,
   SlidersHorizontal,
   Sparkles,
@@ -27,7 +25,6 @@ import {
 } from 'lucide-react';
 import { translate } from '../i18n';
 import type {
-  AudioQuality,
   Language,
   MiniPlayerStyle,
   PlatformId,
@@ -49,7 +46,6 @@ interface SettingsViewProps {
   playerBg: PlayerBackground;
   visualizerEnabled: boolean;
   showPlatformTag: boolean;
-  audioQuality: AudioQuality;
   restoreMode: RestoreMode;
   insertPos: 'start' | 'end';
   continueQueue: boolean;
@@ -60,7 +56,6 @@ interface SettingsViewProps {
   onTogglePref: (key: string) => void;
   onUpdateProfile: (p: UserProfile) => void;
   onToggleTasteGenre: (g: string) => void;
-  onSetQuality: (q: AudioQuality) => void;
   onSetMiniStyle: (s: MiniPlayerStyle) => void;
   onSetPlayerLayout: (l: PlayerLayout) => void;
   onSetPlayerBg: (bg: PlayerBackground) => void;
@@ -99,7 +94,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   playerBg,
   visualizerEnabled,
   showPlatformTag,
-  audioQuality,
   restoreMode,
   insertPos,
   continueQueue,
@@ -110,7 +104,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   onTogglePref,
   onUpdateProfile,
   onToggleTasteGenre,
-  onSetQuality,
   onSetMiniStyle,
   onSetPlayerLayout,
   onSetPlayerBg,
@@ -144,7 +137,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [draftProxy, setDraftProxy] = useState(proxyHost);
   const [draftBg, setDraftBg] = useState(customBg);
   const [resetTapAt, setResetTapAt] = useState(0);
-  const [cacheLimit, setCacheLimit] = useState(() => localStorage.getItem('melodic_cache_limit') || '2 GB');
 
   const es = lang === 'es';
 
@@ -159,16 +151,18 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     return (total / 1024).toFixed(1);
   };
 
-  const Toggle = ({ active, onClick }: { active: boolean; onClick: () => void }) => (
+  const Toggle = ({ active, label, onClick }: { active: boolean; label: string; onClick: () => void }) => (
     <button
       type="button"
       onClick={onClick}
-      className={`w-11 h-6 rounded-full transition-colors p-0.5 shrink-0 ${active ? '' : 'bg-zinc-700'}`}
+      className={`settings-toggle w-11 h-6 rounded-full transition-colors p-0.5 shrink-0 ${active ? '' : 'bg-zinc-700'}`}
       style={active ? { backgroundColor: accentColor } : undefined}
       aria-pressed={active}
+      role="switch"
+      aria-label={label}
     >
       <div
-        className={`w-5 h-5 rounded-full bg-white shadow transition-transform ${
+        className={`settings-toggle-thumb w-5 h-5 rounded-full bg-white shadow transition-transform ${
           active ? 'translate-x-5' : 'translate-x-0'
         }`}
       />
@@ -189,7 +183,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   if (subpage) {
     const titles: Record<SettingsSubpageKey, string> = {
       edit_profile: translate(lang, 'edit'),
-      security: translate(lang, 'security'),
       privacy: translate(lang, 'privacy'),
       subscription: translate(lang, 'subscription'),
       taste: translate(lang, 'taste'),
@@ -207,7 +200,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     };
 
     return (
-      <div className="space-y-6 pb-8 max-w-2xl">
+      <div className="settings-view settings-subpage space-y-6 pb-8 max-w-2xl">
         <div className="flex items-center gap-3">
           <button
             type="button"
@@ -264,36 +257,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           </div>
         )}
 
-        {subpage === 'security' && (
-          <div className="divide-y divide-white/5 rounded-2xl bg-zinc-900/70 border border-white/10 overflow-hidden">
-            <div className="flex items-center justify-between px-4 py-3.5">
-              <div>
-                <p className="text-sm font-semibold text-white">{es ? 'Bloqueo por PIN' : 'PIN Lock'}</p>
-                <p className="text-xs text-zinc-400">{es ? 'Proteger acceso a la app' : 'Protect app access'}</p>
-              </div>
-              <Toggle active={!!prefs.pin_lock} onClick={() => onTogglePref('pin_lock')} />
-            </div>
-            <div className="flex items-center justify-between px-4 py-3.5">
-              <div>
-                <p className="text-sm font-semibold text-white">{es ? 'Filtro explícito' : 'Explicit filter'}</p>
-                <p className="text-xs text-zinc-400">{es ? 'Ocultar contenido marcado' : 'Filter explicit tracks'}</p>
-              </div>
-              <Toggle active={!!prefs.explicit_filter} onClick={() => onTogglePref('explicit_filter')} />
-            </div>
-            <button
-              type="button"
-              onClick={onSignOutAll}
-              className="w-full flex items-center justify-between px-4 py-3.5 text-left hover:bg-white/[0.04]"
-            >
-              <div>
-                <p className="text-sm font-semibold text-white">{es ? 'Cerrar todas las sesiones' : 'Sign out all services'}</p>
-                <p className="text-xs text-zinc-400">{es ? 'Desconectar YouTube y cuentas' : 'Disconnect YouTube & services'}</p>
-              </div>
-              <ChevronRight className="w-4 h-4 text-zinc-500" />
-            </button>
-          </div>
-        )}
-
         {subpage === 'privacy' && (
           <div className="divide-y divide-white/5 rounded-2xl bg-zinc-900/70 border border-white/10 overflow-hidden">
             <div className="flex items-center justify-between px-4 py-3.5">
@@ -301,14 +264,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 <p className="text-sm font-semibold text-white">{es ? 'Modo incógnito' : 'Incognito mode'}</p>
                 <p className="text-xs text-zinc-400">{es ? 'No guardar historial reciente' : 'Pause listening history'}</p>
               </div>
-              <Toggle active={!!prefs.incognito} onClick={() => onTogglePref('incognito')} />
-            </div>
-            <div className="flex items-center justify-between px-4 py-3.5">
-              <div>
-                <p className="text-sm font-semibold text-white">{es ? 'Ocultar actividad' : 'Hide activity'}</p>
-                <p className="text-xs text-zinc-400">{es ? 'Perfil privado' : 'Private profile'}</p>
-              </div>
-              <Toggle active={!!prefs.private_mode} onClick={() => onTogglePref('private_mode')} />
+              <Toggle
+                active={!!prefs.incognito}
+                label={es ? 'Modo incógnito' : 'Incognito mode'}
+                onClick={() => onTogglePref('incognito')}
+              />
             </div>
             <button
               type="button"
@@ -320,6 +280,17 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 <p className="text-xs text-zinc-400">{stats.recent} {translate(lang, 'tracks')}</p>
               </div>
               <Trash2 className="w-4 h-4 text-rose-400" />
+            </button>
+            <button
+              type="button"
+              onClick={onSignOutAll}
+              className="w-full flex items-center justify-between px-4 py-3.5 text-left hover:bg-white/[0.04]"
+            >
+              <div>
+                <p className="text-sm font-semibold text-white">{es ? 'Cerrar sesiones conectadas' : 'Sign out of connected services'}</p>
+                <p className="text-xs text-zinc-400">{es ? 'Desconectar YouTube y otras cuentas' : 'Disconnect YouTube and other accounts'}</p>
+              </div>
+              <ChevronRight className="w-4 h-4 text-zinc-500" />
             </button>
           </div>
         )}
@@ -391,46 +362,27 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           <div className="divide-y divide-white/5 rounded-2xl bg-zinc-900/70 border border-white/10 overflow-hidden">
             <div className="flex items-center justify-between px-4 py-3.5">
               <div>
-                <p className="text-sm font-semibold text-white">{es ? 'Controles en pantalla de bloqueo' : 'Lockscreen controls'}</p>
-                <p className="text-xs text-zinc-400">MediaSession API</p>
+                <p className="text-sm font-semibold text-white">{es ? 'Controles del reproductor del sistema' : 'System media controls'}</p>
+                <p className="text-xs text-zinc-400">
+                  {es ? 'Permitir reproducir y pausar desde la pantalla bloqueada' : 'Allow playback controls on the lock screen'}
+                </p>
               </div>
-              <Toggle active={prefs.notif_media !== false} onClick={() => onTogglePref('notif_media')} />
-            </div>
-            <div className="flex items-center justify-between px-4 py-3.5">
-              <p className="text-sm font-semibold text-white">{es ? 'Nuevos lanzamientos' : 'New releases'}</p>
-              <Toggle active={prefs.notif_rel !== false} onClick={() => onTogglePref('notif_rel')} />
-            </div>
-            <div className="flex items-center justify-between px-4 py-3.5">
-              <p className="text-sm font-semibold text-white">{es ? 'Alertas de descarga' : 'Download alerts'}</p>
-              <Toggle active={!!prefs.notif_dl} onClick={() => onTogglePref('notif_dl')} />
+              <Toggle
+                active={prefs.notif_media !== false}
+                label={es ? 'Controles del reproductor del sistema' : 'System media controls'}
+                onClick={() => onTogglePref('notif_media')}
+              />
             </div>
           </div>
         )}
 
         {subpage === 'audio' && (
           <div className="space-y-4">
-            <div className="divide-y divide-white/5 rounded-2xl bg-zinc-900/70 border border-white/10 overflow-hidden">
-              {(
-                [
-                  ['low', 'Low', '192 kbps'],
-                  ['medium', 'Medium', '256 kbps'],
-                  ['high', 'High', '320 kbps'],
-                  ['max', 'Maximum', '1411 kbps+'],
-                ] as const
-              ).map(([id, name, sub]) => (
-                <button
-                  key={id}
-                  type="button"
-                  onClick={() => onSetQuality(id)}
-                  className="w-full flex items-center justify-between px-4 py-3 text-left hover:bg-white/[0.04]"
-                >
-                  <div>
-                    <p className="text-sm font-semibold text-white">{name}</p>
-                    <p className="text-xs text-zinc-400 font-mono-tabular">{sub}</p>
-                  </div>
-                  {audioQuality === id && <span className="text-xs font-semibold" style={{ color: accentColor }}>✓</span>}
-                </button>
-              ))}
+            <div className="rounded-2xl bg-zinc-900/70 border border-white/10 px-4 py-3.5">
+              <p className="text-sm font-semibold text-white">{es ? 'Calidad de origen' : 'Source quality'}</p>
+              <p className="text-xs text-zinc-400 mt-1">
+                {es ? 'La calidad disponible depende del archivo o servicio de origen.' : 'Available quality depends on the source file or service.'}
+              </p>
             </div>
 
             <div className="divide-y divide-white/5 rounded-2xl bg-zinc-900/70 border border-white/10 overflow-hidden">
@@ -446,12 +398,12 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 <SlidersHorizontal className="w-4 h-4 text-zinc-400" />
               </button>
               <div className="flex items-center justify-between px-4 py-3.5">
-                <p className="text-sm font-semibold text-white">Gapless playback</p>
-                <Toggle active={!!prefs.gapless} onClick={() => onTogglePref('gapless')} />
-              </div>
-              <div className="flex items-center justify-between px-4 py-3.5">
-                <p className="text-sm font-semibold text-white">Volume normalization</p>
-                <Toggle active={!!prefs.norm} onClick={() => onTogglePref('norm')} />
+                <p className="text-sm font-semibold text-white">{es ? 'Normalizar volumen' : 'Volume normalization'}</p>
+                <Toggle
+                  active={!!prefs.norm}
+                  label={es ? 'Normalizar volumen' : 'Volume normalization'}
+                  onClick={() => onTogglePref('norm')}
+                />
               </div>
             </div>
           </div>
@@ -461,7 +413,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           <div className="space-y-4">
             <div className="rounded-2xl bg-zinc-900/70 border border-white/10 p-6 text-center">
               <p className="text-3xl font-mono-tabular font-bold text-white">{getStorageKb()} KB</p>
-              <p className="text-xs text-zinc-400 mt-1">{es ? 'Almacenamiento local utilizado' : 'Local storage in use'}</p>
+              <p className="text-xs text-zinc-400 mt-1">{es ? 'Metadatos guardados en el navegador' : 'Metadata stored in this browser'}</p>
             </div>
 
             <div className="divide-y divide-white/5 rounded-2xl bg-zinc-900/70 border border-white/10 overflow-hidden">
@@ -473,19 +425,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 <span className="text-sm text-zinc-300">{translate(lang, 'recent')}</span>
                 <span className="text-sm font-mono-tabular text-white">{stats.recent}</span>
               </div>
-              <button
-                type="button"
-                onClick={() => {
-                  const opts = ['512 MB', '1 GB', '2 GB', '5 GB'];
-                  const next = opts[(opts.indexOf(cacheLimit) + 1) % opts.length];
-                  setCacheLimit(next);
-                  localStorage.setItem('melodic_cache_limit', next);
-                }}
-                className="w-full flex items-center justify-between px-4 py-3.5 hover:bg-white/[0.04]"
-              >
-                <span className="text-sm text-zinc-300">{es ? 'Límite' : 'Limit'}</span>
-                <span className="text-sm font-mono-tabular text-zinc-400">{cacheLimit} ›</span>
-              </button>
             </div>
 
             <button
@@ -493,7 +432,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               onClick={onClearCache}
               className="w-full h-11 rounded-xl bg-zinc-900 border border-white/10 hover:bg-zinc-800 text-sm font-semibold text-white"
             >
-              {es ? 'Borrar caché' : 'Clear cache'}
+              {es ? 'Borrar historial y elementos ocultos' : 'Clear history and hidden items'}
             </button>
 
             <button
@@ -522,7 +461,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               <span className="text-sm font-semibold text-white">
                 {es ? 'Usar instancia Piped propia' : 'Custom Piped / Proxy host'}
               </span>
-              <Toggle active={!!prefs.use_proxy} onClick={() => onTogglePref('use_proxy')} />
+              <Toggle
+                active={!!prefs.use_proxy}
+                label={es ? 'Usar instancia Piped propia' : 'Use a custom Piped instance'}
+                onClick={() => onTogglePref('use_proxy')}
+              />
             </div>
             <div>
               <label className="block text-xs text-zinc-400 mb-1.5">URL</label>
@@ -551,11 +494,19 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           <div className="divide-y divide-white/5 rounded-2xl bg-zinc-900/70 border border-white/10 overflow-hidden">
             <div className="flex items-center justify-between px-4 py-3.5">
               <span className="text-sm font-semibold text-white">{es ? 'Visualizador de fondo' : 'Audio visualizer'}</span>
-              <Toggle active={visualizerEnabled} onClick={() => onSetVisualizer(!visualizerEnabled)} />
+              <Toggle
+                active={visualizerEnabled}
+                label={es ? 'Visualizador de fondo' : 'Background visualizer'}
+                onClick={() => onSetVisualizer(!visualizerEnabled)}
+              />
             </div>
             <div className="flex items-center justify-between px-4 py-3.5">
               <span className="text-sm font-semibold text-white">{es ? 'Mostrar plataforma en búsqueda' : 'Show platform in search'}</span>
-              <Toggle active={showPlatformTag} onClick={() => onSetShowPlatformTag(!showPlatformTag)} />
+              <Toggle
+                active={showPlatformTag}
+                label={es ? 'Mostrar plataforma en búsqueda' : 'Show platform in search'}
+                onClick={() => onSetShowPlatformTag(!showPlatformTag)}
+              />
             </div>
           </div>
         )}
@@ -632,31 +583,36 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 onClick={onToggleInsertPos}
                 className="w-full flex items-center justify-between px-4 py-3.5 hover:bg-white/[0.04]"
               >
-                <span className="text-sm font-semibold text-white">{es ? 'Dónde añadir pistas' : 'Where to add tracks'}</span>
+                <span className="text-sm font-semibold text-white">{es ? 'Dónde colocar nuevas listas' : 'New playlist position'}</span>
                 <span className="text-xs text-zinc-400">
                   {insertPos === 'start' ? (es ? 'Inicio' : 'Start') : es ? 'Final' : 'End'} ›
                 </span>
               </button>
               <div className="flex items-center justify-between px-4 py-3.5">
                 <span className="text-sm font-semibold text-white">{es ? 'Continuar la cola' : 'Continue queue'}</span>
-                <Toggle active={continueQueue} onClick={() => onSetContinueQueue(!continueQueue)} />
+                <Toggle
+                  active={continueQueue}
+                  label={es ? 'Continuar la cola' : 'Continue queue'}
+                  onClick={() => onSetContinueQueue(!continueQueue)}
+                />
               </div>
             </div>
 
             <div className="rounded-2xl bg-zinc-900/70 border border-white/10 p-4">
-              <p className="text-xs font-medium text-zinc-400 mb-3">{es ? 'Restaurar al iniciar' : 'Restore on startup'}</p>
+              <p className="text-xs font-medium text-zinc-400 mb-3">{es ? 'Al iniciar, mostrar' : 'On startup, show'}</p>
               <div className="flex flex-wrap gap-2">
-                {(['nothing', 'track', 'queue', 'both'] as const).map((m) => (
+                {(['nothing', 'track'] as const).map((m) => (
                   <button
                     key={m}
                     type="button"
                     onClick={() => onSetRestoreMode(m)}
-                    className={`min-h-[38px] px-4 rounded-lg text-xs font-semibold capitalize ${
+                    className={`min-h-[38px] px-4 rounded-xl text-xs font-semibold ${
                       restoreMode === m ? 'text-zinc-950' : 'bg-zinc-950 text-zinc-300 border border-white/10'
                     }`}
                     style={restoreMode === m ? { backgroundColor: accentColor } : undefined}
+                    aria-pressed={restoreMode === m}
                   >
-                    {m}
+                    {m === 'nothing' ? (es ? 'Nada' : 'Nothing') : es ? 'Última pista' : 'Last track'}
                   </button>
                 ))}
               </div>
@@ -679,6 +635,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     }`}
                     style={{ backgroundColor: c }}
                     aria-label={`Select accent color ${c}`}
+                    aria-pressed={accentColor === c}
                   />
                 ))}
               </div>
@@ -779,28 +736,44 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     <button
       type="button"
       onClick={onClick}
-      className="w-full min-h-[52px] flex items-center justify-between px-4 py-3 text-left hover:bg-white/[0.04] transition-colors"
+      className="settings-row group w-full min-h-[52px] flex items-center justify-between px-4 py-3 text-left transition-colors"
     >
       <div className="flex items-center gap-3.5 min-w-0">
-        <Icon className="w-5 h-5 text-zinc-400 shrink-0" />
+        <Icon className="settings-row-icon w-5 h-5 shrink-0" />
         <span className="text-sm font-medium text-zinc-100 truncate">{label}</span>
       </div>
       <div className="flex items-center gap-2 shrink-0">
         {detail && <span className="text-xs text-zinc-400">{detail}</span>}
-        <ChevronRight className="w-4 h-4 text-zinc-600" />
+        <ChevronRight className="w-4 h-4 text-zinc-600 transition-transform group-hover:translate-x-0.5" />
       </div>
     </button>
   );
 
   return (
-    <div className="space-y-8 pb-8 max-w-3xl">
-      <h1 className="font-display text-2xl sm:text-3xl font-bold text-white">{translate(lang, 'settings')}</h1>
+    <div className="settings-view space-y-8 pb-8 max-w-3xl">
+      <header className="settings-hero">
+        <div className="min-w-0">
+          <p className="settings-kicker">{es ? 'TU ESPACIO MUSICAL' : 'YOUR MUSIC SPACE'}</p>
+          <h1 className="font-display text-2xl sm:text-3xl font-extrabold text-white mt-1">
+            {translate(lang, 'settings')}
+          </h1>
+          <p className="text-sm text-zinc-400 mt-1">
+            {es ? 'Ajusta Melodic a tu manera.' : 'Make Melodic feel like yours.'}
+          </p>
+        </div>
+        <div className="settings-hero-mark" aria-hidden="true">
+          <Sparkles className="w-6 h-6" />
+        </div>
+      </header>
 
       {/* Profile Header Card */}
-      <div className="rounded-2xl bg-zinc-900/70 border border-white/10 p-5 flex items-center justify-between gap-4">
+      <div className="settings-profile-card rounded-2xl bg-zinc-900/70 border border-white/10 p-5 flex items-center justify-between gap-4">
         <div className="flex items-center gap-4 min-w-0">
-          <div className="w-14 h-14 rounded-full bg-zinc-800 border border-white/10 flex items-center justify-center shrink-0">
-            <User className="w-7 h-7 text-zinc-300" />
+          <div
+            className="w-14 h-14 rounded-full border border-white/10 flex items-center justify-center shrink-0"
+            style={{ background: `linear-gradient(145deg, ${accentColor}55, rgba(24,24,27,.95))` }}
+          >
+            <User className="w-7 h-7 text-white" />
           </div>
           <div className="min-w-0">
             <h2 className="font-display text-lg font-bold text-white truncate">{profile.name}</h2>
@@ -825,11 +798,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       </div>
 
       {/* Account & Preferences */}
-      <div className="space-y-2">
-        <p className="text-xs font-semibold text-zinc-400 px-1">{translate(lang, 'profile')}</p>
+      <div className="settings-group space-y-2">
+        <p className="settings-group-title text-xs font-semibold text-zinc-400 px-1">{translate(lang, 'profile')}</p>
         <div className="divide-y divide-white/5 rounded-2xl bg-zinc-900/60 border border-white/5 overflow-hidden">
-          <Row icon={Shield} label={translate(lang, 'security')} onClick={() => openSub('security')} />
-          <Row icon={Lock} label={translate(lang, 'privacy')} onClick={() => openSub('privacy')} />
+          <Row icon={Eye} label={translate(lang, 'privacy')} onClick={() => openSub('privacy')} />
           <Row icon={Gem} label={translate(lang, 'subscription')} onClick={() => openSub('subscription')} />
           <Row icon={Heart} label={translate(lang, 'taste')} onClick={() => openSub('taste')} />
           <Row icon={Activity} label={translate(lang, 'statistics')} onClick={() => openSub('statistics')} />
@@ -838,11 +810,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       </div>
 
       {/* Application */}
-      <div className="space-y-2">
-        <p className="text-xs font-semibold text-zinc-400 px-1">{translate(lang, 'application')}</p>
+      <div className="settings-group space-y-2">
+        <p className="settings-group-title text-xs font-semibold text-zinc-400 px-1">{translate(lang, 'application')}</p>
         <div className="divide-y divide-white/5 rounded-2xl bg-zinc-900/60 border border-white/5 overflow-hidden">
           <Row icon={Sliders} label={translate(lang, 'general')} detail={platform.toUpperCase()} onClick={() => openSub('general')} />
-          <Row icon={Radio} label={translate(lang, 'audio')} detail={audioQuality.toUpperCase()} onClick={() => openSub('audio')} />
+          <Row icon={Radio} label={translate(lang, 'audio')} detail={es ? 'EQ · 5 bandas' : '5-band EQ'} onClick={() => openSub('audio')} />
           <Row icon={HardDrive} label={translate(lang, 'cache')} detail={`${getStorageKb()} KB`} onClick={() => openSub('cache')} />
           <Row icon={Database} label={translate(lang, 'proxy')} onClick={() => openSub('proxy')} />
           <Row icon={Globe} label={translate(lang, 'language')} detail={lang === 'es' ? 'Español' : 'English'} onClick={onOpenLanguage} />
@@ -850,8 +822,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       </div>
 
       {/* Interface */}
-      <div className="space-y-2">
-        <p className="text-xs font-semibold text-zinc-400 px-1">{translate(lang, 'interface')}</p>
+      <div className="settings-group space-y-2">
+        <p className="settings-group-title text-xs font-semibold text-zinc-400 px-1">{translate(lang, 'interface')}</p>
         <div className="divide-y divide-white/5 rounded-2xl bg-zinc-900/60 border border-white/5 overflow-hidden">
           <Row icon={Eye} label={translate(lang, 'view')} onClick={() => openSub('view')} />
           <Row icon={Disc} label={translate(lang, 'playerSettings')} detail={playerLayout} onClick={() => openSub('player')} />
@@ -862,8 +834,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       </div>
 
       {/* Data */}
-      <div className="space-y-2">
-        <p className="text-xs font-semibold text-zinc-400 px-1">Data</p>
+      <div className="settings-group space-y-2">
+        <p className="settings-group-title text-xs font-semibold text-zinc-400 px-1">{es ? 'Datos' : 'Data'}</p>
         <div className="divide-y divide-white/5 rounded-2xl bg-zinc-900/60 border border-white/5 overflow-hidden">
           <Row icon={FileUp} label={translate(lang, 'import')} onClick={() => openSub('import_menu')} />
           <Row icon={Download} label={translate(lang, 'export')} onClick={onExportData} />

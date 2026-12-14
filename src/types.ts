@@ -16,8 +16,7 @@ export type RepeatMode = 'off' | 'all' | 'one';
 export type MiniPlayerStyle = 'pill' | 'standard' | 'minimal' | 'deck';
 export type PlayerLayout = 'standard' | 'vinyl' | 'big';
 export type PlayerBackground = 'none' | 'tint' | 'unified' | 'cover' | 'color';
-export type AudioQuality = 'low' | 'medium' | 'high' | 'max';
-export type RestoreMode = 'nothing' | 'track' | 'queue' | 'both';
+export type RestoreMode = 'nothing' | 'track';
 export type EqPresetId = 'flat' | 'bass' | 'pop' | 'rock' | 'electronic' | 'vocal' | 'jazz' | 'custom';
 
 export interface Track {
@@ -68,7 +67,6 @@ export interface YouTubeAccount {
 
 export type SettingsSubpageKey =
   | 'edit_profile'
-  | 'security'
   | 'privacy'
   | 'subscription'
   | 'taste'

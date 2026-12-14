@@ -63,7 +63,8 @@ export const MiniPlayer: React.FC<MiniPlayerProps> = ({
         className="absolute inset-y-0 left-0 pointer-events-none transition-all duration-300"
         style={{
           width: `${progress}%`,
-          background: 'linear-gradient(90deg, rgba(136, 19, 55, 0.72), rgba(159, 18, 57, 0.56))',
+          background:
+            'linear-gradient(90deg, color-mix(in srgb, var(--accent) 72%, transparent), color-mix(in srgb, var(--accent) 54%, transparent))',
         }}
       />
 

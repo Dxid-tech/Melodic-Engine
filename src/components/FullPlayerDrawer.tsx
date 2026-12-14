@@ -27,7 +27,7 @@ import { CoverArt } from './CoverArt';
 import { audioEngine } from '../lib/audioEngine';
 import { extractYouTubeId, formatTime, getYouTubeCoverCandidates, resolveTrackCover, upgradeCoverUrl } from '../lib/importers';
 import { translate } from '../i18n';
-import type { AudioQuality, Language, PlayerBackground, RepeatMode, Track } from '../types';
+import type { Language, PlayerBackground, RepeatMode, Track } from '../types';
 
 interface FullPlayerDrawerProps {
   open: boolean;
@@ -47,7 +47,6 @@ interface FullPlayerDrawerProps {
   ytBlocked?: boolean;
   overlayOpen?: boolean;
   codecLabel?: string;
-  audioQuality: AudioQuality;
   backgroundMode: PlayerBackground;
   visualizerEnabled: boolean;
   accentColor: string;
@@ -266,7 +265,6 @@ export const FullPlayerDrawer: React.FC<FullPlayerDrawerProps> = ({
   ytBlocked = false,
   overlayOpen = false,
   codecLabel,
-  audioQuality,
   backgroundMode,
   visualizerEnabled,
   accentColor,
@@ -571,7 +569,7 @@ export const FullPlayerDrawer: React.FC<FullPlayerDrawerProps> = ({
             </div>
 
             {/* Technical & Codec Specs Row */}
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 py-2.5 border-y border-white/10 text-center">
+            <div className="grid grid-cols-3 gap-3 py-2.5 border-y border-white/10 text-center">
               <div>
                 <p className="text-[11px] text-zinc-400">{translate(lang, 'source')}</p>
                 <p className="text-xs font-semibold text-white mt-0.5 uppercase">
@@ -581,10 +579,6 @@ export const FullPlayerDrawer: React.FC<FullPlayerDrawerProps> = ({
               <div>
                 <p className="text-[11px] text-zinc-400">{es ? 'Códec' : 'Codec'}</p>
                 <p className="text-xs font-mono-tabular font-semibold text-white mt-0.5 truncate">{displayCodec}</p>
-              </div>
-              <div>
-                <p className="text-[11px] text-zinc-400">{es ? 'Calidad' : 'Quality'}</p>
-                <p className="text-xs font-semibold text-white mt-0.5 uppercase">{audioQuality}</p>
               </div>
               <div>
                 <p className="text-[11px] text-zinc-400">{es ? 'Duración' : 'Duration'}</p>

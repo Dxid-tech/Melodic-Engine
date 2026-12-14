@@ -13,8 +13,12 @@
   #root {
     height: 100%;
     font-family: var(--font-sans);
-    background-color: #000000;
+    background-color: #070708;
     color: #f4f4f5;
+  }
+
+  body {
+    overscroll-behavior: none;
   }
 
   #root {
@@ -34,6 +38,128 @@
   .pt-safe-top {
     padding-top: max(1.25rem, calc(env(safe-area-inset-top, 0px) + 0.75rem));
   }
+}
+
+.melodic-app-shell {
+  background-color: #070708;
+  background-image:
+    radial-gradient(ellipse at 68% -12%, color-mix(in srgb, var(--accent) 10%, transparent), transparent 42%),
+    linear-gradient(180deg, #09090b, #050506 72%);
+}
+
+.melodic-app-shell button {
+  -webkit-tap-highlight-color: transparent;
+}
+
+.melodic-app-shell button:focus-visible,
+.melodic-app-shell input:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--accent) 78%, white);
+  outline-offset: 2px;
+}
+
+.melodic-nav-active {
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 22%, transparent);
+}
+
+.settings-view {
+  --settings-glass: rgba(18, 18, 21, 0.88);
+}
+
+.settings-hero {
+  position: relative;
+  isolation: isolate;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 120px;
+  gap: 1rem;
+  overflow: hidden;
+  padding: 1.25rem 1.4rem;
+  border: 1px solid color-mix(in srgb, var(--accent) 22%, rgba(255, 255, 255, 0.08));
+  border-radius: 1.5rem;
+  background:
+    radial-gradient(ellipse at 85% 50%, color-mix(in srgb, var(--accent) 16%, transparent), transparent 42%),
+    linear-gradient(140deg, rgba(28, 25, 22, 0.96), rgba(13, 13, 16, 0.96) 68%);
+  box-shadow: 0 18px 50px rgba(0, 0, 0, 0.24);
+}
+
+.settings-kicker {
+  color: var(--accent);
+  font-size: 0.65rem;
+  font-weight: 700;
+  letter-spacing: 0.18em;
+}
+
+.settings-hero-mark {
+  display: grid;
+  width: 3.25rem;
+  height: 3.25rem;
+  flex: 0 0 auto;
+  place-items: center;
+  border: 1px solid color-mix(in srgb, var(--accent) 35%, transparent);
+  border-radius: 1.1rem;
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 10%, rgba(0, 0, 0, 0.45));
+  box-shadow: 0 0 32px color-mix(in srgb, var(--accent) 15%, transparent);
+}
+
+.settings-profile-card {
+  background:
+    radial-gradient(ellipse at 0% 50%, color-mix(in srgb, var(--accent) 8%, transparent), transparent 56%),
+    linear-gradient(145deg, rgba(24, 24, 27, 0.9), rgba(13, 13, 16, 0.9));
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.2);
+}
+
+.settings-group-title {
+  text-transform: uppercase;
+  letter-spacing: 0.14em;
+}
+
+.settings-view div.rounded-2xl[class*="bg-zinc-900"] {
+  border-color: rgba(255, 255, 255, 0.08);
+  background-image: linear-gradient(145deg, rgba(255, 255, 255, 0.025), transparent 60%);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.14);
+}
+
+.settings-row {
+  background: transparent;
+}
+
+.settings-row:hover {
+  background: color-mix(in srgb, var(--accent) 7%, transparent);
+}
+
+.settings-row-icon {
+  color: color-mix(in srgb, var(--accent) 76%, #a1a1aa);
+  transition: transform 160ms ease, color 160ms ease;
+}
+
+.settings-row:hover .settings-row-icon {
+  color: var(--accent);
+  transform: translateX(1px);
+}
+
+.settings-toggle {
+  transition: background-color 180ms ease, box-shadow 180ms ease;
+}
+
+.settings-toggle[aria-pressed="true"] {
+  box-shadow: 0 0 18px color-mix(in srgb, var(--accent) 25%, transparent);
+}
+
+.settings-toggle-thumb {
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.4);
+}
+
+.settings-subpage input:not([type="range"]) {
+  transition: border-color 160ms ease, box-shadow 160ms ease;
+}
+
+.settings-subpage input:not([type="range"]):focus {
+  border-color: color-mix(in srgb, var(--accent) 65%, transparent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 12%, transparent);
+  outline: none;
 }
 
 @keyframes vinyl-spin {
@@ -95,7 +221,7 @@
 }
 
 ::-webkit-scrollbar-thumb {
-  background: rgba(255, 255, 255, 0.14);
+  background: color-mix(in srgb, var(--accent) 38%, rgba(255, 255, 255, 0.14));
   border-radius: 9999px;
 }
 
