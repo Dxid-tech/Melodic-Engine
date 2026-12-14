@@ -19,8 +19,9 @@ interface LibraryViewProps {
   onCycleSort: () => void;
   onToggleAsc: () => void;
   onGoSearch: () => void;
+  onCreatePlaylist: () => void;
   onOpenPlusSheet: () => void;
-  onTriggerArtistsCsvImport: () => void;
+  onTriggerArtistsImport: () => void;
   onShuffleAllArtists: () => void;
   onOpenServices: () => void;
   onPlayQueue: (tracks: Track[], index: number) => void;
@@ -51,8 +52,9 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
   onCycleSort,
   onToggleAsc,
   onGoSearch,
+  onCreatePlaylist,
   onOpenPlusSheet,
-  onTriggerArtistsCsvImport,
+  onTriggerArtistsImport,
   onShuffleAllArtists,
   onOpenServices,
   onPlayQueue,
@@ -172,6 +174,15 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
 
           <button
             type="button"
+            onClick={onCreatePlaylist}
+            className="min-h-[40px] px-3.5 rounded-full bg-white/10 border border-white/10 text-white font-semibold text-xs inline-flex items-center gap-1.5 transition-transform active:scale-95 whitespace-nowrap"
+          >
+            <Plus className="w-4 h-4" />
+            <span>{translate(lang, 'newPlaylist')}</span>
+          </button>
+
+          <button
+            type="button"
             onClick={onOpenPlusSheet}
             className="min-w-[40px] min-h-[40px] px-3.5 rounded-full bg-white text-black font-semibold text-xs inline-flex items-center gap-1.5 transition-transform active:scale-95 whitespace-nowrap"
           >
@@ -217,7 +228,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
         </div>
       </button>
 
-      {/* CSV Artists Import & Shuffle All Action Row (visible in Artists tab) */}
+      {/* Artist import & shuffle actions (visible in Artists tab) */}
       {subtab === 'artists' && (
         <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 rounded-2xl bg-[#121215] border border-white/[0.08]">
           <div className="min-w-0 flex items-center gap-3">
@@ -230,7 +241,9 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                 <span className="text-zinc-400 font-normal font-mono-tabular">· {sortedArtists.length}</span>
               </p>
               <p className="text-xs text-zinc-400 truncate">
-                {es ? 'CSV: artist / artista, género, portada (opcional)' : 'CSV: artist, genre, cover (optional)'}
+                {es
+                  ? 'Importa artistas desde CSV, JSON o M3U/M3U8'
+                  : 'Import artists from CSV, JSON, or M3U/M3U8'}
               </p>
             </div>
           </div>
@@ -248,11 +261,11 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
             )}
             <button
               type="button"
-              onClick={onTriggerArtistsCsvImport}
+              onClick={onTriggerArtistsImport}
               className="min-h-[40px] px-4 rounded-full bg-white/10 hover:bg-white/15 border border-white/10 text-xs font-semibold text-white inline-flex items-center gap-1.5 transition-transform active:scale-95 shrink-0"
             >
               <UserPlus className="w-3.5 h-3.5" />
-              <span>{es ? 'Subir CSV' : 'Upload CSV'}</span>
+              <span>{es ? 'Importar artistas' : 'Import artists'}</span>
             </button>
           </div>
         </div>

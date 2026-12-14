@@ -12,7 +12,15 @@ import {
   resolveTrackCover,
 } from './lib/importers';
 import { extractAudioMetadata, fileToCoverDataUrl, parseTrackFromFilename } from './lib/audioMetadata';
-import { clearPlaylistsDb, loadPlaylistsFromDb, savePlaylistsToDb } from './lib/storage';
+import {
+  clearOfflineDownloads,
+  clearPlaylistsDb,
+  getOfflineDownload,
+  loadOfflineDownloads,
+  loadPlaylistsFromDb,
+  saveOfflineDownload,
+  savePlaylistsToDb,
+} from './lib/storage';
 import {
   fetchMyYouTubeLikedWithToken,
   fetchMyYouTubePlaylistsWithToken,
@@ -25,7 +33,6 @@ import {
 } from './lib/youtubeAuth';
 import { translate } from './i18n';
 import type {
-  AudioQuality,
   EqPresetId,
   ImportedArtist,
   Language,
@@ -98,9 +105,7 @@ export default function App() {
       created: p.created || Date.now(),
     }));
   });
-  const [offlineDownloads, setOfflineDownloads] = useState<Track[]>(() =>
-    readJson<Track[]>('melodic_downloads', [])
-  );
+  const [offlineDownloads, setOfflineDownloads] = useState<Track[]>([]);
   const [recentHistory, setRecentHistory] = useState<Track[]>(() => readJson<Track[]>('melodic_recent', []));
   const [hiddenTrackIds, setHiddenTrackIds] = useState<Set<string>>(
     () => new Set(readJson<string[]>('melodic_hidden_ids', []))
@@ -152,11 +157,8 @@ export default function App() {
   const [showPlatformTag, setShowPlatformTag] = useState(
     () => localStorage.getItem('melodic_show_plat') !== '0'
   );
-  const [audioQuality, setAudioQuality] = useState<AudioQuality>(
-    () => (localStorage.getItem('melodic_quality') as AudioQuality) || 'high'
-  );
-  const [restoreMode, setRestoreMode] = useState<RestoreMode>(
-    () => (localStorage.getItem('melodic_restore') as RestoreMode) || 'track'
+  const [restoreMode, setRestoreMode] = useState<RestoreMode>(() =>
+    localStorage.getItem('melodic_restore') === 'nothing' ? 'nothing' : 'track'
   );
   const [insertPos, setInsertPos] = useState<'start' | 'end'>(
     () => (localStorage.getItem('melodic_insert_pos') as 'start' | 'end') || 'end'
@@ -167,14 +169,8 @@ export default function App() {
     readJson<string[]>('melodic_taste_genres', ['Lo-Fi', 'Synthwave', 'Electronic'])
   );
   const [prefs, setPrefs] = useState<Record<string, boolean>>(() => ({
-    pin_lock: localStorage.getItem('melodic_pin_lock') === '1',
-    explicit_filter: localStorage.getItem('melodic_explicit_filter') === '1',
     incognito: localStorage.getItem('melodic_incognito') === '1',
-    private_mode: localStorage.getItem('melodic_private_mode') === '1',
     notif_media: localStorage.getItem('melodic_notif_media') !== '0',
-    notif_rel: localStorage.getItem('melodic_notif_rel') !== '0',
-    notif_dl: localStorage.getItem('melodic_notif_dl') === '1',
-    gapless: localStorage.getItem('melodic_gapless') === '1',
     norm: localStorage.getItem('melodic_norm') === '1',
     use_proxy: localStorage.getItem('melodic_use_proxy') === '1',
   }));
@@ -210,10 +206,11 @@ export default function App() {
   const [toastMsg, setToastMsg] = useState<string | null>(null);
 
   const fileImportRef = useRef<HTMLInputElement | null>(null);
-  const artistCsvImportRef = useRef<HTMLInputElement | null>(null);
+  const artistImportRef = useRef<HTMLInputElement | null>(null);
   const audioImportRef = useRef<HTMLInputElement | null>(null);
   const audioFolderImportRef = useRef<HTMLInputElement | null>(null);
   const toastTimerRef = useRef<number | null>(null);
+  const offlineDownloadPendingRef = useRef<Set<string>>(new Set());
   const failedYtIdsRef = useRef<Set<string>>(new Set());
   const ytRetryCountRef = useRef<Record<string, number>>({});
   const currentTrackRef = useRef<Track | null>(null);
@@ -248,6 +245,43 @@ export default function App() {
     setToastMsg(msg);
     if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
     toastTimerRef.current = window.setTimeout(() => setToastMsg(null), 2600);
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    loadOfflineDownloads()
+      .then((downloads) => {
+        if (active) {
+          setOfflineDownloads(downloads);
+          const legacy = readJson<Track[]>('melodic_downloads', []);
+          if (legacy.length) {
+            const playableLegacy = legacy.filter(
+              (track) => track?.id && track?.src && !String(track.src).startsWith('blob:')
+            );
+            if (playableLegacy.length) {
+              setRecentHistory((prev) => {
+                const next = [
+                  ...playableLegacy,
+                  ...prev.filter((track) => !playableLegacy.some((legacyTrack) => legacyTrack.id === track.id)),
+                ].slice(0, 30);
+                localStorage.setItem('melodic_recent', JSON.stringify(next));
+                return next;
+              });
+            }
+            localStorage.removeItem('melodic_downloads');
+          }
+        } else {
+          downloads.forEach((track) => {
+            if (track.src.startsWith('blob:')) URL.revokeObjectURL(track.src);
+          });
+        }
+      })
+      .catch((error: unknown) => {
+        console.error('Offline downloads could not be restored', error);
+      });
+    return () => {
+      active = false;
+    };
   }, []);
 
   const shareTrackSafely = useCallback(
@@ -312,13 +346,17 @@ export default function App() {
       if (!t || !t.id || hiddenTrackIds.has(t.id)) return;
       if (!map.has(t.id)) map.set(t.id, t);
     };
+    offlineDownloads.forEach(push);
     recentHistory.forEach(push);
     importedTracks.forEach(push);
-    offlineDownloads.forEach(push);
     playlists.forEach((pl) => pl.tracks.forEach(push));
     Object.values(PLATFORM_CATALOGS).forEach((arr) => arr.forEach(push));
     return Array.from(map.values());
   }, [recentHistory, importedTracks, offlineDownloads, playlists, hiddenTrackIds]);
+
+  useEffect(() => {
+    audioEngine.setMediaSessionEnabled(prefs.notif_media !== false);
+  }, [prefs.notif_media]);
 
   // Sync CSS accent
   useEffect(() => {
@@ -330,7 +368,16 @@ export default function App() {
   useEffect(() => {
     if (restoreMode === 'nothing') return;
     const last = readJson<Track | null>('melodic_last_track', null);
-    if (last && !(last.src && last.src.startsWith('blob:'))) {
+    if (last?.src?.startsWith('offline://')) {
+      const id = decodeURIComponent(last.src.slice('offline://'.length));
+      void getOfflineDownload(id).then((track) => {
+        if (track) {
+          setCurrentTrack(track);
+          setQueue([track]);
+          setCurrentIndex(0);
+        }
+      });
+    } else if (last && !(last.src && last.src.startsWith('blob:'))) {
       setCurrentTrack(last);
       setQueue([last]);
       setCurrentIndex(0);
@@ -376,13 +423,22 @@ export default function App() {
       setDuration(track.duration || 0);
 
       if (!prefs.incognito) {
+        const offlineMatch = offlineDownloads.find((item) => item.id === track.id);
+        const persistentTrack =
+          track.src.startsWith('offline://')
+            ? track
+            : offlineMatch
+            ? { ...track, src: `offline://${encodeURIComponent(track.id)}` }
+            : null;
         setRecentHistory((prev) => {
-          const next = [track, ...prev.filter((t) => t.id !== track.id)].slice(0, 30);
+          const historyTrack = persistentTrack || (track.src.startsWith('blob:') ? null : track);
+          if (!historyTrack) return prev;
+          const next = [historyTrack, ...prev.filter((t) => t.id !== track.id)].slice(0, 30);
           localStorage.setItem('melodic_recent', JSON.stringify(next));
           return next;
         });
-        if (!track.src.startsWith('blob:')) {
-          localStorage.setItem('melodic_last_track', JSON.stringify(track));
+        if (persistentTrack) {
+          localStorage.setItem('melodic_last_track', JSON.stringify(persistentTrack));
         }
         setTotalPlays((p) => {
           const next = p + 1;
@@ -402,7 +458,7 @@ export default function App() {
 
       if (openDrawer) setFullPlayerOpen(true);
     },
-    [prefs.incognito]
+    [prefs.incognito, offlineDownloads]
   );
 
   const generateShuffled = useCallback((source: Track[], firstTrack?: Track): Track[] => {
@@ -1083,9 +1139,8 @@ export default function App() {
     }
   }, [importedArtists, allTracks, prewarmArtistsCache]);
 
-  const importArtistsFromCsvText = useCallback(
-    (content: string): number => {
-      const parsed = parseArtistsCsvContent(content);
+  const importArtists = useCallback(
+    (parsed: Array<{ name: string; genre?: string; cover?: string }>): number => {
       if (!parsed.length) return 0;
 
       const now = Date.now();
@@ -1125,17 +1180,62 @@ export default function App() {
     [lang, prewarmArtistsCache, showToast]
   );
 
-  const handleImportArtistsCsvFile = (file: File) => {
+  const importArtistsFromCsvText = useCallback(
+    (content: string): number => importArtists(parseArtistsCsvContent(content)),
+    [importArtists]
+  );
+
+  const handleImportArtistsFile = (file: File) => {
     const reader = new FileReader();
     reader.onload = (e) => {
       try {
         const content = String(e.target?.result || '');
-        const count = importArtistsFromCsvText(content);
+        const name = file.name.toLowerCase();
+        let parsed: Array<{ name: string; genre?: string; cover?: string }> = [];
+        if (name.endsWith('.m3u') || name.endsWith('.m3u8') || content.trimStart().startsWith('#EXTM3U')) {
+          const seen = new Set<string>();
+          parsed = parseM3uContent(content)
+            .filter((track) => track.artist && !['import', 'm3u', 'unknown'].includes(track.artist.toLowerCase()))
+            .filter((track) => {
+              const key = track.artist.trim().toLowerCase();
+              if (!key || seen.has(key)) return false;
+              seen.add(key);
+              return true;
+            })
+            .map((track) => ({ name: track.artist, cover: track.cover }));
+        } else if (name.endsWith('.json') || content.trimStart().startsWith('{') || content.trimStart().startsWith('[')) {
+          const json: unknown = JSON.parse(content);
+          const isRecord = (value: unknown): value is Record<string, unknown> =>
+            typeof value === 'object' && value !== null && !Array.isArray(value);
+          const artistList = Array.isArray(json)
+            ? json
+            : isRecord(json) && Array.isArray(json.artists)
+            ? json.artists
+            : isRecord(json) && Array.isArray(json.importedArtists)
+            ? json.importedArtists
+            : [];
+          parsed = artistList.flatMap((artist) => {
+            if (typeof artist === 'string' && artist.trim()) return [{ name: artist.trim() }];
+            if (!isRecord(artist)) return [];
+            const rawName = artist.name ?? artist.artist ?? artist.artistName;
+            if (typeof rawName !== 'string' || !rawName.trim()) return [];
+            const genre = typeof artist.genre === 'string' ? artist.genre : undefined;
+            const coverCandidate = artist.cover ?? artist.image ?? artist.photo;
+            const cover =
+              typeof coverCandidate === 'string' && /^https?:\/\//i.test(coverCandidate)
+                ? coverCandidate
+                : undefined;
+            return [{ name: rawName.trim(), genre, cover }];
+          });
+        } else {
+          parsed = parseArtistsCsvContent(content);
+        }
+        const count = importArtists(parsed);
         if (!count) {
-          showToast(lang === 'es' ? 'El CSV no contiene artistas válidos' : 'CSV has no valid artists');
+          showToast(lang === 'es' ? 'El archivo no contiene artistas válidos' : 'File has no valid artists');
         }
       } catch {
-        showToast(lang === 'es' ? 'Error al importar artistas CSV' : 'Error importing artists CSV');
+        showToast(lang === 'es' ? 'Error al importar artistas' : 'Error importing artists');
       }
     };
     reader.readAsText(file);
@@ -1956,8 +2056,79 @@ export default function App() {
     document.body.appendChild(a);
     a.click();
     a.remove();
+    window.setTimeout(() => URL.revokeObjectURL(a.href), 0);
     showToast(translate(lang, 'export'));
   };
+
+  const handleSaveOfflineTrack = useCallback(
+    async (track: Track) => {
+      if (offlineDownloads.some((download) => download.id === track.id)) {
+        showToast(lang === 'es' ? 'Ya está guardada sin conexión' : 'Already saved offline');
+        return;
+      }
+      if (offlineDownloadPendingRef.current.has(track.id)) return;
+      if (
+        track.platform === 'radio' ||
+        extractYouTubeId(track.youtubeId || track.src) ||
+        !track.src ||
+        track.src.startsWith('resolve://') ||
+        track.src.startsWith('offline://')
+      ) {
+        showToast(
+          lang === 'es'
+            ? 'Solo se pueden guardar archivos propios o enlaces directos autorizados'
+            : 'Only your own files or authorized direct audio links can be saved'
+        );
+        return;
+      }
+
+      offlineDownloadPendingRef.current.add(track.id);
+      showToast(lang === 'es' ? 'Guardando para escuchar sin conexión…' : 'Saving for offline listening…');
+
+      try {
+        const source = new URL(track.src, window.location.href);
+        const requestUrl =
+          /^https?:$/i.test(source.protocol) && source.origin !== window.location.origin
+            ? `/api/audio-proxy?url=${encodeURIComponent(source.href)}`
+            : track.src;
+        const response = await fetch(requestUrl);
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+
+        const declaredSize = Number(response.headers.get('content-length') || 0);
+        const maxDownloadSize = 512 * 1024 * 1024;
+        if (declaredSize > maxDownloadSize) {
+          throw new Error(lang === 'es' ? 'El archivo supera el límite de 512 MB' : 'File exceeds the 512 MB limit');
+        }
+
+        const blob = await response.blob();
+        if (!blob.size) throw new Error(lang === 'es' ? 'El archivo está vacío' : 'The audio file is empty');
+        if (blob.size > maxDownloadSize) {
+          throw new Error(lang === 'es' ? 'El archivo supera el límite de 512 MB' : 'File exceeds the 512 MB limit');
+        }
+
+        const mime = response.headers.get('content-type')?.split(';')[0].trim() || blob.type || track.mime || '';
+        const hasAudioExtension = /\.(mp3|m4a|aac|flac|ogg|opus|wav|webm)(?:$|[?#])/i.test(source.href);
+        if (!mime.startsWith('audio/') && !track.mime?.startsWith('audio/') && !hasAudioExtension) {
+          throw new Error(lang === 'es' ? 'El enlace no parece ser un archivo de audio' : 'The link is not an audio file');
+        }
+
+        const savedTrack = await saveOfflineDownload({ ...track, mime }, blob);
+        setOfflineDownloads((prev) => [savedTrack, ...prev.filter((item) => item.id !== savedTrack.id)]);
+        showToast(lang === 'es' ? 'Guardada para escuchar sin conexión' : 'Saved for offline listening');
+      } catch (error) {
+        console.error('Offline download failed', error);
+        const reason = error instanceof Error ? error.message : String(error);
+        showToast(
+          lang === 'es'
+            ? `No se pudo guardar: ${reason}`
+            : `Could not save audio: ${reason}`
+        );
+      } finally {
+        offlineDownloadPendingRef.current.delete(track.id);
+      }
+    },
+    [lang, offlineDownloads, showToast]
+  );
 
   const selectedPlaylist = useMemo(
     () => playlists.find((p) => p.id === selectedPlaylistId) || null,
@@ -1977,7 +2148,7 @@ export default function App() {
 
   return (
     <div
-      className="h-screen w-full overflow-hidden flex flex-col lg:flex-row bg-black text-zinc-100 relative"
+      className="melodic-app-shell h-screen w-full overflow-hidden flex flex-col lg:flex-row bg-black text-zinc-100 relative"
       onDragOver={(e) => {
         if (e.dataTransfer?.types?.includes('Files')) {
           e.preventDefault();
@@ -2019,12 +2190,12 @@ export default function App() {
         }}
       />
       <input
-        ref={artistCsvImportRef}
+        ref={artistImportRef}
         type="file"
-        accept=".csv,text/csv"
+        accept=".csv,.json,.m3u,.m3u8,text/csv,application/json,audio/x-mpegurl,application/vnd.apple.mpegurl"
         className="hidden"
         onChange={(e) => {
-          if (e.target.files?.[0]) handleImportArtistsCsvFile(e.target.files[0]);
+          if (e.target.files?.[0]) handleImportArtistsFile(e.target.files[0]);
           e.target.value = '';
         }}
       />
@@ -2067,7 +2238,7 @@ export default function App() {
                   type="button"
                   onClick={() => setActiveTab(item.id)}
                   className={`w-full min-h-[44px] flex items-center gap-3.5 px-3.5 rounded-xl text-sm font-medium transition-colors ${
-                    active ? 'bg-white/10 text-white' : 'text-zinc-400 hover:text-white hover:bg-white/[0.04]'
+                    active ? 'melodic-nav-active text-white' : 'text-zinc-400 hover:text-white hover:bg-white/[0.04]'
                   }`}
                 >
                   <Icon active={active} className="w-5 h-5 shrink-0" />
@@ -2135,6 +2306,7 @@ export default function App() {
               currentTrackId={currentTrack?.id}
               isPlaying={isPlaying}
               accentColor={accentColor}
+              tasteGenres={tasteGenres}
               onPlayQueue={startPlaybackQueue}
               onTogglePlay={handleTogglePlay}
               onStartRadio={(t) => void startTrackRadio(t)}
@@ -2199,8 +2371,9 @@ export default function App() {
                 localStorage.setItem('melodic_lib_asc', next ? '1' : '0');
               }}
               onGoSearch={() => setActiveTab('search')}
+              onCreatePlaylist={() => setActiveSheet('playlistModal')}
               onOpenPlusSheet={() => setActiveSheet('libPlus')}
-              onTriggerArtistsCsvImport={() => artistCsvImportRef.current?.click()}
+              onTriggerArtistsImport={() => artistImportRef.current?.click()}
               onShuffleAllArtists={() => void handleShuffleAllArtists()}
               onOpenServices={() => setActiveSheet('services')}
               onPlayQueue={startPlaybackQueue}
@@ -2236,7 +2409,6 @@ export default function App() {
               playerBg={playerBg}
               visualizerEnabled={visualizerEnabled}
               showPlatformTag={showPlatformTag}
-              audioQuality={audioQuality}
               restoreMode={restoreMode}
               insertPos={insertPos}
               continueQueue={continueQueue}
@@ -2252,11 +2424,10 @@ export default function App() {
               prefs={prefs}
               tasteGenres={tasteGenres}
               onTogglePref={(k) => {
-                setPrefs((prev) => {
-                  const nextVal = !prev[k];
-                  localStorage.setItem(`melodic_${k}`, nextVal ? '1' : '0');
-                  return { ...prev, [k]: nextVal };
-                });
+                const nextVal = !prefs[k];
+                localStorage.setItem(`melodic_${k}`, nextVal ? '1' : '0');
+                setPrefs((prev) => ({ ...prev, [k]: nextVal }));
+                if (k === 'norm') audioEngine.setVolume(audioEngine.getVolume());
               }}
               onUpdateProfile={(p) => {
                 setProfile(p);
@@ -2271,11 +2442,6 @@ export default function App() {
                   localStorage.setItem('melodic_taste_genres', JSON.stringify(next));
                   return next;
                 });
-              }}
-              onSetQuality={(q) => {
-                setAudioQuality(q);
-                localStorage.setItem('melodic_quality', q);
-                showToast(q.toUpperCase());
               }}
               onSetMiniStyle={(s) => {
                 setMiniStyle(s);
@@ -2334,11 +2500,17 @@ export default function App() {
                 localStorage.removeItem('melodic_recent');
                 localStorage.removeItem('melodic_last_track');
                 localStorage.removeItem('melodic_hidden_ids');
-                showToast(lang === 'es' ? 'Caché borrada' : 'Cache cleared');
+                showToast(lang === 'es' ? 'Datos temporales limpiados' : 'Temporary data cleared');
               }}
               onFactoryReset={() => {
                 localStorage.clear();
                 void clearPlaylistsDb();
+                void clearOfflineDownloads().catch((error: unknown) => {
+                  console.error('Offline downloads could not be cleared', error);
+                });
+                offlineDownloads.forEach((track) => {
+                  if (track.src.startsWith('blob:')) URL.revokeObjectURL(track.src);
+                });
                 setLikedTrackIds(new Set());
                 setPlaylists([]);
                 setOfflineDownloads([]);
@@ -2402,6 +2574,7 @@ export default function App() {
                   className={`min-h-[44px] flex items-center justify-center rounded-full transition-colors ${
                     active ? 'text-white' : 'text-zinc-400 hover:text-zinc-200'
                   }`}
+                  style={active ? { color: accentColor } : undefined}
                 >
                   <Icon active={active} className="w-6 h-6" />
                 </button>
@@ -2430,7 +2603,6 @@ export default function App() {
         ytBlocked={ytBlocked}
         overlayOpen={activeSheet !== null}
         codecLabel={currentCodec || currentTrack?.codec}
-        audioQuality={audioQuality}
         backgroundMode={playerBg}
         visualizerEnabled={visualizerEnabled}
         accentColor={accentColor}
@@ -2480,14 +2652,7 @@ export default function App() {
           }
         }}
         onDownload={() => {
-          if (!currentTrack) return;
-          setOfflineDownloads((prev) => {
-            if (prev.some((d) => d.id === currentTrack.id)) return prev;
-            const next = [currentTrack, ...prev];
-            localStorage.setItem('melodic_downloads', JSON.stringify(next));
-            return next;
-          });
-          showToast(lang === 'es' ? 'Guardado en Descargas' : 'Saved to Downloads');
+          if (currentTrack) void handleSaveOfflineTrack(currentTrack);
         }}
         onShare={() => {
           if (currentTrack) void shareTrackSafely(currentTrack);
@@ -2561,7 +2726,7 @@ export default function App() {
         onPlayQueue={startPlaybackQueue}
         onJumpToQueueIndex={(idx) => playTrackFromList(activeList, idx)}
         onTriggerFileImport={() => fileImportRef.current?.click()}
-        onTriggerArtistsCsvImport={() => artistCsvImportRef.current?.click()}
+        onTriggerArtistsImport={() => artistImportRef.current?.click()}
         onTriggerAudioImport={() => audioImportRef.current?.click()}
         onTriggerAudioFolderImport={() => audioFolderImportRef.current?.click()}
         onComposeQuickMix={() => {
@@ -2658,25 +2823,7 @@ export default function App() {
           showToast(translate(lang, 'addedQueue'));
         }}
         onContextLike={toggleLike}
-        onContextDownload={(t) => {
-          setOfflineDownloads((prev) => {
-            if (prev.some((d) => d.id === t.id)) return prev;
-            const next = [t, ...prev];
-            localStorage.setItem('melodic_downloads', JSON.stringify(next));
-            return next;
-          });
-          if (t.youtubeId) {
-            showToast(lang === 'es' ? 'Guardado en Descargas' : 'Saved to Downloads');
-          } else if (t.src && (t.src.startsWith('blob:') || t.src.startsWith('http'))) {
-            const a = document.createElement('a');
-            a.href = t.src;
-            a.download = `${t.artist || 'track'} - ${t.title || 'audio'}.mp3`;
-            document.body.appendChild(a);
-            a.click();
-            a.remove();
-            showToast(lang === 'es' ? 'Descarga iniciada' : 'Download started');
-          }
-        }}
+        onContextDownload={(t) => void handleSaveOfflineTrack(t)}
         onContextGoArtist={(t) => {
           setFullPlayerOpen(false);
           setActiveTab('search');

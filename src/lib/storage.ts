@@ -1,9 +1,16 @@
-import type { Playlist } from '../types';
+import type { Playlist, Track } from '../types';
 
 const DB_NAME = 'melodic_db';
-const DB_VERSION = 1;
+const DB_VERSION = 2;
 const STORE_NAME = 'kv';
+const DOWNLOADS_STORE = 'downloads';
 const PLAYLISTS_KEY = 'playlists';
+
+interface OfflineDownloadRecord {
+  id: string;
+  track: Track;
+  blob: Blob;
+}
 
 function openDb(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
@@ -17,9 +24,92 @@ function openDb(): Promise<IDBDatabase> {
       if (!db.objectStoreNames.contains(STORE_NAME)) {
         db.createObjectStore(STORE_NAME);
       }
+      if (!db.objectStoreNames.contains(DOWNLOADS_STORE)) {
+        db.createObjectStore(DOWNLOADS_STORE);
+      }
     };
     req.onsuccess = () => resolve(req.result);
     req.onerror = () => reject(req.error || new Error('IndexedDB open failed'));
+  });
+}
+
+export async function saveOfflineDownload(track: Track, blob: Blob): Promise<Track> {
+  const db = await openDb();
+  const savedTrack = { ...track, src: `offline://${encodeURIComponent(track.id)}`, mime: blob.type || track.mime };
+  await new Promise<void>((resolve, reject) => {
+    const tx = db.transaction(DOWNLOADS_STORE, 'readwrite');
+    tx.objectStore(DOWNLOADS_STORE).put({ id: track.id, track: savedTrack, blob }, track.id);
+    tx.oncomplete = () => {
+      db.close();
+      resolve();
+    };
+    tx.onerror = () => {
+      db.close();
+      reject(tx.error || new Error('Offline download save failed'));
+    };
+    tx.onabort = () => {
+      db.close();
+      reject(tx.error || new Error('Offline download save aborted'));
+    };
+  });
+  return { ...savedTrack, src: URL.createObjectURL(blob) };
+}
+
+export async function loadOfflineDownloads(): Promise<Track[]> {
+  const db = await openDb();
+  const records = await new Promise<OfflineDownloadRecord[]>((resolve, reject) => {
+    const tx = db.transaction(DOWNLOADS_STORE, 'readonly');
+    const request = tx.objectStore(DOWNLOADS_STORE).getAll();
+    request.onsuccess = () => {
+      db.close();
+      resolve(request.result as OfflineDownloadRecord[]);
+    };
+    request.onerror = () => {
+      db.close();
+      reject(request.error || new Error('Offline downloads could not be loaded'));
+    };
+  });
+  return records.map(({ track, blob }) => ({ ...track, src: URL.createObjectURL(blob) }));
+}
+
+export async function getOfflineDownload(id: string): Promise<Track | null> {
+  const db = await openDb();
+  return new Promise<Track | null>((resolve, reject) => {
+    const tx = db.transaction(DOWNLOADS_STORE, 'readonly');
+    const request = tx.objectStore(DOWNLOADS_STORE).get(id);
+    request.onsuccess = () => {
+      db.close();
+      const record = request.result as OfflineDownloadRecord | undefined;
+      if (!record?.blob) {
+        resolve(null);
+        return;
+      }
+      resolve({ ...record.track, src: URL.createObjectURL(record.blob) });
+    };
+    request.onerror = () => {
+      db.close();
+      reject(request.error || new Error('Offline download could not be loaded'));
+    };
+  });
+}
+
+export async function clearOfflineDownloads(): Promise<void> {
+  const db = await openDb();
+  await new Promise<void>((resolve, reject) => {
+    const tx = db.transaction(DOWNLOADS_STORE, 'readwrite');
+    tx.objectStore(DOWNLOADS_STORE).clear();
+    tx.oncomplete = () => {
+      db.close();
+      resolve();
+    };
+    tx.onerror = () => {
+      db.close();
+      reject(tx.error || new Error('Offline downloads could not be cleared'));
+    };
+    tx.onabort = () => {
+      db.close();
+      reject(tx.error || new Error('Offline download clear aborted'));
+    };
   });
 }
 

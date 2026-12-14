@@ -132,7 +132,7 @@ interface SheetsAndModalsProps {
   onPlayQueue: (tracks: Track[], idx: number) => void;
   onJumpToQueueIndex: (idx: number) => void;
   onTriggerFileImport: () => void;
-  onTriggerArtistsCsvImport: () => void;
+  onTriggerArtistsImport: () => void;
   onTriggerAudioImport: () => void;
   onTriggerAudioFolderImport: () => void;
   onComposeQuickMix: () => void;
@@ -195,7 +195,7 @@ export const SheetsAndModals: React.FC<SheetsAndModalsProps> = ({
   onPlayQueue,
   onJumpToQueueIndex,
   onTriggerFileImport,
-  onTriggerArtistsCsvImport,
+  onTriggerArtistsImport,
   onTriggerAudioImport,
   onTriggerAudioFolderImport,
   onComposeQuickMix,
@@ -354,11 +354,11 @@ export const SheetsAndModals: React.FC<SheetsAndModalsProps> = ({
           />
           <ActionButton
             icon={UserPlus}
-            label={es ? 'Importar artistas (CSV)' : 'Import artists (CSV)'}
-            sub={es ? 'Añade una lista CSV de artistas a tu biblioteca' : 'Add a CSV list of artists to your library'}
+            label={es ? 'Importar artistas' : 'Import artists'}
+            sub={es ? 'CSV, JSON o M3U/M3U8' : 'CSV, JSON, or M3U/M3U8'}
             onClick={() => {
               onClose();
-              onTriggerArtistsCsvImport();
+              onTriggerArtistsImport();
             }}
           />
           <ActionButton

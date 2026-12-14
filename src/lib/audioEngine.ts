@@ -105,6 +105,7 @@ class MelodicAudioEngine {
   private ytStallTimer: number | null = null;
   private ytWantPlay = false;
   private volume = 0.9;
+  private mediaSessionEnabled = true;
   private activeLoadSeq = 0;
   private fallbackYtIdOnStreamError: string | null = null;
   private remoteContentLength = 0;
@@ -275,7 +276,7 @@ class MelodicAudioEngine {
   }
 
   private setupMediaSessionHandlers() {
-    if (typeof navigator !== 'undefined' && 'mediaSession' in navigator) {
+    if (this.mediaSessionEnabled && typeof navigator !== 'undefined' && 'mediaSession' in navigator) {
       try {
         navigator.mediaSession.setActionHandler('play', () => this.play());
         navigator.mediaSession.setActionHandler('pause', () => this.pause());
@@ -284,6 +285,22 @@ class MelodicAudioEngine {
       } catch {
         // Ignore unsupported actions
       }
+    }
+  }
+
+  public setMediaSessionEnabled(enabled: boolean) {
+    this.mediaSessionEnabled = enabled;
+    if (enabled) {
+      this.setupMediaSessionHandlers();
+      return;
+    }
+    if (typeof navigator === 'undefined' || !('mediaSession' in navigator)) return;
+    try {
+      for (const action of ['play', 'pause', 'nexttrack', 'previoustrack'] as const) {
+        navigator.mediaSession.setActionHandler(action, null);
+      }
+    } catch {
+      // Ignore unsupported actions
     }
   }
 

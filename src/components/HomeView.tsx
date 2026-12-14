@@ -15,6 +15,7 @@ interface HomeViewProps {
   currentTrackId?: string;
   isPlaying: boolean;
   accentColor: string;
+  tasteGenres: string[];
   onPlayQueue: (tracks: Track[], index: number) => void;
   onTogglePlay: () => void;
   onStartRadio: (track: Track) => void;
@@ -29,6 +30,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
   currentTrackId,
   isPlaying,
   accentColor,
+  tasteGenres,
   onPlayQueue,
   onTogglePlay,
   onStartRadio,
@@ -38,10 +40,14 @@ export const HomeView: React.FC<HomeViewProps> = ({
   const [recentPage, setRecentPage] = useState(0);
 
   const mixes = useMemo(() => {
-    const t0 = allTracks[0];
-    const t1 = allTracks[1] || allTracks[0];
-    const t2 = allTracks[2] || allTracks[0];
-    const t3 = allTracks[3] || allTracks[0];
+    const preferredTracks = allTracks.filter((track) =>
+      tasteGenres.some((genre) => (track.genre || '').toLowerCase().includes(genre.toLowerCase()))
+    );
+    const recommendationPool = preferredTracks.length ? preferredTracks : allTracks;
+    const t0 = recommendationPool[0];
+    const t1 = recommendationPool[1] || t0;
+    const t2 = recommendationPool[2] || t0;
+    const t3 = recommendationPool[3] || t0;
 
     return [
       {
@@ -51,33 +57,33 @@ export const HomeView: React.FC<HomeViewProps> = ({
         secondArtist: t1?.artist || 'Synthwave',
         avatar1: t0?.cover || COVER_ARTWORKS.neonSynth,
         avatar2: t1?.cover || COVER_ARTWORKS.velvetEcho,
-        extraCount: Math.max(0, allTracks.length - 2),
+        extraCount: Math.max(0, recommendationPool.length - 2),
         cover: t0?.cover || COVER_ARTWORKS.neonSynth,
-        tracks: allTracks,
+        tracks: recommendationPool,
       },
       {
         key: 'taste',
         title: translate(lang, 'tasteByTrack'),
         subtitle: t1 ? `${t1.artist} - ${t1.title}` : 'Radio Mix',
         cover: t1?.cover || COVER_ARTWORKS.velvetEcho,
-        tracks: [...allTracks].reverse(),
+        tracks: [...recommendationPool].reverse(),
       },
       {
         key: 'releases',
         title: translate(lang, 'releases'),
         subtitle: t2 ? `${t2.artist} - ${t2.title}` : 'New Rotation',
         cover: t2?.cover || COVER_ARTWORKS.lofiRain,
-        tracks: [...allTracks].slice(0, 12),
+        tracks: [...recommendationPool].slice(0, 12),
       },
       {
         key: 'similar',
         title: translate(lang, 'similarTo'),
         subtitle: t3 ? `${t3.artist} - ${t3.title}` : 'Late Night',
         cover: t3?.cover || COVER_ARTWORKS.grooveRadio,
-        tracks: [...allTracks].sort((a, b) => a.title.localeCompare(b.title)),
+        tracks: [...recommendationPool].sort((a, b) => a.title.localeCompare(b.title)),
       },
     ];
-  }, [allTracks, lang]);
+  }, [allTracks, lang, tasteGenres]);
 
   const recentPool = useMemo(
     () => (recentHistory.length ? recentHistory : allTracks).slice(0, 20),
