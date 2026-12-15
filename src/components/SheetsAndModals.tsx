@@ -13,6 +13,7 @@ import {
   Link2,
   ListEnd,
   ListPlus,
+  MoreVertical,
   Pencil,
   Play,
   Plus,
@@ -680,6 +681,19 @@ export const SheetsAndModals: React.FC<SheetsAndModalsProps> = ({
   const [editCover, setEditCover] = useState('');
   const [visiblePlaylistCount, setVisiblePlaylistCount] = useState(120);
   const [visibleQueueCount, setVisibleQueueCount] = useState(120);
+  const [queueMenu, setQueueMenu] = useState<{ track: Track; index: number } | null>(null);
+
+  useEffect(() => {
+    if (activeSheet !== 'queue' || (queueMenu && queue[queueMenu.index] !== queueMenu.track)) {
+      setQueueMenu(null);
+    }
+  }, [activeSheet, queue, queueMenu]);
+
+  const menuTrack = activeSheet === 'queue' ? queueMenu?.track : contextTrack;
+  const closeTrackMenu = () => {
+    if (activeSheet === 'queue') setQueueMenu(null);
+    else onClose();
+  };
 
   useEffect(() => {
     setVisiblePlaylistCount(120);
@@ -719,7 +733,7 @@ export const SheetsAndModals: React.FC<SheetsAndModalsProps> = ({
       case 'importLink':
         return translate(lang, 'importLink');
       case 'queue':
-        return translate(lang, 'queue');
+        return queueMenu?.track.title || translate(lang, 'queue');
       case 'timer':
         return translate(lang, 'timer');
       case 'eq':
@@ -776,7 +790,7 @@ export const SheetsAndModals: React.FC<SheetsAndModalsProps> = ({
       open={!!activeSheet}
       title={sheetTitle}
       maxWidthClass={activeSheet === 'eq' ? 'sm:max-w-3xl' : 'sm:max-w-lg'}
-      onClose={onClose}
+      onClose={queueMenu && activeSheet === 'queue' ? closeTrackMenu : onClose}
     >
       {activeSheet === 'libPlus' && (
         <div className="space-y-1">
@@ -1075,7 +1089,7 @@ export const SheetsAndModals: React.FC<SheetsAndModalsProps> = ({
         </div>
       )}
 
-      {activeSheet === 'queue' && (
+      {activeSheet === 'queue' && !queueMenu && (
         <div className="space-y-3">
           {/* Infinity Queue + Load More Similar Controls */}
           <div className="flex flex-wrap items-center justify-between gap-2 pb-1 border-b border-white/10">
@@ -1153,22 +1167,12 @@ export const SheetsAndModals: React.FC<SheetsAndModalsProps> = ({
 
                     <button
                       type="button"
-                      onClick={() => onContextNotInterested(tr)}
-                      className="min-w-[34px] min-h-[34px] rounded-lg flex items-center justify-center text-zinc-400 hover:text-rose-400 hover:bg-rose-500/10 transition-colors shrink-0"
-                      aria-label={translate(lang, 'notInterested')}
-                      title={translate(lang, 'notInterested')}
+                      onClick={() => setQueueMenu({ track: tr, index: i })}
+                      className="min-w-[44px] min-h-[44px] rounded-lg flex items-center justify-center text-zinc-400 hover:text-white hover:bg-white/10 transition-colors shrink-0"
+                      aria-label={`${es ? 'Opciones de' : 'Options for'} ${tr.title}`}
+                      title={es ? 'Opciones de canción' : 'Track options'}
                     >
-                      <Ban className="w-4 h-4" />
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => onRemoveFromQueueIndex(i)}
-                      className="min-w-[34px] min-h-[34px] rounded-lg flex items-center justify-center text-zinc-400 hover:text-white hover:bg-white/10 transition-colors shrink-0"
-                      aria-label={translate(lang, 'remove')}
-                      title={translate(lang, 'remove')}
-                    >
-                      <X className="w-4 h-4" />
+                      <MoreVertical className="w-5 h-5" />
                     </button>
                   </div>
                 );
@@ -1479,37 +1483,49 @@ export const SheetsAndModals: React.FC<SheetsAndModalsProps> = ({
         </div>
       )}
 
-      {activeSheet === 'trackContext' && contextTrack && (
+      {(activeSheet === 'trackContext' || (activeSheet === 'queue' && queueMenu)) && menuTrack && (
         <div className="space-y-2">
           <div className="flex items-center gap-3 pb-3 mb-2 border-b border-white/10">
-            <CoverArt track={contextTrack} alt={contextTrack.title} className="w-12 h-12" rounded="rounded-lg" />
+            <CoverArt track={menuTrack} alt={menuTrack.title} className="w-12 h-12" rounded="rounded-lg" />
             <div className="min-w-0">
-              <p className="text-sm font-semibold text-white truncate">{contextTrack.title}</p>
-              <p className="text-xs text-zinc-400 truncate">{contextTrack.artist}</p>
+              <p className="text-sm font-semibold text-white truncate">{menuTrack.title}</p>
+              <p className="text-xs text-zinc-400 truncate">{menuTrack.artist}</p>
             </div>
           </div>
+          {queueMenu && activeSheet === 'queue' && (
+            <ActionButton
+              icon={X}
+              label={es ? 'Quitar de la cola' : 'Remove from queue'}
+              onClick={() => {
+                if (queue[queueMenu.index] === queueMenu.track) {
+                  onRemoveFromQueueIndex(queueMenu.index);
+                }
+                closeTrackMenu();
+              }}
+            />
+          )}
           <ActionButton
             icon={ListPlus}
             label={translate(lang, 'playNext')}
             onClick={() => {
-              onContextPlayNext(contextTrack);
-              onClose();
+              onContextPlayNext(menuTrack);
+              closeTrackMenu();
             }}
           />
           <ActionButton
             icon={ListEnd}
             label={translate(lang, 'toQueue')}
             onClick={() => {
-              onContextToQueue(contextTrack);
-              onClose();
+              onContextToQueue(menuTrack);
+              closeTrackMenu();
             }}
           />
           <ActionButton
             icon={Heart}
-            label={likedTrackIds.has(contextTrack.id) ? translate(lang, 'favorites') + ' ✓' : translate(lang, 'favorites')}
+            label={likedTrackIds.has(menuTrack.id) ? translate(lang, 'favorites') + ' ✓' : translate(lang, 'favorites')}
             onClick={() => {
-              onContextLike(contextTrack);
-              onClose();
+              onContextLike(menuTrack);
+              closeTrackMenu();
             }}
           />
           <ActionButton
@@ -1517,37 +1533,37 @@ export const SheetsAndModals: React.FC<SheetsAndModalsProps> = ({
             label={translate(lang, 'startRadio')}
             sub={es ? 'Crear emisora con canciones similares' : 'Build station from similar songs'}
             onClick={() => {
-              onContextTaste(contextTrack);
-              onClose();
+              onContextTaste(menuTrack);
+              closeTrackMenu();
             }}
           />
           <ActionButton
             icon={Plus}
             label={translate(lang, 'addPlaylist')}
-            onClick={() => onContextAddToPlaylist(contextTrack)}
+            onClick={() => onContextAddToPlaylist(menuTrack)}
           />
           <ActionButton
             icon={Download}
             label={translate(lang, 'download')}
             onClick={() => {
-              onContextDownload(contextTrack);
-              onClose();
+              onContextDownload(menuTrack);
+              closeTrackMenu();
             }}
           />
           <ActionButton
             icon={User}
-            label={`${translate(lang, 'goArtist')} · ${contextTrack.artist}`}
+            label={`${translate(lang, 'goArtist')} · ${menuTrack.artist}`}
             onClick={() => {
-              onContextGoArtist(contextTrack);
+              onContextGoArtist(menuTrack);
               onClose();
             }}
           />
-          {onContextGoAlbum && contextTrack.album && (
+          {onContextGoAlbum && menuTrack.album && (
             <ActionButton
               icon={Disc3}
-              label={`${es ? 'Ver álbum' : 'View album'} · ${contextTrack.album}`}
+              label={`${es ? 'Ver álbum' : 'View album'} · ${menuTrack.album}`}
               onClick={() => {
-                onContextGoAlbum(contextTrack);
+                onContextGoAlbum(menuTrack);
                 onClose();
               }}
             />
@@ -1556,17 +1572,17 @@ export const SheetsAndModals: React.FC<SheetsAndModalsProps> = ({
             icon={Share2}
             label={translate(lang, 'share')}
             onClick={() => {
-              onContextShare(contextTrack);
-              onClose();
+              onContextShare(menuTrack);
+              closeTrackMenu();
             }}
           />
-          {extractYouTubeId(contextTrack.youtubeId || contextTrack.src) && (
+          {extractYouTubeId(menuTrack.youtubeId || menuTrack.src) && (
             <ActionButton
               icon={Youtube}
               label={es ? 'Abrir en YouTube' : 'Open in YouTube'}
               onClick={() => {
-                onContextOpenYouTube(contextTrack);
-                onClose();
+                onContextOpenYouTube(menuTrack);
+                closeTrackMenu();
               }}
             />
           )}
@@ -1575,8 +1591,8 @@ export const SheetsAndModals: React.FC<SheetsAndModalsProps> = ({
             label={translate(lang, 'notInterested')}
             danger
             onClick={() => {
-              onContextNotInterested(contextTrack);
-              onClose();
+              onContextNotInterested(menuTrack);
+              closeTrackMenu();
             }}
           />
         </div>

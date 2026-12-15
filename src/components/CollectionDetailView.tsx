@@ -19,6 +19,7 @@ import {
 import { CoverArt } from './CoverArt';
 import { formatTime, upgradeCoverUrl } from '../lib/importers';
 import { safeApiFetchJson, searchMusicDirectClient } from '../lib/directResolver';
+import { isUnavailableTrack } from '../lib/unavailableTracks';
 import { resolveLanguage, translate } from '../i18n';
 import type { ImportedArtist, Language, Playlist, Track } from '../types';
 
@@ -76,6 +77,7 @@ interface CollectionDetailViewProps {
   accentColor: string;
   allTracks: Track[];
   playlists: Playlist[];
+  unavailableVideoIds: Set<string>;
   likedTrackIds: Set<string>;
   offlineDownloads: Track[];
   importedArtists: ImportedArtist[];
@@ -117,6 +119,7 @@ export const CollectionDetailView: React.FC<CollectionDetailViewProps> = ({
   accentColor,
   allTracks,
   playlists,
+  unavailableVideoIds,
   likedTrackIds,
   offlineDownloads,
   importedArtists,
@@ -168,7 +171,7 @@ export const CollectionDetailView: React.FC<CollectionDetailViewProps> = ({
     }
   }, [activePlaylist, onBack, target.kind]);
 
-  const resolved = useMemo(() => {
+  const rawResolved = useMemo(() => {
     const mergeUnique = (...lists: Track[][]): Track[] => {
       const map = new Map<string, Track>();
       for (const list of lists) {
@@ -303,6 +306,11 @@ export const CollectionDetailView: React.FC<CollectionDetailViewProps> = ({
       isRound: false,
     };
   }, [activePlaylist, allTracks, es, fetchedArtistTracks, importedArtists, lang, likedTrackIds, offlineDownloads, target]);
+
+  const resolved = useMemo(
+    () => ({ ...rawResolved, tracks: rawResolved.tracks.filter((track) => !isUnavailableTrack(track, unavailableVideoIds)) }),
+    [rawResolved, unavailableVideoIds]
+  );
 
   const fetchMoreArtistTracks = async (silentIfEmpty = false) => {
     if (target.kind !== 'artist' || fetchingArtist) return;

@@ -963,7 +963,7 @@ class MelodicAudioEngine {
             this.onPlayStateChange?.(false);
             const failedId = this.currentYtId || '';
             if (this.onYtError && failedId) {
-              this.onYtError(failedId, ev?.data ?? 150);
+              this.onYtError(failedId, ev?.data ?? 0);
             } else {
               this.onError?.('YouTube track unavailable in embed');
             }
@@ -1358,6 +1358,20 @@ class MelodicAudioEngine {
     }
     this.audio.pause();
     this.plainAudio.pause();
+  }
+
+  public stopYouTube() {
+    if (!this.ytMode) return;
+    this.pause();
+    this.ytMode = false;
+    this.currentYtId = null;
+    this.ytDuration = 0;
+    if (this.ytTimer) {
+      window.clearInterval(this.ytTimer);
+      this.ytTimer = null;
+    }
+    this.onYtModeChange?.(false);
+    this.updateYtHostLayout();
   }
 
   public togglePlay() {

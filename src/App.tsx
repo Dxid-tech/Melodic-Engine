@@ -4,6 +4,7 @@ import { AlertTriangle, FolderSync, Loader2, Plus, SlidersHorizontal } from 'luc
 import { PLATFORM_CATALOGS } from './data/catalog';
 import { audioEngine } from './lib/audioEngine';
 import { diversifyRadioTracks, hasCompatibleRadioGenre } from './lib/radio';
+import { isUnavailableTrack, isUnavailableYouTubeError, removeUnavailableFromQueue } from './lib/unavailableTracks';
 import {
   decodePlaylistBuffer,
   derivePlaylistNameFromFile,
@@ -252,6 +253,8 @@ export default function App() {
   const [hiddenTrackIds, setHiddenTrackIds] = useState<Set<string>>(
     () => new Set(readJson<string[]>('melodic_hidden_ids', []))
   );
+  const [unavailableVideoIds, setUnavailableVideoIds] = useState<Set<string>>(() => new Set());
+  const unavailableVideoIdsRef = useRef(unavailableVideoIds);
   const [importedTracks, setImportedTracks] = useState<Track[]>(() =>
     readJson<Track[]>('melodic_imported_tracks', [])
   );
@@ -741,7 +744,7 @@ export default function App() {
   const allTracks = useMemo(() => {
     const map = new Map<string, Track>();
     const push = (rawTrack: Track) => {
-      if (!rawTrack || !rawTrack.id || isTrackHidden(rawTrack, hiddenTrackIds)) return;
+      if (!rawTrack || !rawTrack.id || isTrackHidden(rawTrack, hiddenTrackIds) || isUnavailableTrack(rawTrack, unavailableVideoIds)) return;
       const cachedArt = resolvedArtworkMap[rawTrack.id];
       const t =
         cachedArt?.cover && isGenericFallbackCover(rawTrack.cover)
@@ -759,7 +762,19 @@ export default function App() {
     playlists.forEach((pl) => pl.tracks.forEach(push));
     Object.values(PLATFORM_CATALOGS).forEach((arr) => arr.forEach(push));
     return Array.from(map.values());
-  }, [recentHistory, importedTracks, offlineDownloads, playlists, hiddenTrackIds, resolvedArtworkMap]);
+  }, [recentHistory, importedTracks, offlineDownloads, playlists, hiddenTrackIds, unavailableVideoIds, resolvedArtworkMap]);
+
+  const visiblePlaylists = useMemo(
+    () => playlists.map((playlist) => ({
+      ...playlist,
+      tracks: playlist.tracks.filter((track) => !isUnavailableTrack(track, unavailableVideoIds)),
+    })),
+    [playlists, unavailableVideoIds]
+  );
+  const visibleRecentHistory = useMemo(
+    () => recentHistory.filter((track) => !isUnavailableTrack(track, unavailableVideoIds)),
+    [recentHistory, unavailableVideoIds]
+  );
 
   useEffect(() => {
     audioEngine.setMediaSessionEnabled(prefs.notif_media !== false);
@@ -1015,16 +1030,22 @@ export default function App() {
       consecutivePlaybackFailuresRef.current = 0;
       if (!keepStation) setActiveStationLabel(null);
       const clamped = Math.max(0, Math.min(tracks.length - 1, startIndex));
-      setQueue(tracks);
+      if (isUnavailableTrack(tracks[clamped], unavailableVideoIds)) {
+        showToast(resolveLanguage(lang) === 'es' ? 'Esta canción no está disponible' : 'This track is unavailable');
+        return;
+      }
+      const playable = tracks.filter((track) => !isUnavailableTrack(track, unavailableVideoIds));
+      const playableIndex = tracks.slice(0, clamped).filter((track) => !isUnavailableTrack(track, unavailableVideoIds)).length;
+      setQueue(playable);
       if (isShuffle) {
-        const shuf = generateShuffled(tracks, tracks[clamped]);
+        const shuf = generateShuffled(playable, tracks[clamped]);
         setShuffledQueue(shuf);
         playTrackFromList(shuf, 0, true);
       } else {
-        playTrackFromList(tracks, clamped, true);
+        playTrackFromList(playable, playableIndex, true);
       }
     },
-    [isShuffle, generateShuffled, playTrackFromList]
+    [isShuffle, generateShuffled, playTrackFromList, unavailableVideoIds, lang, showToast]
   );
 
   const getLocalSimilarTracks = useCallback(
@@ -1034,7 +1055,7 @@ export default function App() {
       const scored: Array<{ track: Track; score: number }> = [];
 
       for (const t of allTracks) {
-        if (!t || isTrackHidden(t, hiddenTrackIds)) continue;
+        if (!t || isTrackHidden(t, hiddenTrackIds) || isUnavailableTrack(t, unavailableVideoIds)) continue;
         if (!hasCompatibleRadioGenre(seed, t)) continue;
         const yt = t.youtubeId || '';
         const meta = `${String(t.title || '').toLowerCase()}::${String(t.artist || '').toLowerCase()}`;
@@ -1052,7 +1073,7 @@ export default function App() {
       scored.sort((a, b) => b.score - a.score);
       return scored.map((item) => item.track);
     },
-    [allTracks, hiddenTrackIds]
+    [allTracks, hiddenTrackIds, unavailableVideoIds]
   );
 
   const fetchSimilarBatch = useCallback(
@@ -1094,6 +1115,7 @@ export default function App() {
         if (
           !t ||
           isTrackHidden(t, hiddenTrackIds) ||
+          isUnavailableTrack(t, unavailableVideoIdsRef.current) ||
           !hasCompatibleRadioGenre(seed, t) ||
           t.codec?.toLowerCase().includes('preview')
         ) continue;
@@ -1107,7 +1129,7 @@ export default function App() {
       }
       return diversifyRadioTracks(merged, seed).slice(0, limit);
     },
-    [getLocalSimilarTracks, hiddenTrackIds, prefs.use_proxy, proxyHost, youtubeApiKey]
+    [getLocalSimilarTracks, hiddenTrackIds, unavailableVideoIds, prefs.use_proxy, proxyHost, youtubeApiKey]
   );
 
   const extendInfinityQueue = useCallback(
@@ -1149,7 +1171,7 @@ export default function App() {
         shuffledQueueRef.current.forEach(markSeen);
 
         const fresh = additions.filter((t) => {
-          if (isTrackHidden(t, hiddenTrackIds)) return false;
+          if (isTrackHidden(t, hiddenTrackIds) || isUnavailableTrack(t, unavailableVideoIdsRef.current)) return false;
           const yt = t.youtubeId || '';
           const meta = `${String(t.title || '').toLowerCase()}::${String(t.artist || '').toLowerCase()}`;
           return !latestSeen.has(t.id) && !(yt && latestSeen.has(yt)) && !latestSeen.has(meta);
@@ -1178,7 +1200,7 @@ export default function App() {
         setInfinityLoading(false);
       }
     },
-    [fetchSimilarBatch, generateShuffled, hiddenTrackIds, playTrackFromList]
+    [fetchSimilarBatch, generateShuffled, hiddenTrackIds, unavailableVideoIds, playTrackFromList]
   );
 
   const handleToggleInfinityQueue = useCallback(() => {
@@ -1438,7 +1460,7 @@ export default function App() {
           const currFolder = currentTrack.folder || currentTrack.album || '';
           const folderGroups = new Map<string, Track[]>();
           allTracks.forEach((tr) => {
-            if (isTrackHidden(tr, hiddenTrackIds)) return;
+            if (isTrackHidden(tr, hiddenTrackIds) || isUnavailableTrack(tr, unavailableVideoIds)) return;
             const key = tr.folder || tr.album || '';
             if (!key) return;
             if (!folderGroups.has(key)) folderGroups.set(key, []);
@@ -1501,6 +1523,7 @@ export default function App() {
       currentTrack,
       allTracks,
       hiddenTrackIds,
+      unavailableVideoIds,
       isShuffle,
       infinityQueue,
       getLocalSimilarTracks,
@@ -1586,14 +1609,45 @@ export default function App() {
       return null;
     };
     audioEngine.onError = (msg) => showToast(msg);
-    audioEngine.onYtError = () => {
+    audioEngine.onYtError = (videoId, code) => {
+      const current = currentTrackRef.current;
+      if (isUnavailableYouTubeError(code) && current && isUnavailableTrack(current, new Set([videoId]))) {
+        const unavailable = new Set(unavailableVideoIdsRef.current);
+        unavailable.add(videoId);
+        unavailableVideoIdsRef.current = unavailable;
+        setUnavailableVideoIds(unavailable);
+        const oldActive = activeListRef.current;
+        const oldIndex = currentIndexRef.current;
+        const activeResult = removeUnavailableFromQueue(oldActive, videoId, oldIndex);
+        const nextQueue = removeUnavailableFromQueue(queueRef.current, videoId, oldIndex).remaining;
+        const nextShuffled = removeUnavailableFromQueue(shuffledQueueRef.current, videoId, oldIndex).remaining;
+        queueRef.current = nextQueue;
+        shuffledQueueRef.current = nextShuffled;
+        activeListRef.current = activeResult.remaining;
+        setQueue(nextQueue);
+        setShuffledQueue(nextShuffled);
+        currentIndexRef.current = activeResult.nextIndex;
+        if (activeResult.nextIndex >= 0) {
+          playTrackFromList(activeResult.remaining, activeResult.nextIndex);
+        } else {
+          currentTrackRef.current = null;
+          setCurrentIndex(-1);
+          setCurrentTrack(null);
+          setIsPlaying(false);
+          audioEngine.stopYouTube();
+        }
+        showToast(resolveLanguage(lang) === 'es'
+          ? 'Canción no disponible; oculta durante esta sesión'
+          : 'Unavailable track hidden for this session');
+        return;
+      }
       showToast(
         resolveLanguage(lang) === 'es'
-          ? 'Este vídeo no está disponible en el reproductor de YouTube'
-          : 'This video is unavailable in the YouTube player'
+          ? 'No se pudo reproducir el vídeo de YouTube'
+          : 'Could not play the YouTube video'
       );
     };
-  }, [sleepEndOfTrack, lang, playNextTrack, playPrevTrack, activeList.length, showToast]);
+  }, [sleepEndOfTrack, lang, playNextTrack, playPrevTrack, playTrackFromList, activeList.length, showToast]);
 
   const handleTogglePlay = useCallback(() => {
     if (!audioEngine.hasActiveSource()) {
@@ -1734,7 +1788,7 @@ export default function App() {
     const seen = new Set(base.map((t) => t.youtubeId || t.id));
     const merged = [...base];
     remoteSearchTracks.forEach((t) => {
-      if (!t || isTrackHidden(t, hiddenTrackIds)) return;
+      if (!t || isTrackHidden(t, hiddenTrackIds) || isUnavailableTrack(t, unavailableVideoIds)) return;
       const k = t.youtubeId || t.id;
       if (k && !seen.has(k)) {
         seen.add(k);
@@ -1742,7 +1796,7 @@ export default function App() {
       }
     });
     return merged;
-  }, [allTracks, searchQuery, searchChip, platform, remoteSearchTracks, hiddenTrackIds]);
+  }, [allTracks, searchQuery, searchChip, platform, remoteSearchTracks, hiddenTrackIds, unavailableVideoIds]);
 
   const toggleLike = useCallback(
     (track: Track) => {
@@ -4280,8 +4334,8 @@ export default function App() {
   );
 
   const selectedPlaylist = useMemo(
-    () => playlists.find((p) => p.id === selectedPlaylistId) || null,
-    [playlists, selectedPlaylistId]
+    () => visiblePlaylists.find((p) => p.id === selectedPlaylistId) || null,
+    [visiblePlaylists, selectedPlaylistId]
   );
 
   const navItems: Array<{
@@ -4496,7 +4550,8 @@ export default function App() {
               lang={lang}
               accentColor={accentColor}
               allTracks={allTracks}
-              playlists={playlists}
+              playlists={visiblePlaylists}
+              unavailableVideoIds={unavailableVideoIds}
               likedTrackIds={likedTrackIds}
               offlineDownloads={offlineDownloads}
               importedArtists={importedArtists}
@@ -4543,7 +4598,7 @@ export default function App() {
             <HomeView
               lang={lang}
               allTracks={allTracks}
-              recentHistory={recentHistory}
+              recentHistory={visibleRecentHistory}
               likedTrackIds={likedTrackIds}
               playCounts={playCounts}
               sourceFilter={homeSourceFilter}
@@ -4603,7 +4658,7 @@ export default function App() {
               activeChip={searchChip}
               isSearching={isSearching}
               tracks={searchDisplayTracks}
-              playlists={playlists}
+              playlists={visiblePlaylists}
               currentTrackId={currentTrack?.id}
               showPlatformTag={showPlatformTag}
               accentColor={accentColor}
@@ -4629,7 +4684,7 @@ export default function App() {
               allTracks={allTracks}
               likedTrackIds={likedTrackIds}
               offlineDownloads={offlineDownloads}
-              playlists={playlists}
+              playlists={visiblePlaylists}
               importedArtists={importedArtists}
               registeredFolders={registeredFolders}
               brokenLocalCount={brokenLocalCount}
@@ -5075,7 +5130,7 @@ export default function App() {
         lang={lang}
         accentColor={accentColor}
         platform={platform}
-        playlists={playlists}
+        playlists={visiblePlaylists}
         selectedPlaylist={selectedPlaylist}
         pendingTrackForPlaylist={pendingTrackForPlaylist}
         contextTrack={contextTrack}
