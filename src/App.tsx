@@ -19,6 +19,12 @@ import {
 } from './lib/importers';
 import { extractAudioMetadata, fileToCoverDataUrl, parseTrackFromFilename } from './lib/audioMetadata';
 import {
+  checkAndroidAudioPermission,
+  ensureLocalProxyOrigin,
+  isAndroidApkRuntime,
+  scanAndroidDeviceAudio,
+} from './lib/androidBridge';
+import {
   clearCustomVisualBlob,
   clearLocalAudioTracks,
   clearOfflineDownloads,
@@ -382,6 +388,9 @@ export default function App() {
   const audioRecoverRef = useRef<HTMLInputElement | null>(null);
   const restoreBackupRef = useRef<HTMLInputElement | null>(null);
   const toastTimerRef = useRef<number | null>(null);
+  const syncAndroidDeviceAudioRef = useRef<
+    ((requestPermission: boolean) => Promise<{ granted: boolean; count: number }>) | null
+  >(null);
   const offlineDownloadPendingRef = useRef<Set<string>>(new Set());
   const failedYtIdsRef = useRef<Set<string>>(new Set());
   const ytRetryCountRef = useRef<Record<string, number>>({});
@@ -614,6 +623,43 @@ export default function App() {
       .catch((error: unknown) => {
         console.error('Local audio & offline downloads could not be restored', error);
       });
+
+    if (isAndroidApkRuntime()) {
+      void ensureLocalProxyOrigin().then((origin) => {
+        if (!active || !origin) return;
+        const patchLoopback = (tr: Track): Track => {
+          if (tr.platform !== 'local') return tr;
+          let nextSrc = tr.src;
+          let nextCover = tr.cover;
+          if (tr.storageUri?.startsWith('mediastore://')) {
+            const mediaId = decodeURIComponent(tr.storageUri.slice('mediastore://'.length)).trim();
+            if (mediaId) nextSrc = `${origin}/local-media?id=${encodeURIComponent(mediaId)}`;
+          } else if (/^http:\/\/127\.0\.0\.1:\d+\//.test(String(tr.src || ''))) {
+            nextSrc = String(tr.src).replace(/^http:\/\/127\.0\.0\.1:\d+/, origin);
+          }
+          if (nextCover && /^http:\/\/127\.0\.0\.1:\d+\//.test(nextCover)) {
+            nextCover = nextCover.replace(/^http:\/\/127\.0\.0\.1:\d+/, origin);
+          }
+          if (nextSrc !== tr.src || nextCover !== tr.cover) {
+            return { ...tr, src: nextSrc, cover: nextCover };
+          }
+          return tr;
+        };
+        setImportedTracks((prev) => prev.map(patchLoopback));
+        setRecentHistory((prev) => prev.map(patchLoopback));
+        setPlaylists((prev) => prev.map((pl) => ({ ...pl, tracks: pl.tracks.map(patchLoopback) })));
+        setCurrentTrack((prev) => (prev ? patchLoopback(prev) : prev));
+
+        if (streamingSettings.autoScanLibrary) {
+          void checkAndroidAudioPermission().then((granted) => {
+            if (active && granted) {
+              void syncAndroidDeviceAudioRef.current?.(false);
+            }
+          });
+        }
+      });
+    }
+
     return () => {
       active = false;
     };
@@ -3434,7 +3480,115 @@ export default function App() {
     }
   };
 
+  const syncAndroidDeviceAudio = useCallback(
+    async (requestPermission: boolean): Promise<{ granted: boolean; count: number }> => {
+      const es = resolveLanguage(lang) === 'es';
+      setLocalScanState({
+        active: true,
+        scanned: 0,
+        total: 0,
+        currentFile: es ? 'Escaneando almacenamiento...' : 'Scanning device storage...',
+        skipped: 0,
+        mode: 'rescan',
+      });
+      try {
+        const res = await scanAndroidDeviceAudio({ requestPermission });
+        if (!res.granted) {
+          if (requestPermission) {
+            showToast(
+              es
+                ? 'Permiso de audio requerido para cargar tus canciones'
+                : 'Audio permission required to load your songs'
+            );
+          }
+          return { granted: false, count: 0 };
+        }
+
+        const scanned = res.tracks;
+        const scannedById = new Map(scanned.map((t) => [t.id, t]));
+
+        setImportedTracks((prev) => {
+          const prevById = new Map(prev.map((t) => [t.id, t]));
+          const mergedScanned = scanned.map((tr) => {
+            const old = prevById.get(tr.id);
+            if (!old) return tr;
+            const keepOldCover =
+              old.cover &&
+              !old.cover.startsWith('data:image/svg') &&
+              !/^http:\/\/127\.0\.0\.1:\d+\/local-art/.test(old.cover);
+            return {
+              ...tr,
+              cover: keepOldCover ? old.cover : tr.cover,
+            };
+          });
+          const nonMediaStore = prev.filter(
+            (t) => !t.storageUri?.startsWith('mediastore://') && !scannedById.has(t.id)
+          );
+          const next = [...mergedScanned, ...nonMediaStore];
+          persistImportedCatalog(next);
+          return next;
+        });
+
+        const folderCounts = new Map<string, number>();
+        scanned.forEach((tr) => {
+          const fName = tr.folder || 'Music';
+          folderCounts.set(fName, (folderCounts.get(fName) || 0) + 1);
+        });
+        if (folderCounts.size > 0) {
+          setRegisteredFolders((prev) => {
+            const nonAndroid = prev.filter((f) => !f.id.startsWith('msfld_'));
+            const androidFolders: RegisteredFolder[] = [];
+            folderCounts.forEach((count, name) => {
+              androidFolders.push({
+                id: `msfld_${hashStableId(name.toLowerCase())}`,
+                name,
+                source: `/${name}`,
+                addedAt: Date.now(),
+                lastScannedAt: Date.now(),
+                trackCount: count,
+                mode: 'handle',
+                needsPermission: false,
+              });
+            });
+            const next = [...androidFolders, ...nonAndroid];
+            try {
+              localStorage.setItem('melodic_registered_folders', JSON.stringify(next));
+            } catch {
+              // Ignore
+            }
+            return next;
+          });
+        }
+
+        if (requestPermission) {
+          showToast(
+            scanned.length
+              ? es
+                ? `Canciones cargadas: ${scanned.length}`
+                : `Device songs loaded: ${scanned.length}`
+              : es
+              ? 'No se encontraron archivos de audio en el dispositivo'
+              : 'No audio files found on device'
+          );
+        }
+        return { granted: true, count: scanned.length };
+      } finally {
+        setLocalScanState((prev) => ({ ...prev, active: false }));
+      }
+    },
+    [lang, persistImportedCatalog, showToast]
+  );
+
+  useEffect(() => {
+    syncAndroidDeviceAudioRef.current = syncAndroidDeviceAudio;
+  }, [syncAndroidDeviceAudio]);
+
   const handlePowerampFolderImport = async () => {
+    if (isAndroidApkRuntime()) {
+      await syncAndroidDeviceAudio(true);
+      return;
+    }
+
     const picker = (
       window as unknown as {
         showDirectoryPicker?: (opts?: { mode?: 'read' }) => Promise<FileSystemDirectoryHandle>;
@@ -3462,6 +3616,11 @@ export default function App() {
   };
 
   const handleRescanPowerampFolders = async () => {
+    if (isAndroidApkRuntime()) {
+      await syncAndroidDeviceAudio(true);
+      return;
+    }
+
     const es = resolveLanguage(lang) === 'es';
     const records = await loadFolderHandleRecords();
     if (!records.length) {
@@ -3589,7 +3748,14 @@ export default function App() {
       }
     }
 
-    // Step 2: Try mounted Poweramp directory handles if any exist
+    // Step 2: Try mounted Poweramp directory handles or Android MediaStore scan
+    if (isAndroidApkRuntime()) {
+      const scanRes = await syncAndroidDeviceAudio(true);
+      if (scanRes.granted && scanRes.count > 0) {
+        return;
+      }
+    }
+
     if (folderRecords.length) {
       await handleRescanPowerampFolders();
       return;
@@ -3774,6 +3940,10 @@ export default function App() {
   };
 
   const handleRescanLibrary = useCallback(() => {
+    if (isAndroidApkRuntime()) {
+      void syncAndroidDeviceAudio(true);
+      return;
+    }
     setImportedTracks((prev) => {
       const next = prev.map((t) => ({ ...t, cover: resolveTrackCover(t) }));
       persistImportedCatalog(next);
@@ -3784,7 +3954,7 @@ export default function App() {
         ? `Biblioteca reescaneada · ${allTracks.length} canciones`
         : `Library rescanned · ${allTracks.length} tracks`
     );
-  }, [allTracks.length, lang, persistImportedCatalog, showToast]);
+  }, [allTracks.length, lang, persistImportedCatalog, showToast, syncAndroidDeviceAudio]);
 
   const handleCleanupLibrary = useCallback(() => {
     let removed = hiddenTrackIds.size;

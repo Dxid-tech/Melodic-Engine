@@ -2,6 +2,8 @@ import type { EqPresetId } from '../types';
 import { extractYouTubeId } from './importers';
 import { isPersistentLocalUri, resolveLocalAudioBlobUrl } from './storage';
 import {
+  ensureLocalProxyOrigin,
+  isAndroidApkRuntime,
   onNativeMediaAction,
   requestNativeNotificationPermission,
   resolveBackendUrl,
@@ -847,6 +849,26 @@ class MelodicAudioEngine {
     }
     this.updateYtHostLayout();
 
+    const isApkLocalhost =
+      isAndroidApkRuntime() &&
+      typeof window !== 'undefined' &&
+      (window.location.hostname === 'localhost' || window.location.protocol === 'capacitor:');
+
+    const playerVars: Record<string, string | number> = {
+      autoplay: videoId ? 1 : 0,
+      playsinline: 1,
+      controls: 0,
+      disablekb: 1,
+      fs: 0,
+      iv_load_policy: 3,
+      rel: 0,
+      modestbranding: 1,
+      enablejsapi: 1,
+    };
+    if (!isApkLocalhost && typeof window !== 'undefined' && window.location.origin.startsWith('http')) {
+      playerVars.origin = window.location.origin;
+    }
+
     const playerConfig: {
       height: string | number;
       width: string | number;
@@ -861,19 +883,8 @@ class MelodicAudioEngine {
     } = {
       height: '100%',
       width: '100%',
-      host: 'https://www.youtube.com',
-      playerVars: {
-        autoplay: videoId ? 1 : 0,
-        playsinline: 1,
-        controls: 0,
-        disablekb: 1,
-        fs: 0,
-        iv_load_policy: 3,
-        rel: 0,
-        modestbranding: 1,
-        enablejsapi: 1,
-        origin: window.location.origin,
-      },
+      host: isApkLocalhost ? 'https://www.youtube-nocookie.com' : 'https://www.youtube.com',
+      playerVars,
       events: {
         onReady: () => {
           this.ytPlayerCreating = false;
@@ -1106,10 +1117,12 @@ class MelodicAudioEngine {
     const initialCodec = explicitCodec || codecFromMimeOrUrl(explicitMime, src);
     this.setCodec(initialCodec);
 
+    const isLoopbackUrl = src.startsWith('http://127.0.0.1:');
     const isLocalOrSameOrigin =
       src.startsWith('blob:') ||
       src.startsWith('data:') ||
       src.startsWith('/') ||
+      isLoopbackUrl ||
       (typeof window !== 'undefined' && src.startsWith(window.location.origin));
 
     const normGain = localStorage.getItem('melodic_norm') === '1' ? 0.78 : 1.0;
@@ -1125,8 +1138,8 @@ class MelodicAudioEngine {
     this.audio.volume = this.volume * normGain * duckGain;
 
     if (isLocalOrSameOrigin) {
-      this.fallbackDirectUrl = src.startsWith('blob:') ? src : null;
-      this.audio.crossOrigin = null;
+      this.fallbackDirectUrl = src.startsWith('blob:') || isLoopbackUrl ? src : null;
+      this.audio.crossOrigin = isLoopbackUrl ? 'anonymous' : null;
       this.audio.src = src;
     } else {
       this.fallbackDirectUrl = src;
@@ -1179,6 +1192,10 @@ class MelodicAudioEngine {
     this.fallbackDirectUrl = null;
     this.unlockAudioContext();
     requestNativeNotificationPermission();
+    if (isAndroidApkRuntime()) {
+      await ensureLocalProxyOrigin();
+      if (seq !== this.activeLoadSeq) return;
+    }
 
     if (meta) {
       this.currentMeta = {
@@ -1192,10 +1209,11 @@ class MelodicAudioEngine {
 
     let targetSrc = srcOrId;
 
-    // Resolve persistent local URIs (localdb://, offline://, fshandle://)
+    // Resolve persistent local URIs (localdb://, offline://, fshandle://, mediastore://)
     const persistentCandidate = isPersistentLocalUri(targetSrc)
       ? targetSrc
-      : targetSrc.startsWith('blob:') && isPersistentLocalUri(meta?.storageUri)
+      : (targetSrc.startsWith('blob:') || targetSrc.startsWith('http://127.0.0.1:')) &&
+        isPersistentLocalUri(meta?.storageUri)
       ? meta!.storageUri!
       : null;
 
@@ -1254,7 +1272,8 @@ class MelodicAudioEngine {
       // fall back immediately to YouTube iframe if unavailable or timed out.
       try {
         const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
-        const timer = controller ? window.setTimeout(() => controller.abort(), 2600) : null;
+        const ytTimeoutMs = isAndroidApkRuntime() ? 5500 : 2600;
+        const timer = controller ? window.setTimeout(() => controller.abort(), ytTimeoutMs) : null;
         try {
           const res = await fetch(`/api/yt-audio?videoId=${encodeURIComponent(ytId)}`, {
             headers: useProxy && proxyHost ? { 'x-proxy-host': proxyHost } : undefined,

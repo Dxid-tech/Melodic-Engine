@@ -1,4 +1,5 @@
 import type { Playlist, Track } from '../types';
+import { resolveAndroidMediaStoreUrl } from './androidBridge';
 
 const DB_NAME = 'melodic_db';
 const DB_VERSION = 3;
@@ -76,7 +77,12 @@ export function revokeSessionBlobUrl(uri: string) {
 
 export function isPersistentLocalUri(src?: string): boolean {
   if (!src) return false;
-  return src.startsWith('localdb://') || src.startsWith('offline://') || src.startsWith('fshandle://');
+  return (
+    src.startsWith('localdb://') ||
+    src.startsWith('offline://') ||
+    src.startsWith('fshandle://') ||
+    src.startsWith('mediastore://')
+  );
 }
 
 function openDb(): Promise<IDBDatabase> {
@@ -458,6 +464,10 @@ export async function resolveLocalAudioBlobUrl(
   if (cached) return cached;
 
   try {
+    if (uri.startsWith('mediastore://')) {
+      return await resolveAndroidMediaStoreUrl(uri);
+    }
+
     if (uri.startsWith('localdb://')) {
       const id = decodeURIComponent(uri.slice('localdb://'.length));
       const db = await openDb();

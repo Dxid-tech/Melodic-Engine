@@ -1,11 +1,15 @@
 import { Capacitor, registerPlugin, type PluginListenerHandle } from '@capacitor/core';
+import type { Track } from '../types';
 
 export const DEFAULT_APK_API_ORIGIN =
-  'https://ais-pre-2bkxcxwe4i64hgith5f5mc-585583281521.europe-west2.run.app';
+  'https://ais-pre-r5iriitz3hg5ledo5fjz4a-1041445951080.europe-west2.run.app';
 
 const API_ORIGIN_KEY = 'melodic_api_origin';
 let bridgeInitialized = false;
 let notifPermissionRequested = false;
+let cachedLoopbackOrigin = '';
+let loopbackOriginPromise: Promise<string> | null = null;
+let remoteApiBackoffUntil = 0;
 
 export type NativeMediaActionType = 'play' | 'pause' | 'next' | 'prev' | 'seek' | 'duck' | 'unduck';
 
@@ -24,8 +28,40 @@ export interface NativePlaybackPayload {
   position: number;
 }
 
+export interface AndroidScannedTrack {
+  id: string;
+  mediaStoreId?: number;
+  title: string;
+  artist: string;
+  album: string;
+  duration: number;
+  mime: string;
+  fileSize?: number;
+  fileName?: string;
+  folder?: string;
+  relativePath?: string;
+  year?: string;
+  storageUri: string;
+  src: string;
+  cover?: string;
+}
+
 interface MelodicAudioNativePlugin {
   ensureNotificationPermission(): Promise<{ granted?: boolean }>;
+  checkAudioPermission(): Promise<{ granted?: boolean }>;
+  ensureAudioPermission(): Promise<{ granted?: boolean }>;
+  getLocalProxyOrigin(): Promise<{ origin?: string }>;
+  scanDeviceAudio(options?: { requestPermission?: boolean }): Promise<{
+    granted?: boolean;
+    proxyOrigin?: string;
+    tracks?: AndroidScannedTrack[];
+  }>;
+  apiRequest(options: {
+    path: string;
+    method?: string;
+    headers?: Record<string, string>;
+    body?: string;
+  }): Promise<{ status: number; body: string }>;
   updatePlayback(options: NativePlaybackPayload): Promise<void>;
   stopPlayback(): Promise<void>;
   addListener(
@@ -58,6 +94,14 @@ export function normalizeOriginUrl(raw: string): string {
   return `https://${trimmed}`;
 }
 
+export function hasCustomAndroidApiOrigin(): boolean {
+  try {
+    return Boolean(localStorage.getItem(API_ORIGIN_KEY)?.trim());
+  } catch {
+    return false;
+  }
+}
+
 export function getAndroidApiOrigin(): string {
   try {
     const saved = localStorage.getItem(API_ORIGIN_KEY);
@@ -77,6 +121,7 @@ export function getAndroidApiOrigin(): string {
 
 export function setAndroidApiOrigin(url: string): string {
   const normalized = normalizeOriginUrl(url);
+  remoteApiBackoffUntil = 0;
   try {
     if (normalized) {
       localStorage.setItem(API_ORIGIN_KEY, normalized);
@@ -89,10 +134,116 @@ export function setAndroidApiOrigin(url: string): string {
   return getAndroidApiOrigin();
 }
 
+export function getCachedLocalProxyOrigin(): string {
+  return cachedLoopbackOrigin;
+}
+
+export async function ensureLocalProxyOrigin(): Promise<string> {
+  if (!isAndroidApkRuntime()) return '';
+  if (cachedLoopbackOrigin) return cachedLoopbackOrigin;
+  if (!loopbackOriginPromise) {
+    loopbackOriginPromise = MelodicAudio.getLocalProxyOrigin()
+      .then((res) => {
+        const origin = String(res?.origin || '').trim().replace(/\/+$/, '');
+        if (origin) cachedLoopbackOrigin = origin;
+        return cachedLoopbackOrigin;
+      })
+      .catch(() => '')
+      .finally(() => {
+        loopbackOriginPromise = null;
+      });
+  }
+  return loopbackOriginPromise;
+}
+
+export async function resolveAndroidMediaStoreUrl(uri: string): Promise<string | null> {
+  if (!isAndroidApkRuntime() || !uri.startsWith('mediastore://')) return null;
+  const mediaId = decodeURIComponent(uri.slice('mediastore://'.length)).trim();
+  if (!mediaId) return null;
+  const origin = await ensureLocalProxyOrigin();
+  if (!origin) return null;
+  return `${origin}/local-media?id=${encodeURIComponent(mediaId)}`;
+}
+
 export function resolveBackendUrl(path: string): string {
   if (!path.startsWith('/api/')) return path;
   if (!isAndroidApkRuntime()) return path;
+  if (cachedLoopbackOrigin && path.startsWith('/api/audio-proxy?')) {
+    return `${cachedLoopbackOrigin}/proxy?${path.slice('/api/audio-proxy?'.length)}`;
+  }
   return `${getAndroidApiOrigin()}${path}`;
+}
+
+export async function resolveProxyAudioUrl(rawAudioUrl: string): Promise<string> {
+  if (!isAndroidApkRuntime()) {
+    return `/api/audio-proxy?url=${encodeURIComponent(rawAudioUrl)}`;
+  }
+  const localOrigin = await ensureLocalProxyOrigin();
+  if (localOrigin) {
+    return `${localOrigin}/proxy?url=${encodeURIComponent(rawAudioUrl)}`;
+  }
+  return `${getAndroidApiOrigin()}/api/audio-proxy?url=${encodeURIComponent(rawAudioUrl)}`;
+}
+
+export async function checkAndroidAudioPermission(): Promise<boolean> {
+  if (!isAndroidApkRuntime()) return false;
+  try {
+    const res = await MelodicAudio.checkAudioPermission();
+    return Boolean(res?.granted);
+  } catch {
+    return false;
+  }
+}
+
+export async function ensureAndroidAudioPermission(): Promise<boolean> {
+  if (!isAndroidApkRuntime()) return false;
+  try {
+    const res = await MelodicAudio.ensureAudioPermission();
+    return Boolean(res?.granted);
+  } catch {
+    return false;
+  }
+}
+
+export async function scanAndroidDeviceAudio(opts?: {
+  requestPermission?: boolean;
+}): Promise<{ granted: boolean; tracks: Track[]; proxyOrigin: string }> {
+  if (!isAndroidApkRuntime()) {
+    return { granted: false, tracks: [], proxyOrigin: '' };
+  }
+  try {
+    const res = await MelodicAudio.scanDeviceAudio({
+      requestPermission: opts?.requestPermission ?? true,
+    });
+    const proxyOrigin = String(res?.proxyOrigin || '').trim().replace(/\/+$/, '');
+    if (proxyOrigin) cachedLoopbackOrigin = proxyOrigin;
+    const rawTracks = Array.isArray(res?.tracks) ? res.tracks : [];
+    const tracks: Track[] = rawTracks.map((item) => ({
+      id: item.id,
+      title: item.title || item.fileName || 'Audio',
+      artist: item.artist || 'Archivo local',
+      album: item.album || item.folder || 'Music',
+      folder: item.folder || 'Music',
+      relativePath: item.relativePath || item.fileName || '',
+      fileName: item.fileName || '',
+      fileSize: item.fileSize || 0,
+      year: item.year,
+      platform: 'local',
+      src: item.src || item.storageUri,
+      storageUri: item.storageUri,
+      mime: item.mime || 'audio/*',
+      cover: item.cover || undefined,
+      duration: Number(item.duration) || 0,
+      addedAt: Date.now(),
+    }));
+    return {
+      granted: Boolean(res?.granted),
+      tracks,
+      proxyOrigin,
+    };
+  } catch {
+    return { granted: false, tracks: [], proxyOrigin: cachedLoopbackOrigin };
+  }
 }
 
 export function requestNativeNotificationPermission(): void {
@@ -151,6 +302,50 @@ export function onNativeMediaAction(listener: (event: NativeMediaActionEvent) =>
   };
 }
 
+function normalizeHeadersRecord(raw?: HeadersInit): Record<string, string> {
+  const out: Record<string, string> = {};
+  if (!raw) return out;
+  if (raw instanceof Headers) {
+    raw.forEach((v, k) => {
+      out[k] = v;
+    });
+    return out;
+  }
+  if (Array.isArray(raw)) {
+    raw.forEach(([k, v]) => {
+      out[k] = v;
+    });
+    return out;
+  }
+  Object.entries(raw).forEach(([k, v]) => {
+    if (v !== undefined) out[k] = String(v);
+  });
+  return out;
+}
+
+async function callNativeApiFallback(
+  pathWithQuery: string,
+  init?: RequestInit
+): Promise<Response | null> {
+  try {
+    const method = (init?.method || 'GET').toUpperCase();
+    const headers = normalizeHeadersRecord(init?.headers);
+    const body = typeof init?.body === 'string' ? init.body : '';
+    const res = await MelodicAudio.apiRequest({
+      path: pathWithQuery,
+      method,
+      headers,
+      body,
+    });
+    return new Response(res.body || '{}', {
+      status: res.status || 200,
+      headers: { 'Content-Type': 'application/json' },
+    });
+  } catch {
+    return null;
+  }
+}
+
 export function initAndroidBridge(): void {
   if (typeof window === 'undefined' || bridgeInitialized) return;
   bridgeInitialized = true;
@@ -160,26 +355,75 @@ export function initAndroidBridge(): void {
 
   if (!isApk) return;
 
+  void ensureLocalProxyOrigin();
+
   const nativeFetch = window.fetch.bind(window);
-  window.fetch = (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+  window.fetch = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+    let apiPath = '';
     if (typeof input === 'string' && input.startsWith('/api/')) {
-      return nativeFetch(resolveBackendUrl(input), init);
-    }
-    if (input instanceof URL && input.origin === window.location.origin && input.pathname.startsWith('/api/')) {
-      const rewritten = `${getAndroidApiOrigin()}${input.pathname}${input.search}`;
-      return nativeFetch(rewritten, init);
-    }
-    if (input instanceof Request) {
+      apiPath = input;
+    } else if (
+      input instanceof URL &&
+      input.origin === window.location.origin &&
+      input.pathname.startsWith('/api/')
+    ) {
+      apiPath = `${input.pathname}${input.search}`;
+    } else if (input instanceof Request) {
       try {
         const parsed = new URL(input.url);
         if (parsed.origin === window.location.origin && parsed.pathname.startsWith('/api/')) {
-          const rewritten = `${getAndroidApiOrigin()}${parsed.pathname}${parsed.search}`;
-          return nativeFetch(new Request(rewritten, input), init);
+          apiPath = `${parsed.pathname}${parsed.search}`;
         }
       } catch {
         // Fallback to native fetch
       }
     }
-    return nativeFetch(input, init);
+
+    if (!apiPath) {
+      return nativeFetch(input, init);
+    }
+
+    // Never route binary streaming proxy through JSON apiRequest
+    if (apiPath.startsWith('/api/audio-proxy')) {
+      return nativeFetch(resolveBackendUrl(apiPath), init);
+    }
+
+    const useCustomServer = hasCustomAndroidApiOrigin();
+    const shouldTryRemote = useCustomServer || Date.now() >= remoteApiBackoffUntil;
+
+    if (shouldTryRemote) {
+      const targetUrl = `${getAndroidApiOrigin()}${apiPath}`;
+      const timeoutMs = useCustomServer ? 4500 : 1800;
+      const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+      const timer = controller ? window.setTimeout(() => controller.abort(), timeoutMs) : null;
+      try {
+        const mergedSignal = init?.signal || controller?.signal;
+        const remoteResp = await nativeFetch(targetUrl, {
+          ...(init || {}),
+          signal: mergedSignal,
+        });
+        const contentType = remoteResp.headers.get('content-type') || '';
+        if (remoteResp.ok && contentType.toLowerCase().includes('application/json')) {
+          return remoteResp;
+        }
+        if (!useCustomServer) {
+          remoteApiBackoffUntil = Date.now() + 60_000;
+        }
+      } catch {
+        if (init?.signal?.aborted) {
+          throw new DOMException('Aborted', 'AbortError');
+        }
+        if (!useCustomServer) {
+          remoteApiBackoffUntil = Date.now() + 60_000;
+        }
+      } finally {
+        if (timer) window.clearTimeout(timer);
+      }
+    }
+
+    const nativeResp = await callNativeApiFallback(apiPath, init);
+    if (nativeResp) return nativeResp;
+
+    return nativeFetch(resolveBackendUrl(apiPath), init);
   };
 }

@@ -24,6 +24,7 @@ import {
 import { CoverArt } from './CoverArt';
 import type { CollectionDetailTarget } from './CollectionDetailView';
 import { formatTime } from '../lib/importers';
+import { isAndroidApkRuntime } from '../lib/androidBridge';
 import { createCalmTapHandler } from '../lib/touchGuard';
 import { resolveLanguage, translate } from '../i18n';
 import type {
@@ -416,6 +417,36 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
           >
             <RefreshCw className="w-3.5 h-3.5" />
             <span>{es ? 'Recuperar reproducción' : 'Recover playback'}</span>
+          </button>
+        </div>
+      )}
+
+      {/* Android APK Device Music Scan Banner */}
+      {isAndroidApkRuntime() && localTracksCount === 0 && (
+        <div className="rounded-2xl bg-zinc-900/90 border border-white/10 px-4 py-3.5 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="w-9 h-9 rounded-full bg-white/10 flex items-center justify-center shrink-0">
+              <HardDrive className="w-4 h-4" style={{ color: accentColor }} />
+            </div>
+            <div className="min-w-0">
+              <p className="text-sm font-semibold text-white truncate">
+                {es ? 'Cargar canciones del dispositivo' : 'Load songs from device'}
+              </p>
+              <p className="text-xs text-zinc-400 truncate">
+                {es
+                  ? 'Escanea tu música local (MP3, FLAC, M4A, OGG) con permiso de audio'
+                  : 'Scan local music (MP3, FLAC, M4A, OGG) with audio permission'}
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={onTriggerAudioFolderImport}
+            className="min-h-[38px] px-4 rounded-full font-semibold text-xs text-zinc-950 inline-flex items-center gap-1.5 shrink-0 transition-transform active:scale-95"
+            style={{ backgroundColor: accentColor }}
+          >
+            <FolderSync className="w-3.5 h-3.5" />
+            <span>{es ? 'Cargar música' : 'Scan audio'}</span>
           </button>
         </div>
       )}
