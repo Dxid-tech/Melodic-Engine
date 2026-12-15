@@ -26,7 +26,12 @@ export const CoverArt: React.FC<CoverArtProps> = ({
   const candidates = useMemo(() => {
     const primary = src ? upgradeCoverUrl(src) : resolveTrackCover(track);
     const list: string[] = [];
-    if (primary) list.push(primary);
+    if (primary) {
+      list.push(primary);
+      if (/\/1000x1000bb\./i.test(primary)) {
+        list.push(primary.replace(/\/1000x1000bb\./i, '/600x600bb.'));
+      }
+    }
     if (ytId) {
       for (const c of getYouTubeCoverCandidates(ytId)) {
         if (!list.includes(c)) list.push(c);

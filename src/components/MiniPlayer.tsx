@@ -37,12 +37,12 @@ export const MiniPlayer: React.FC<MiniPlayerProps> = ({
 
   const wrapperClass =
     styleMode === 'pill'
-      ? 'rounded-full mx-3 lg:mx-6 px-3 py-1.5 bg-[#16161a]/45 border border-white/[0.12] shadow-[0_10px_30px_rgba(0,0,0,0.45)]'
+      ? 'rounded-full mx-3 lg:mx-6 px-3 py-1.5 bg-[#121216]/30 border border-white/[0.10] shadow-[0_8px_24px_rgba(0,0,0,0.35)]'
       : styleMode === 'minimal'
-      ? 'rounded-2xl mx-3 lg:mx-6 px-3 py-1.5 bg-[#121216]/40 border border-white/[0.10] shadow-[0_8px_24px_rgba(0,0,0,0.4)]'
+      ? 'rounded-2xl mx-3 lg:mx-6 px-3 py-1.5 bg-[#121216]/25 border border-white/[0.08] shadow-[0_6px_20px_rgba(0,0,0,0.3)]'
       : styleMode === 'deck'
-      ? 'rounded-[20px] mx-3 lg:mx-6 px-3.5 py-2 bg-[#16161a]/48 border border-white/[0.14] shadow-[0_10px_30px_rgba(0,0,0,0.45)]'
-      : 'rounded-[20px] mx-3 lg:mx-6 px-3 py-1.5 bg-[#16161a]/45 border border-white/[0.12] shadow-[0_10px_30px_rgba(0,0,0,0.45)]';
+      ? 'rounded-[20px] mx-3 lg:mx-6 px-3.5 py-2 bg-[#121216]/34 border border-white/[0.12] shadow-[0_8px_24px_rgba(0,0,0,0.35)]'
+      : 'rounded-[20px] mx-3 lg:mx-6 px-3 py-1.5 bg-[#121216]/30 border border-white/[0.10] shadow-[0_8px_24px_rgba(0,0,0,0.35)]';
 
   return (
     <div

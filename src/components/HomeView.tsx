@@ -1,10 +1,11 @@
-import React, { useMemo, useState } from 'react';
-import { ChevronRight, Download, Heart, MoreVertical, Pause, Play, Radio, Shuffle } from 'lucide-react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { ChevronRight, Download, Heart, ImagePlus, MoreVertical, Pause, Play, Radio, RotateCcw, Shuffle, Trash2 } from 'lucide-react';
 import { CoverArt } from './CoverArt';
 import { DotMatrixCover } from './DotMatrixCover';
 import { DotMatrixWave } from './DotMatrixWave';
 import { COVER_ARTWORKS } from '../data/catalog';
 import { formatTime, upgradeCoverUrl } from '../lib/importers';
+import { createCalmTapHandler } from '../lib/touchGuard';
 import { resolveLanguage, translate } from '../i18n';
 import type { HomeSourceFilter, Language, Track } from '../types';
 
@@ -27,8 +28,15 @@ interface HomeViewProps {
   onStartRadio: (track: Track) => void;
   onShuffleAllArtists?: () => void;
   onOpenFavorites: () => void;
+  onOpenMix?: (mix: { title: string; subtitle?: string; cover?: string; tracks: Track[] }) => void;
   onSeeAllLibrary: (subtab?: 'songs' | 'favorites') => void;
   onOpenContext: (track: Track) => void;
+  homeHeroImage?: string;
+  customBgActive?: boolean;
+  onUploadHomeHero?: (file: File) => void;
+  onResetHomeHero?: () => void;
+  onUploadCustomBg?: (file: File) => void;
+  onClearCustomBg?: () => void;
 }
 
 export const HomeView: React.FC<HomeViewProps> = ({
@@ -50,11 +58,35 @@ export const HomeView: React.FC<HomeViewProps> = ({
   onStartRadio,
   onShuffleAllArtists,
   onOpenFavorites,
+  onOpenMix,
   onSeeAllLibrary,
   onOpenContext,
+  homeHeroImage,
+  customBgActive = false,
+  onUploadHomeHero,
+  onResetHomeHero,
+  onUploadCustomBg,
+  onClearCustomBg,
 }) => {
   const es = resolveLanguage(lang) === 'es';
   const [recentPage, setRecentPage] = useState(0);
+  const [heroMenuOpen, setHeroMenuOpen] = useState(false);
+  const heroMenuRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!heroMenuOpen) return;
+    const onOutside = (e: MouseEvent | TouchEvent) => {
+      if (heroMenuRef.current && !heroMenuRef.current.contains(e.target as Node)) {
+        setHeroMenuOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', onOutside);
+    document.addEventListener('touchstart', onOutside, { passive: true });
+    return () => {
+      document.removeEventListener('mousedown', onOutside);
+      document.removeEventListener('touchstart', onOutside);
+    };
+  }, [heroMenuOpen]);
 
   const isLocalTrack = (t: Track) => t.platform === 'local' || t.src.startsWith('offline://') || t.src.startsWith('blob:');
 
@@ -188,7 +220,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
             {translate(lang, 'seeAll')}
           </button>
         </div>
-        <div className="flex gap-3 overflow-x-auto pb-1 snap-x -mx-4 px-4 sm:mx-0 sm:px-0">
+        <div className="flex gap-3 overflow-x-auto no-scrollbar pb-1 snap-x -mx-4 px-4 sm:mx-0 sm:px-0 touch-pan-x touch-pan-y">
           {tracks.map((tr, idx) => {
             const active = tr.id === currentTrackId;
             return (
@@ -196,14 +228,8 @@ export const HomeView: React.FC<HomeViewProps> = ({
                 key={`${title}_${tr.id}_${idx}`}
                 role="button"
                 tabIndex={0}
-                onClick={() => onPlayQueue(tracks, idx)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter' || e.key === ' ') {
-                    e.preventDefault();
-                    onPlayQueue(tracks, idx);
-                  }
-                }}
-                className="w-32 sm:w-36 shrink-0 snap-start rounded-2xl bg-zinc-900/65 hover:bg-zinc-900 border border-white/[0.06] p-2 transition-colors cursor-pointer group"
+                {...createCalmTapHandler(() => onPlayQueue(tracks, idx))}
+                className="w-32 sm:w-36 shrink-0 snap-start rounded-2xl bg-zinc-900/65 hover:bg-zinc-900 border border-white/[0.06] p-2 transition-colors cursor-pointer group select-none touch-pan-x touch-pan-y"
               >
                 <div className="aspect-square rounded-xl overflow-hidden mb-2 relative">
                   <CoverArt track={tr} alt={tr.title} className="w-full h-full" rounded="rounded-xl" />
@@ -227,16 +253,18 @@ export const HomeView: React.FC<HomeViewProps> = ({
   };
 
   return (
-    <div className="space-y-7 pb-6">
-      {/* Top Bar: App Title + Local / Network Source Toggle (Screenshot 11) */}
-      <div className="flex items-center justify-between gap-3 pt-2 pl-0.5">
-        <div>
-          <span className="font-display text-2xl font-extrabold tracking-tight text-white">Melodic</span>
-          <p className="text-xs text-zinc-400 lg:hidden">{es ? 'Reproductor de audio' : 'Music Player'}</p>
+    <div className="space-y-5 sm:space-y-6 pb-6 min-w-0 max-w-full overflow-x-hidden">
+      {/* Top Bar: App Title + Local / Network Source Toggle */}
+      <div className="flex items-center justify-between gap-2 pt-1 pl-0.5 min-w-0">
+        <div className="min-w-0">
+          <span className="font-display text-2xl font-extrabold tracking-tight text-white truncate block">
+            Melodic
+          </span>
+          <p className="text-[11px] text-zinc-400 lg:hidden">{es ? 'Reproductor de audio' : 'Music Player'}</p>
         </div>
 
         <div
-          className="inline-flex items-center p-1 rounded-full bg-zinc-900/90 border border-white/10"
+          className="inline-flex items-center p-1 rounded-full bg-zinc-900/90 border border-white/10 shrink-0"
           role="group"
           aria-label="Source filter"
         >
@@ -253,7 +281,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
                 key={id}
                 type="button"
                 onClick={() => onChangeSourceFilter(id)}
-                className={`px-3 py-1.5 rounded-full text-xs font-semibold transition-colors ${
+                className={`px-2.5 sm:px-3 py-1 rounded-full text-xs font-semibold transition-colors whitespace-nowrap ${
                   active ? 'bg-white text-black' : 'text-zinc-400 hover:text-white'
                 }`}
               >
@@ -272,12 +300,12 @@ export const HomeView: React.FC<HomeViewProps> = ({
         </div>
       )}
 
-      {/* Quick Shuffle & Favorites Cards (Screenshot 11) */}
-      <div className="grid grid-cols-2 gap-3">
+      {/* Quick Shuffle & Favorites Cards */}
+      <div className="grid grid-cols-2 gap-3 select-none">
         <button
           type="button"
-          onClick={handleShuffleQuick}
-          className="h-14 px-4 rounded-2xl bg-zinc-900/80 hover:bg-zinc-900 border border-white/[0.08] flex items-center gap-3 text-left transition-colors"
+          {...createCalmTapHandler(handleShuffleQuick)}
+          className="h-14 px-4 rounded-2xl bg-zinc-900/80 hover:bg-zinc-900 border border-white/[0.08] flex items-center gap-3 text-left transition-colors touch-pan-y"
         >
           <Shuffle className="w-4 h-4 text-white shrink-0" />
           <span className="text-sm font-semibold text-white truncate">{translate(lang, 'shuffle')}</span>
@@ -285,8 +313,8 @@ export const HomeView: React.FC<HomeViewProps> = ({
 
         <button
           type="button"
-          onClick={onOpenFavorites}
-          className="h-14 px-4 rounded-2xl bg-zinc-900/80 hover:bg-zinc-900 border border-white/[0.08] flex items-center justify-between gap-2 text-left transition-colors"
+          {...createCalmTapHandler(onOpenFavorites)}
+          className="h-14 px-4 rounded-2xl bg-zinc-900/80 hover:bg-zinc-900 border border-white/[0.08] flex items-center justify-between gap-2 text-left transition-colors touch-pan-y"
         >
           <div className="flex items-center gap-3 min-w-0">
             <Heart className="w-4 h-4 text-white fill-white shrink-0" />
@@ -298,16 +326,121 @@ export const HomeView: React.FC<HomeViewProps> = ({
         </button>
       </div>
 
-      {/* Hero Dot-Matrix Wave + My Vibe CTA (when not in Previous UI mode) */}
+      {/* Hero Visual (Wider Custom Image/GIF or Dot-Matrix Wave) + My Vibe CTA */}
       {!usePreviousUi && (
         <section className="pt-1 sm:pt-2">
-          {!reduceEffects && (
-            <div className="relative flex items-center justify-center">
-              <DotMatrixWave
-                isPlaying={isPlaying}
-                accentColor={accentColor}
-                className="w-full max-w-[380px] sm:max-w-[460px] h-48 sm:h-60"
-              />
+          {(!reduceEffects || Boolean(homeHeroImage)) && (
+            <div className="relative flex items-center justify-center w-full">
+              {homeHeroImage ? (
+                <div className="relative w-full h-64 sm:h-80 md:h-96 rounded-3xl overflow-hidden border border-white/10 bg-zinc-950 shadow-2xl">
+                  <img
+                    src={homeHeroImage}
+                    alt=""
+                    className="w-full h-full object-cover"
+                    referrerPolicy="no-referrer"
+                  />
+                  <div
+                    className="absolute inset-0 bg-gradient-to-t from-black/50 via-transparent to-black/20 pointer-events-none"
+                    aria-hidden="true"
+                  />
+                </div>
+              ) : (
+                <DotMatrixWave
+                  isPlaying={isPlaying}
+                  accentColor={accentColor}
+                  className="w-full max-w-[440px] sm:max-w-[520px] h-52 sm:h-64"
+                />
+              )}
+
+              {(onUploadHomeHero || onUploadCustomBg) && (
+                <div ref={heroMenuRef} className="absolute top-3 right-3 z-20">
+                  <button
+                    type="button"
+                    onClick={() => setHeroMenuOpen((v) => !v)}
+                    className="w-9 h-9 rounded-full bg-black/50 hover:bg-black/75 backdrop-blur-md border border-white/15 text-zinc-100 flex items-center justify-center transition-colors shadow-lg"
+                    aria-label={es ? 'Opciones de imagen y fondo' : 'Image and wallpaper options'}
+                    aria-expanded={heroMenuOpen}
+                  >
+                    <MoreVertical className="w-4 h-4" />
+                  </button>
+
+                  {heroMenuOpen && (
+                    <div className="absolute right-0 mt-2 w-60 rounded-2xl bg-zinc-950/95 backdrop-blur-xl border border-white/15 shadow-2xl p-1.5 space-y-0.5 z-30">
+                      {onUploadHomeHero && (
+                        <label className="w-full px-3 py-2.5 rounded-xl hover:bg-white/10 text-xs font-medium text-white flex items-center gap-2.5 cursor-pointer transition-colors">
+                          <ImagePlus className="w-4 h-4 shrink-0" style={{ color: accentColor }} />
+                          <span className="truncate">
+                            {es ? 'Cambiar imagen / GIF principal' : 'Change home image / GIF'}
+                          </span>
+                          <input
+                            type="file"
+                            accept="image/*,.gif,.webp,.png,.jpg,.jpeg"
+                            className="hidden"
+                            onChange={(e) => {
+                              const file = e.target.files?.[0];
+                              e.target.value = '';
+                              setHeroMenuOpen(false);
+                              if (file) onUploadHomeHero(file);
+                            }}
+                          />
+                        </label>
+                      )}
+
+                      {onUploadCustomBg && (
+                        <label className="w-full px-3 py-2.5 rounded-xl hover:bg-white/10 text-xs font-medium text-white flex items-center gap-2.5 cursor-pointer transition-colors">
+                          <ImagePlus className="w-4 h-4 shrink-0 text-zinc-300" />
+                          <span className="truncate">
+                            {es ? 'Subir fondo de pantalla amplio' : 'Upload full screen wallpaper'}
+                          </span>
+                          <input
+                            type="file"
+                            accept="image/*,.gif,.webp,.png,.jpg,.jpeg"
+                            className="hidden"
+                            onChange={(e) => {
+                              const file = e.target.files?.[0];
+                              e.target.value = '';
+                              setHeroMenuOpen(false);
+                              if (file) onUploadCustomBg(file);
+                            }}
+                          />
+                        </label>
+                      )}
+
+                      {homeHeroImage && onResetHomeHero && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setHeroMenuOpen(false);
+                            onResetHomeHero();
+                          }}
+                          className="w-full px-3 py-2.5 rounded-xl hover:bg-white/10 text-xs font-medium text-zinc-300 flex items-center gap-2.5 text-left transition-colors"
+                        >
+                          <RotateCcw className="w-4 h-4 shrink-0 text-zinc-400" />
+                          <span className="truncate">
+                            {es ? 'Restaurar onda original' : 'Restore default wave'}
+                          </span>
+                        </button>
+                      )}
+
+                      {customBgActive && onClearCustomBg && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setHeroMenuOpen(false);
+                            onClearCustomBg();
+                          }}
+                          className="w-full px-3 py-2.5 rounded-xl hover:bg-rose-500/15 text-xs font-medium text-rose-300 flex items-center gap-2.5 text-left transition-colors"
+                        >
+                          <Trash2 className="w-4 h-4 shrink-0" />
+                          <span className="truncate">
+                            {es ? 'Quitar fondo de pantalla' : 'Remove wallpaper'}
+                          </span>
+                        </button>
+                      )}
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
           )}
 
@@ -354,60 +487,86 @@ export const HomeView: React.FC<HomeViewProps> = ({
       {/* Dot-Matrix Halftone Mix Cards */}
       {!usePreviousUi && (
         <section>
-          <div className="flex gap-3.5 overflow-x-auto pb-1 snap-x -mx-4 px-4 sm:mx-0 sm:px-0 lg:grid lg:grid-cols-4">
-            {mixes.map((mix) => (
-              <button
-                key={mix.key}
-                type="button"
-                onClick={() => mix.tracks.length && onPlayQueue(mix.tracks, 0)}
-                className="group text-left w-[56%] sm:w-[44%] lg:w-auto shrink-0 snap-start focus:outline-none"
-              >
-                <div className="relative h-36 sm:h-40 rounded-2xl overflow-hidden bg-[#0a0a0c] border border-white/[0.06] mb-2.5">
-                  <DotMatrixCover
-                    src={mix.cover}
-                    alt={mix.title}
-                    className="w-full h-full transition-transform duration-300 group-hover:scale-[1.03]"
-                  />
-                  <div className="absolute inset-0 bg-gradient-to-t from-black/35 via-transparent to-transparent opacity-0 group-hover:opacity-100 transition-opacity flex items-end justify-end p-2.5">
-                    <span className="w-9 h-9 rounded-full bg-white text-black flex items-center justify-center shadow-lg">
+          <div className="flex gap-3 overflow-x-auto no-scrollbar pb-1 snap-x -mx-4 px-4 sm:mx-0 sm:px-0 lg:grid lg:grid-cols-4 touch-pan-x touch-pan-y">
+            {mixes.map((mix) => {
+              const subtitleText =
+                'leadArtist' in mix
+                  ? `${mix.leadArtist}, ${mix.secondArtist}`
+                  : mix.subtitle;
+              const handleMixCardTap = () => {
+                if (!mix.tracks.length) return;
+                if (onOpenMix) {
+                  onOpenMix({
+                    title: mix.title,
+                    subtitle: subtitleText,
+                    cover: mix.cover,
+                    tracks: mix.tracks,
+                  });
+                } else {
+                  onPlayQueue(mix.tracks, 0);
+                }
+              };
+              return (
+                <div
+                  key={mix.key}
+                  role="button"
+                  tabIndex={0}
+                  {...createCalmTapHandler(handleMixCardTap)}
+                  className="group text-left w-[56%] sm:w-[44%] lg:w-auto shrink-0 snap-start focus:outline-none select-none touch-pan-x touch-pan-y cursor-pointer"
+                >
+                  <div className="relative h-36 sm:h-40 rounded-2xl overflow-hidden bg-[#0a0a0c] border border-white/[0.06] mb-2.5">
+                    <DotMatrixCover
+                      src={mix.cover}
+                      alt={mix.title}
+                      className="w-full h-full"
+                    />
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        if (mix.tracks.length) onPlayQueue(mix.tracks, 0);
+                      }}
+                      className="absolute right-2.5 bottom-2.5 w-9 h-9 rounded-full bg-white/95 text-black flex items-center justify-center shadow-lg transition-colors hover:bg-white"
+                      aria-label={`${translate(lang, 'playAll')} · ${mix.title}`}
+                    >
                       <Play className="w-4 h-4 fill-current ml-0.5" />
-                    </span>
+                    </button>
                   </div>
-                </div>
 
-                <h2 className="font-display text-[17px] font-bold text-white truncate">{mix.title}</h2>
+                  <h2 className="font-display text-[17px] font-bold text-white truncate">{mix.title}</h2>
 
-                {'leadArtist' in mix ? (
-                  <div className="mt-1 space-y-0.5">
-                    <div className="flex items-center gap-1.5 text-xs text-zinc-400 truncate">
-                      <img
-                        src={upgradeCoverUrl(mix.avatar1)}
-                        alt=""
-                        referrerPolicy="no-referrer"
-                        className="w-4 h-4 rounded-full object-cover shrink-0"
-                      />
-                      <span className="truncate">{mix.leadArtist},</span>
-                      <img
-                        src={upgradeCoverUrl(mix.avatar2)}
-                        alt=""
-                        referrerPolicy="no-referrer"
-                        className="w-4 h-4 rounded-full object-cover shrink-0"
-                      />
+                  {'leadArtist' in mix ? (
+                    <div className="mt-1 space-y-0.5">
+                      <div className="flex items-center gap-1.5 text-xs text-zinc-400 truncate">
+                        <img
+                          src={upgradeCoverUrl(mix.avatar1)}
+                          alt=""
+                          referrerPolicy="no-referrer"
+                          className="w-4 h-4 rounded-full object-cover shrink-0"
+                        />
+                        <span className="truncate">{mix.leadArtist},</span>
+                        <img
+                          src={upgradeCoverUrl(mix.avatar2)}
+                          alt=""
+                          referrerPolicy="no-referrer"
+                          className="w-4 h-4 rounded-full object-cover shrink-0"
+                        />
+                      </div>
+                      <p className="text-xs text-zinc-400 truncate">
+                        {mix.secondArtist}
+                        {(mix.extraCount ?? 0) > 0
+                          ? es
+                            ? ` y ${mix.extraCount} más`
+                            : ` and ${mix.extraCount} more`
+                          : ''}
+                      </p>
                     </div>
-                    <p className="text-xs text-zinc-400 truncate">
-                      {mix.secondArtist}
-                      {(mix.extraCount ?? 0) > 0
-                        ? es
-                          ? ` y ${mix.extraCount} más`
-                          : ` and ${mix.extraCount} more`
-                        : ''}
-                    </p>
-                  </div>
-                ) : (
-                  <p className="text-xs text-zinc-400 truncate mt-1">{mix.subtitle}</p>
-                )}
-              </button>
-            ))}
+                  ) : (
+                    <p className="text-xs text-zinc-400 truncate mt-1">{mix.subtitle}</p>
+                  )}
+                </div>
+              );
+            })}
           </div>
         </section>
       )}
@@ -469,16 +628,10 @@ export const HomeView: React.FC<HomeViewProps> = ({
             return (
               <div
                 key={`rec_${track.id}`}
-                onClick={() => onPlayQueue(visibleRecent, idx)}
+                {...createCalmTapHandler(() => onPlayQueue(visibleRecent, idx))}
                 role="button"
                 tabIndex={0}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter' || e.key === ' ') {
-                    e.preventDefault();
-                    onPlayQueue(visibleRecent, idx);
-                  }
-                }}
-                className={`flex items-center gap-3.5 py-2 px-1.5 -mx-1.5 rounded-2xl cursor-pointer transition-colors hover:bg-white/[0.04] ${
+                className={`flex items-center gap-3.5 py-2 px-1.5 -mx-1.5 rounded-2xl cursor-pointer transition-colors hover:bg-white/[0.04] select-none touch-pan-y ${
                   active ? 'bg-white/[0.06]' : ''
                 }`}
               >

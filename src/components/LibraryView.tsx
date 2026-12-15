@@ -22,7 +22,9 @@ import {
   X,
 } from 'lucide-react';
 import { CoverArt } from './CoverArt';
+import type { CollectionDetailTarget } from './CollectionDetailView';
 import { formatTime } from '../lib/importers';
+import { createCalmTapHandler } from '../lib/touchGuard';
 import { resolveLanguage, translate } from '../i18n';
 import type {
   ImportedArtist,
@@ -65,9 +67,8 @@ interface LibraryViewProps {
   onShuffleAllArtists: () => void;
   onOpenServices: () => void;
   onPlayQueue: (tracks: Track[], index: number) => void;
-  onPlayArtist: (artistName: string, tracks: Track[]) => void;
+  onOpenCollection: (target: CollectionDetailTarget) => void;
   onRemoveImportedArtist: (artistId: string) => void;
-  onOpenPlaylist: (playlist: Playlist) => void;
   onOpenContext: (track: Track) => void;
   onToast: (msg: string) => void;
 }
@@ -127,9 +128,8 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
   onShuffleAllArtists,
   onOpenServices,
   onPlayQueue,
-  onPlayArtist,
+  onOpenCollection,
   onRemoveImportedArtist,
-  onOpenPlaylist,
   onOpenContext,
   onToast,
 }) => {
@@ -244,14 +244,8 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
               key={`${track.id}_${idx}`}
               role="button"
               tabIndex={0}
-              onClick={() => onPlayQueue(tracks, idx)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter' || e.key === ' ') {
-                  e.preventDefault();
-                  onPlayQueue(tracks, idx);
-                }
-              }}
-              className={`flex items-center gap-3 py-2.5 px-2 -mx-2 rounded-2xl cursor-pointer transition-colors hover:bg-white/[0.04] ${
+              {...createCalmTapHandler(() => onPlayQueue(tracks, idx))}
+              className={`flex items-center gap-3 py-2.5 px-2 -mx-2 rounded-2xl cursor-pointer transition-colors hover:bg-white/[0.04] select-none touch-pan-y ${
                 active ? 'bg-white/[0.06]' : ''
               }`}
             >
@@ -298,76 +292,85 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
   );
 
   return (
-    <div className="space-y-6 pb-8">
-      {/* Header & Controls */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <h1 className="font-display text-2xl sm:text-3xl font-bold text-white">
-          {translate(lang, 'library')}
-        </h1>
+    <div className="space-y-4 sm:space-y-5 pb-6 min-w-0 max-w-full overflow-x-hidden">
+      {/* Compact Adaptive Header & Controls */}
+      <div className="space-y-2.5 min-w-0">
+        <div className="flex items-center justify-between gap-2 min-w-0">
+          <h1 className="font-display text-2xl sm:text-3xl font-bold text-white truncate min-w-0">
+            {translate(lang, 'library')}
+          </h1>
 
-        <div className="flex items-center gap-1.5">
-          <button
-            type="button"
-            onClick={onCycleSort}
-            className="min-h-[40px] px-3 rounded-xl bg-zinc-900 border border-white/10 hover:border-white/20 text-xs font-medium text-zinc-200 inline-flex items-center gap-1.5 whitespace-nowrap"
-          >
-            <ArrowUpDown className="w-3.5 h-3.5" />
-            <span>{sortLabel}</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={onToggleAsc}
-            className="min-w-[40px] min-h-[40px] rounded-xl bg-zinc-900 border border-white/10 hover:border-white/20 flex items-center justify-center text-zinc-200"
-            aria-label="Toggle sort direction"
-          >
-            {sortAsc ? <ArrowUp className="w-4 h-4" /> : <ArrowDown className="w-4 h-4" />}
-          </button>
-
-          <button
-            type="button"
-            onClick={onGoSearch}
-            className="min-w-[40px] min-h-[40px] rounded-xl bg-zinc-900 border border-white/10 hover:border-white/20 flex items-center justify-center text-zinc-200"
-            aria-label={translate(lang, 'search')}
-          >
-            <Search className="w-4 h-4" />
-          </button>
-
-          {sortedArtists.length > 0 && (
+          <div className="flex items-center gap-1.5 shrink-0">
             <button
               type="button"
-              onClick={onShuffleAllArtists}
-              className="min-w-[40px] min-h-[40px] px-3 rounded-xl bg-zinc-900 border border-white/10 hover:border-white/20 text-xs font-medium text-zinc-100 inline-flex items-center justify-center gap-1.5 whitespace-nowrap transition-transform active:scale-95"
-              aria-label={es ? 'Aleatorio · Todos mis artistas' : 'Shuffle all my artists'}
-              title={es ? 'Aleatorio · Todos mis artistas' : 'Shuffle all my artists'}
+              onClick={onCreatePlaylist}
+              className="min-h-[36px] px-3 rounded-full bg-white/10 border border-white/10 text-white font-semibold text-xs inline-flex items-center gap-1 transition-transform active:scale-95 whitespace-nowrap"
             >
-              <Shuffle className="w-4 h-4" style={{ color: accentColor }} />
-              <span className="hidden sm:inline">{es ? 'Aleatorio' : 'Shuffle'}</span>
+              <Plus className="w-3.5 h-3.5 shrink-0" />
+              <span className="sm:hidden">{es ? 'Nueva' : 'New'}</span>
+              <span className="hidden sm:inline">{translate(lang, 'newPlaylist')}</span>
             </button>
-          )}
 
-          <button
-            type="button"
-            onClick={onCreatePlaylist}
-            className="min-h-[40px] px-3.5 rounded-full bg-white/10 border border-white/10 text-white font-semibold text-xs inline-flex items-center gap-1.5 transition-transform active:scale-95 whitespace-nowrap"
-          >
-            <Plus className="w-4 h-4" />
-            <span>{translate(lang, 'newPlaylist')}</span>
-          </button>
+            <button
+              type="button"
+              onClick={onOpenPlusSheet}
+              className="min-h-[36px] px-3 rounded-full bg-white text-black font-semibold text-xs inline-flex items-center gap-1 transition-transform active:scale-95 whitespace-nowrap"
+            >
+              <Plus className="w-3.5 h-3.5 shrink-0" />
+              <span>{translate(lang, 'import')}</span>
+            </button>
+          </div>
+        </div>
 
-          <button
-            type="button"
-            onClick={onOpenPlusSheet}
-            className="min-w-[40px] min-h-[40px] px-3.5 rounded-full bg-white text-black font-semibold text-xs inline-flex items-center gap-1.5 transition-transform active:scale-95 whitespace-nowrap"
-          >
-            <Plus className="w-4 h-4" />
-            <span>{translate(lang, 'import')}</span>
-          </button>
+        <div className="flex items-center justify-between gap-2 min-w-0">
+          <div className="flex items-center gap-1.5 min-w-0">
+            <button
+              type="button"
+              onClick={onCycleSort}
+              className="min-h-[34px] px-2.5 rounded-xl bg-zinc-900/90 border border-white/10 hover:border-white/20 text-xs font-medium text-zinc-200 inline-flex items-center gap-1.5 truncate max-w-[200px]"
+            >
+              <ArrowUpDown className="w-3.5 h-3.5 shrink-0" />
+              <span className="truncate">{sortLabel}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={onToggleAsc}
+              className="min-w-[34px] min-h-[34px] rounded-xl bg-zinc-900/90 border border-white/10 hover:border-white/20 flex items-center justify-center text-zinc-200 shrink-0"
+              aria-label="Toggle sort direction"
+            >
+              {sortAsc ? <ArrowUp className="w-3.5 h-3.5" /> : <ArrowDown className="w-3.5 h-3.5" />}
+            </button>
+          </div>
+
+          <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              onClick={onGoSearch}
+              className="min-w-[34px] min-h-[34px] rounded-xl bg-zinc-900/90 border border-white/10 hover:border-white/20 flex items-center justify-center text-zinc-200"
+              aria-label={translate(lang, 'search')}
+            >
+              <Search className="w-3.5 h-3.5" />
+            </button>
+
+            {sortedArtists.length > 0 && (
+              <button
+                type="button"
+                onClick={onShuffleAllArtists}
+                className="min-w-[34px] min-h-[34px] px-2.5 rounded-xl bg-zinc-900/90 border border-white/10 hover:border-white/20 text-xs font-medium text-zinc-100 inline-flex items-center justify-center gap-1.5 whitespace-nowrap transition-transform active:scale-95"
+                aria-label={es ? 'Aleatorio · Todos mis artistas' : 'Shuffle all my artists'}
+                title={es ? 'Aleatorio · Todos mis artistas' : 'Shuffle all my artists'}
+              >
+                <Shuffle className="w-3.5 h-3.5 shrink-0" style={{ color: accentColor }} />
+                <span className="hidden sm:inline">{es ? 'Aleatorio' : 'Shuffle'}</span>
+              </button>
+            )}
+          </div>
         </div>
       </div>
 
-      {/* Segmented Subtabs (includes All Songs, Folders, Albums, Artists, Genres, Favorites, Playlists, Explorer, All) */}
-      <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
+      {/* Segmented Subtabs (edge-to-edge swipeable without scrollbar) */}
+      <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5 -mx-4 px-4 sm:mx-0 sm:px-0">
         {subtabs.map((st) => {
           const active = subtab === st.id;
           return (
@@ -375,7 +378,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
               key={st.id}
               type="button"
               onClick={() => onSubtabChange(st.id)}
-              className={`min-h-[38px] px-4 rounded-full text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+              className={`min-h-[34px] px-3.5 rounded-full text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
                 active ? 'bg-white text-black' : 'bg-[#121215] text-zinc-300 hover:text-white border border-white/[0.06]'
               }`}
             >
@@ -422,17 +425,18 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
         <button
           type="button"
           onClick={onOpenServices}
-          className="w-full text-left px-4 py-3.5 rounded-2xl bg-[#121215] hover:bg-[#18181c] border border-white/[0.08] flex items-center justify-between gap-3 transition-colors"
+          className="w-full text-left px-3.5 py-3 rounded-2xl bg-[#121215] hover:bg-[#18181c] border border-white/[0.08] flex items-center justify-between gap-3 transition-colors min-w-0"
         >
-          <div className="flex items-center gap-3">
-            <div className="w-9 h-9 rounded-full bg-white/10 flex items-center justify-center">
+          <div className="flex items-center gap-3 min-w-0 flex-1">
+            <div className="w-9 h-9 rounded-full bg-white/10 flex items-center justify-center shrink-0">
               <Plus className="w-4 h-4 text-white" />
             </div>
-            <div>
-              <p className="text-sm font-semibold text-white">{translate(lang, 'signInHint')}</p>
-              <p className="text-xs text-zinc-400">{translate(lang, 'signInServices')}</p>
+            <div className="min-w-0 flex-1">
+              <p className="text-sm font-semibold text-white truncate">{translate(lang, 'signInHint')}</p>
+              <p className="text-xs text-zinc-400 truncate">{translate(lang, 'signInServices')}</p>
             </div>
           </div>
+          <ChevronRight className="w-4 h-4 text-zinc-500 shrink-0" />
         </button>
       )}
 
@@ -591,24 +595,23 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                     key={rf.id}
                     role="button"
                     tabIndex={0}
-                    onClick={() => {
+                    {...createCalmTapHandler(() => {
                       if (rf.needsPermission && onReauthorizeFolder) {
                         onReauthorizeFolder(rf.id);
                       } else if (matchedTracks.length) {
-                        onPlayQueue(matchedTracks, 0);
+                        onOpenCollection({
+                          kind: 'folder',
+                          title: rf.name,
+                          subtitle: rf.source,
+                          tracks: matchedTracks,
+                        });
                       } else if (onRecoverLocalTracks) {
                         onRecoverLocalTracks();
                       } else {
                         onToast(es ? 'Carpeta sin pistas cargadas en esta sesión' : 'No loaded tracks in this folder');
                       }
-                    }}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter' || e.key === ' ') {
-                        e.preventDefault();
-                        if (matchedTracks.length) onPlayQueue(matchedTracks, 0);
-                      }
-                    }}
-                    className="rounded-2xl bg-zinc-900/75 hover:bg-zinc-900 border border-white/10 px-4 py-3.5 flex items-center justify-between gap-3 cursor-pointer transition-colors"
+                    })}
+                    className="rounded-2xl bg-zinc-900/75 hover:bg-zinc-900 border border-white/10 px-4 py-3.5 flex items-center justify-between gap-3 cursor-pointer transition-colors select-none touch-pan-y"
                   >
                     <div className="flex items-center gap-3.5 min-w-0">
                       <div className="w-10 h-10 rounded-xl bg-white/10 flex items-center justify-center shrink-0">
@@ -668,14 +671,10 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                     key={`exp_${folderName}`}
                     role="button"
                     tabIndex={0}
-                    onClick={() => onPlayQueue(list, 0)}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter' || e.key === ' ') {
-                        e.preventDefault();
-                        onPlayQueue(list, 0);
-                      }
-                    }}
-                    className="rounded-2xl bg-zinc-900/75 hover:bg-zinc-900 border border-white/10 px-4 py-3.5 flex items-center justify-between gap-3 cursor-pointer transition-colors"
+                    {...createCalmTapHandler(() =>
+                      onOpenCollection({ kind: 'folder', title: folderName, tracks: list })
+                    )}
+                    className="rounded-2xl bg-zinc-900/75 hover:bg-zinc-900 border border-white/10 px-4 py-3.5 flex items-center justify-between gap-3 cursor-pointer transition-colors select-none touch-pan-y"
                   >
                     <div className="flex items-center gap-3.5 min-w-0">
                       <div className="w-10 h-10 rounded-xl bg-white/10 flex items-center justify-center shrink-0">
@@ -741,18 +740,14 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
 
       {/* Grid for Playlists / Folders / Albums / Genres / Artists / All */}
       {subtab !== 'songs' && subtab !== 'favorites' && subtab !== 'explorer' && (
-        <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-5 gap-4">
+        <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-5 gap-3 sm:gap-4 min-w-0">
           {(subtab === 'playlists' || subtab === 'all') && (
             <>
               {/* Favorites Card */}
               <button
                 type="button"
-                onClick={() => {
-                  const liked = allTracks.filter((t) => likedTrackIds.has(t.id));
-                  if (liked.length) onPlayQueue(liked, 0);
-                  else onToast(translate(lang, 'noFavorites'));
-                }}
-                className="group text-left rounded-2xl bg-zinc-900/60 hover:bg-zinc-900 border border-white/5 hover:border-white/15 p-3 transition-all"
+                {...createCalmTapHandler(() => onOpenCollection({ kind: 'favorites' }))}
+                className="group text-left rounded-2xl bg-zinc-900/60 hover:bg-zinc-900 border border-white/5 hover:border-white/15 p-3 transition-colors select-none touch-pan-y"
               >
                 <div className="aspect-square rounded-xl bg-gradient-to-br from-rose-950/70 via-zinc-900 to-zinc-950 border border-white/10 flex items-center justify-center mb-3">
                   <Heart className="w-10 h-10 text-rose-400" />
@@ -766,11 +761,8 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
               {/* Downloads Card */}
               <button
                 type="button"
-                onClick={() => {
-                  if (offlineDownloads.length) onPlayQueue(offlineDownloads, 0);
-                  else onToast(translate(lang, 'noDownloads'));
-                }}
-                className="group text-left rounded-2xl bg-zinc-900/60 hover:bg-zinc-900 border border-white/5 hover:border-white/15 p-3 transition-all"
+                {...createCalmTapHandler(() => onOpenCollection({ kind: 'downloads' }))}
+                className="group text-left rounded-2xl bg-zinc-900/60 hover:bg-zinc-900 border border-white/5 hover:border-white/15 p-3 transition-colors select-none touch-pan-y"
               >
                 <div className="aspect-square rounded-xl bg-gradient-to-br from-amber-950/50 via-zinc-900 to-zinc-950 border border-white/10 flex items-center justify-center mb-3">
                   <Download className="w-10 h-10 text-amber-400" />
@@ -786,8 +778,8 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                 <button
                   key={pl.id}
                   type="button"
-                  onClick={() => onOpenPlaylist(pl)}
-                  className="group text-left rounded-2xl bg-zinc-900/60 hover:bg-zinc-900 border border-white/5 hover:border-white/15 p-3 transition-all"
+                  {...createCalmTapHandler(() => onOpenCollection({ kind: 'playlist', playlistId: pl.id }))}
+                  className="group text-left rounded-2xl bg-zinc-900/60 hover:bg-zinc-900 border border-white/5 hover:border-white/15 p-3 transition-colors select-none touch-pan-y"
                 >
                   <div className="aspect-square rounded-xl overflow-hidden bg-zinc-950 border border-white/10 flex items-center justify-center mb-3">
                     {pl.tracks[0] ? (
@@ -810,8 +802,10 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
               <button
                 key={`fld_${name}`}
                 type="button"
-                onClick={() => onPlayQueue(list, 0)}
-                className="group text-left rounded-2xl bg-zinc-900/60 hover:bg-zinc-900 border border-white/5 hover:border-white/15 p-3 transition-all"
+                {...createCalmTapHandler(() =>
+                  onOpenCollection({ kind: 'folder', title: name, tracks: list })
+                )}
+                className="group text-left rounded-2xl bg-zinc-900/60 hover:bg-zinc-900 border border-white/5 hover:border-white/15 p-3 transition-colors select-none touch-pan-y"
               >
                 <div className="aspect-square rounded-xl overflow-hidden bg-zinc-950 border border-white/10 mb-3 relative">
                   <CoverArt track={list[0]} alt={name} className="w-full h-full" rounded="rounded-xl" />
@@ -832,8 +826,10 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
               <button
                 key={`gen_${name}`}
                 type="button"
-                onClick={() => onPlayQueue(list, 0)}
-                className="group text-left rounded-2xl bg-zinc-900/60 hover:bg-zinc-900 border border-white/5 hover:border-white/15 p-3 transition-all"
+                {...createCalmTapHandler(() =>
+                  onOpenCollection({ kind: 'genre', title: name, tracks: list })
+                )}
+                className="group text-left rounded-2xl bg-zinc-900/60 hover:bg-zinc-900 border border-white/5 hover:border-white/15 p-3 transition-colors select-none touch-pan-y"
               >
                 <div className="aspect-square rounded-xl overflow-hidden border border-white/10 mb-3">
                   <CoverArt track={list[0]} alt={name} className="w-full h-full" rounded="rounded-xl" />
@@ -850,14 +846,25 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
               <button
                 key={`alb_${name}`}
                 type="button"
-                onClick={() => onPlayQueue(list, 0)}
-                className="group text-left rounded-2xl bg-zinc-900/60 hover:bg-zinc-900 border border-white/5 hover:border-white/15 p-3 transition-all"
+                {...createCalmTapHandler(() =>
+                  onOpenCollection({
+                    kind: 'album',
+                    title: name,
+                    artist: list[0]?.artist,
+                    cover: list[0]?.cover,
+                    year: list[0]?.year,
+                    genre: list[0]?.genre,
+                    tracks: list,
+                  })
+                )}
+                className="group text-left rounded-2xl bg-zinc-900/60 hover:bg-zinc-900 border border-white/5 hover:border-white/15 p-3 transition-colors select-none touch-pan-y"
               >
                 <div className="aspect-square rounded-xl overflow-hidden border border-white/10 mb-3">
                   <CoverArt track={list[0]} alt={name} className="w-full h-full" rounded="rounded-xl" />
                 </div>
                 <p className="text-sm font-semibold text-white truncate">{name}</p>
-                <p className="text-xs text-zinc-400 mt-0.5 font-mono-tabular">
+                <p className="text-xs text-zinc-400 truncate mt-0.5">{list[0]?.artist || ''}</p>
+                <p className="text-[11px] text-zinc-500 mt-0.5 font-mono-tabular">
                   {list.length} {translate(lang, 'tracks')}
                 </p>
               </button>
@@ -872,14 +879,16 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                   key={`art_${name.toLowerCase()}`}
                   role="button"
                   tabIndex={0}
-                  onClick={() => onPlayArtist(name, list)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter' || e.key === ' ') {
-                      e.preventDefault();
-                      onPlayArtist(name, list);
-                    }
-                  }}
-                  className="relative group text-left rounded-2xl bg-zinc-900/60 hover:bg-zinc-900 border border-white/5 hover:border-white/15 p-3 transition-all cursor-pointer"
+                  {...createCalmTapHandler(() =>
+                    onOpenCollection({
+                      kind: 'artist',
+                      title: name,
+                      cover: previewCover,
+                      genre: imported?.genre,
+                      tracks: list,
+                    })
+                  )}
+                  className="relative group text-left rounded-2xl bg-zinc-900/60 hover:bg-zinc-900 border border-white/5 hover:border-white/15 p-3 transition-colors cursor-pointer select-none touch-pan-y"
                 >
                   {imported && (
                     <button
@@ -915,7 +924,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                   <p className="text-xs text-zinc-400 mt-0.5 font-mono-tabular text-center truncate">
                     {list.length > 0
                       ? `${list.length} ${translate(lang, 'tracks')}`
-                      : imported?.genre || (es ? 'Toca para escuchar' : 'Tap to listen')}
+                      : imported?.genre || (es ? 'Ver perfil' : 'View profile')}
                   </p>
                 </div>
               );

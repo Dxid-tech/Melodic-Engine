@@ -671,3 +671,82 @@ export async function clearPlaylistsDb(): Promise<void> {
     // Ignore
   }
 }
+
+export type CustomVisualSlot = 'home_hero' | 'app_bg';
+
+export async function saveCustomVisualBlob(slot: CustomVisualSlot, file: Blob): Promise<string> {
+  const uri = `customvisual://${slot}`;
+  revokeSessionBlobUrl(uri);
+  const url = cacheSessionBlobUrl(uri, file);
+  try {
+    const db = await openDb();
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(STORE_NAME, 'readwrite');
+      tx.objectStore(STORE_NAME).put(
+        { blob: file, mime: file.type || 'image/png', updatedAt: Date.now() },
+        `visual_${slot}`
+      );
+      tx.oncomplete = () => {
+        db.close();
+        resolve();
+      };
+      tx.onerror = () => {
+        db.close();
+        reject(tx.error);
+      };
+    });
+  } catch {
+    // Ignore IndexedDB quota/errors; session objectURL remains live
+  }
+  return url;
+}
+
+export async function loadCustomVisualBlobUrl(slot: CustomVisualSlot): Promise<string | null> {
+  const uri = `customvisual://${slot}`;
+  const cached = getCachedSessionBlobUrl(uri);
+  if (cached) return cached;
+  try {
+    const db = await openDb();
+    return await new Promise<string | null>((resolve) => {
+      const tx = db.transaction(STORE_NAME, 'readonly');
+      const req = tx.objectStore(STORE_NAME).get(`visual_${slot}`);
+      req.onsuccess = () => {
+        db.close();
+        const rec = req.result as { blob?: Blob } | undefined;
+        if (rec?.blob instanceof Blob && rec.blob.size > 0) {
+          resolve(cacheSessionBlobUrl(uri, rec.blob));
+        } else {
+          resolve(null);
+        }
+      };
+      req.onerror = () => {
+        db.close();
+        resolve(null);
+      };
+    });
+  } catch {
+    return null;
+  }
+}
+
+export async function clearCustomVisualBlob(slot: CustomVisualSlot): Promise<void> {
+  revokeSessionBlobUrl(`customvisual://${slot}`);
+  try {
+    const db = await openDb();
+    await new Promise<void>((resolve) => {
+      const tx = db.transaction(STORE_NAME, 'readwrite');
+      tx.objectStore(STORE_NAME).delete(`visual_${slot}`);
+      tx.oncomplete = () => {
+        db.close();
+        resolve();
+      };
+      tx.onerror = () => {
+        db.close();
+        resolve();
+      };
+    });
+  } catch {
+    // Ignore
+  }
+}
+

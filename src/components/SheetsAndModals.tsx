@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import {
   Ban,
   Clock,
+  Disc3,
   Download,
   FileUp,
   FolderOpen,
@@ -579,6 +580,7 @@ interface SheetsAndModalsProps {
   onContextLike: (t: Track) => void;
   onContextDownload: (t: Track) => void;
   onContextGoArtist: (t: Track) => void;
+  onContextGoAlbum?: (t: Track) => void;
   onContextTaste: (t: Track) => void;
   onContextNotInterested: (t: Track) => void;
   onContextShare: (t: Track) => void;
@@ -649,6 +651,7 @@ export const SheetsAndModals: React.FC<SheetsAndModalsProps> = ({
   onContextLike,
   onContextDownload,
   onContextGoArtist,
+  onContextGoAlbum,
   onContextTaste,
   onContextNotInterested,
   onContextShare,
@@ -1536,6 +1539,16 @@ export const SheetsAndModals: React.FC<SheetsAndModalsProps> = ({
               onClose();
             }}
           />
+          {onContextGoAlbum && contextTrack.album && (
+            <ActionButton
+              icon={Disc3}
+              label={`${es ? 'Ver álbum' : 'View album'} · ${contextTrack.album}`}
+              onClick={() => {
+                onContextGoAlbum(contextTrack);
+                onClose();
+              }}
+            />
+          )}
           <ActionButton
             icon={Share2}
             label={translate(lang, 'share')}
@@ -1592,6 +1605,16 @@ export const SheetsAndModals: React.FC<SheetsAndModalsProps> = ({
               onClose();
             }}
           />
+          {onContextGoAlbum && currentTrack.album && (
+            <ActionButton
+              icon={Disc3}
+              label={`${es ? 'Ver álbum' : 'View album'} · ${currentTrack.album}`}
+              onClick={() => {
+                onContextGoAlbum(currentTrack);
+                onClose();
+              }}
+            />
+          )}
           <ActionButton
             icon={Clock}
             label={translate(lang, 'sleep')}

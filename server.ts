@@ -931,69 +931,232 @@ async function startServer() {
     res.json({ tracks });
   });
 
-  const artworkCache = new Map<string, string | null>();
+  const artworkCache = new Map<
+    string,
+    { cover: string | null; album?: string; artist?: string; title?: string }
+  >();
+
+  const cleanArtworkToken = (val: string): string =>
+    val
+      .replace(/\.(mp3|flac|m4a|aac|ogg|opus|wav|webm|wma)$/i, '')
+      .replace(/^\s*\d{1,3}[\s._-]+/, '')
+      .replace(/\[(official|lyrics?|audio|hd|4k|320\s*kbps|explicit|clean|music\s*video)[^\]]*\]/gi, ' ')
+      .replace(/\((official|lyrics?|audio|hd|4k|explicit|clean|visualizer|remaster(?:ed)?(?:\s*\d{4})?|music\s*video)[^)]*\)/gi, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+
+  const isGenericAlbumOrArtist = (v: string, kind: 'artist' | 'album' | 'title'): boolean => {
+    const s = v.trim();
+    if (!s || s.length < 2) return true;
+    if (/^(archivo local|local file|archivos locales|local files|unknown|desconocido|stream|various artists|varios artistas|m3u|csv|import)$/i.test(s)) {
+      return true;
+    }
+    if (kind === 'artist' && /^(youtube|soundcloud|spotify|deezer|vk|yandex|radio)$/i.test(s)) {
+      return true;
+    }
+    if (
+      kind === 'album' &&
+      /^(youtube|soundcloud|spotify|deezer|vk|yandex|radio|downloads?|descargas?|m[úu]sica|music|audio|tracks?|songs?|singles?|imported playlist|m3u import|csv import|spotify playlist|links?|enlaces?)$/i.test(
+        s
+      )
+    ) {
+      return true;
+    }
+    return false;
+  };
+
+  const normMatchWords = (val: string): string[] =>
+    val
+      .toLowerCase()
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .replace(/[^a-z0-9\s]/g, ' ')
+      .split(/\s+/)
+      .filter((w) => w.length >= 2 && !/^(feat|ft|the|and|los|las|del|con|remaster|remastered)$/.test(w));
+
+  const scoreArtworkHit = (
+    candTitle: string,
+    candArtist: string,
+    candAlbum: string,
+    wantTitle: string,
+    wantArtist: string,
+    wantAlbum: string
+  ): number => {
+    const ct = candTitle.toLowerCase();
+    const ca = candArtist.toLowerCase();
+    const cal = candAlbum.toLowerCase();
+    const wt = wantTitle.toLowerCase();
+    const wa = wantArtist.toLowerCase();
+    const wal = wantAlbum.toLowerCase();
+    let score = 0;
+
+    if (wa && ca) {
+      if (ca === wa) score += 8;
+      else if (ca.includes(wa) || wa.includes(ca)) score += 5;
+      const waWords = normMatchWords(wa);
+      const caWords = new Set(normMatchWords(ca));
+      for (const w of waWords) {
+        if (caWords.has(w)) score += 2.5;
+      }
+    }
+
+    if (wt && ct) {
+      if (ct === wt) score += 9;
+      else if (ct.includes(wt) || wt.includes(ct)) score += 5;
+      const wtWords = normMatchWords(wt);
+      const ctWords = new Set(normMatchWords(ct));
+      for (const w of wtWords) {
+        if (ctWords.has(w)) score += 2.5;
+      }
+    }
+
+    if (wal && cal) {
+      if (cal === wal) score += 5;
+      else if (cal.includes(wal) || wal.includes(cal)) score += 3;
+    }
+
+    const noiseTerms = ['karaoke', 'tribute', 'made famous', 'ringtone', '8-bit', 'lullaby', 'cover band', 'piano cover'];
+    for (const term of noiseTerms) {
+      const inCand = ct.includes(term) || ca.includes(term) || cal.includes(term);
+      const inWant = wt.includes(term) || wa.includes(term) || wal.includes(term);
+      if (inCand && !inWant) score -= 12;
+    }
+
+    return score;
+  };
+
   app.get('/api/artwork', async (req, res) => {
-    const rawArtist = String(req.query.artist || '').trim();
-    const rawTitle = String(req.query.title || '').trim();
-    const rawAlbum = String(req.query.album || '').trim();
+    let artist = cleanArtworkToken(String(req.query.artist || ''));
+    let title = cleanArtworkToken(String(req.query.title || ''));
+    let album = cleanArtworkToken(String(req.query.album || ''));
 
-    const cleanPlaceholder = (v: string) =>
-      /^(archivo local|local file|archivos locales|local files|unknown|desconocido|stream)$/i.test(v) ? '' : v;
+    if (isGenericAlbumOrArtist(artist, 'artist')) artist = '';
+    if (isGenericAlbumOrArtist(title, 'title')) title = '';
+    if (isGenericAlbumOrArtist(album, 'album')) album = '';
 
-    const artist = cleanPlaceholder(rawArtist);
-    const title = cleanPlaceholder(rawTitle);
-    const album = cleanPlaceholder(rawAlbum);
-    const query = [artist, album || title].filter(Boolean).join(' ').trim() || [artist, title].filter(Boolean).join(' ').trim();
+    // Split "Artist - Title" when artist is missing or generic
+    if (!artist && title.includes(' - ')) {
+      const dashIdx = title.indexOf(' - ');
+      const left = title.slice(0, dashIdx).trim();
+      const right = title.slice(dashIdx + 3).trim();
+      if (left && right) {
+        artist = left;
+        title = right;
+      }
+    }
 
-    if (!query || query.length < 2) {
+    const primaryQuery = [artist, title].filter(Boolean).join(' ').trim() || [artist, album].filter(Boolean).join(' ').trim();
+    if (!primaryQuery || primaryQuery.length < 2) {
       res.json({ cover: null });
       return;
     }
 
-    const cacheKey = query.toLowerCase();
+    const cacheKey = `${artist.toLowerCase()}|${title.toLowerCase()}|${album.toLowerCase()}`;
     if (artworkCache.has(cacheKey)) {
-      res.json({ cover: artworkCache.get(cacheKey) || null });
+      res.json(artworkCache.get(cacheKey) || { cover: null });
       return;
     }
 
-    let cover: string | null = null;
-    try {
-      const itunesUrl = `https://itunes.apple.com/search?term=${encodeURIComponent(query)}&media=music&limit=5`;
-      const resp = await fetchWithTimeout(itunesUrl, { headers: BROWSER_HEADERS }, 3500);
-      if (resp.ok) {
-        const data = (await resp.json()) as {
-          results?: Array<{ artworkUrl100?: string; artworkUrl60?: string; artistName?: string; trackName?: string }>;
-        };
-        const results = data.results || [];
-        const artistLower = artist.toLowerCase();
-        const best =
-          (artistLower
-            ? results.find((r) => String(r.artistName || '').toLowerCase().includes(artistLower))
-            : null) || results[0];
-        const rawArt = best?.artworkUrl100 || best?.artworkUrl60;
-        if (rawArt) {
-          cover = rawArt.replace(/\/\d+x\d+bb\./i, '/1000x1000bb.');
-        }
-      }
-    } catch {
-      // Fall back to searchYouTubeServer below
+    interface ScoredArtwork {
+      cover: string;
+      album?: string;
+      artist?: string;
+      title?: string;
+      score: number;
     }
 
-    if (!cover) {
+    const candidates: ScoredArtwork[] = [];
+
+    const searchItunes = async (term: string, entity: 'song' | 'album') => {
       try {
-        const tracks = await searchYouTubeServer(`${artist} ${title}`.trim() || query);
-        cover = tracks[0]?.cover || null;
+        const itunesUrl = `https://itunes.apple.com/search?term=${encodeURIComponent(term)}&media=music&entity=${entity}&limit=10`;
+        const resp = await fetchWithTimeout(itunesUrl, { headers: BROWSER_HEADERS }, 3500);
+        if (!resp.ok) return;
+        const data = (await resp.json()) as {
+          results?: Array<{
+            artworkUrl100?: string;
+            artworkUrl60?: string;
+            artistName?: string;
+            trackName?: string;
+            collectionName?: string;
+          }>;
+        };
+        for (const r of data.results || []) {
+          const rawArt = r.artworkUrl100 || r.artworkUrl60;
+          if (!rawArt) continue;
+          const cover = rawArt.replace(/\/\d+x\d+bb\./i, '/1000x1000bb.');
+          const candTitle = r.trackName || r.collectionName || '';
+          const candArtist = r.artistName || '';
+          const candAlbum = r.collectionName || '';
+          const score = scoreArtworkHit(candTitle, candArtist, candAlbum, title, artist, album);
+          candidates.push({ cover, album: candAlbum || undefined, artist: candArtist || undefined, title: candTitle || undefined, score });
+        }
       } catch {
-        cover = null;
+        // Ignore transient iTunes failures
+      }
+    };
+
+    const searchDeezer = async (term: string) => {
+      try {
+        const dzUrl = `https://api.deezer.com/search?q=${encodeURIComponent(term)}&limit=8`;
+        const resp = await fetchWithTimeout(dzUrl, { headers: BROWSER_HEADERS }, 3500);
+        if (!resp.ok) return;
+        const data = (await resp.json()) as {
+          data?: Array<{
+            title?: string;
+            artist?: { name?: string };
+            album?: { title?: string; cover_xl?: string; cover_big?: string; cover_medium?: string };
+          }>;
+        };
+        for (const r of data.data || []) {
+          const cover = r.album?.cover_xl || r.album?.cover_big || r.album?.cover_medium;
+          if (!cover) continue;
+          const candTitle = r.title || '';
+          const candArtist = r.artist?.name || '';
+          const candAlbum = r.album?.title || '';
+          const score = scoreArtworkHit(candTitle, candArtist, candAlbum, title, artist, album);
+          candidates.push({ cover, album: candAlbum || undefined, artist: candArtist || undefined, title: candTitle || undefined, score });
+        }
+      } catch {
+        // Ignore transient Deezer failures
+      }
+    };
+
+    await Promise.all([
+      searchItunes(primaryQuery, 'song'),
+      searchDeezer(primaryQuery),
+      album && title ? searchItunes(`${artist} ${album}`.trim(), 'album') : Promise.resolve(),
+    ]);
+
+    candidates.sort((a, b) => b.score - a.score);
+    let best = candidates[0] && candidates[0].score >= 2 ? candidates[0] : candidates[0];
+
+    if (!best?.cover) {
+      try {
+        const tracks = await searchYouTubeServer(primaryQuery);
+        if (tracks[0]?.cover) {
+          best = { cover: tracks[0].cover, score: 1 };
+        }
+      } catch {
+        // No fallback available
       }
     }
 
-    if (artworkCache.size >= 500) {
+    const payload = best?.cover
+      ? {
+          cover: best.cover,
+          album: best.album,
+          artist: best.artist,
+          title: best.title,
+        }
+      : { cover: null };
+
+    if (artworkCache.size >= 800) {
       const firstKey = artworkCache.keys().next().value;
       if (firstKey !== undefined) artworkCache.delete(firstKey);
     }
-    artworkCache.set(cacheKey, cover);
-    res.json({ cover });
+    artworkCache.set(cacheKey, payload);
+    res.json(payload);
   });
 
   app.get('/api/radio', async (req, res) => {

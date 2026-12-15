@@ -12,9 +12,19 @@
   body,
   #root {
     height: 100%;
+    overflow-x: hidden;
     font-family: var(--font-sans);
     background-color: #070708;
     color: #f4f4f5;
+  }
+
+  .no-scrollbar {
+    scrollbar-width: none;
+    -ms-overflow-style: none;
+  }
+
+  .no-scrollbar::-webkit-scrollbar {
+    display: none;
   }
 
   body {

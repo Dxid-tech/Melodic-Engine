@@ -42,7 +42,9 @@ export function upgradeCoverUrl(rawUrl?: string): string {
       .replace(/=w\d+-h\d+[^?&]*/gi, '=w1080-h1080-l90-rj')
       .replace(/=s\d+[^?&]*/gi, '=s1080');
   }
-  const ytThumb = url.match(/^(https?:\/\/i\d*\.ytimg\.com\/vi(?:_webp)?\/[\w-]{11}\/)(?:default|mqdefault|hqdefault|sddefault)\.(jpg|webp)(\?.*)?$/i);
+  const ytThumb = url.match(
+    /^(https?:\/\/i\d*\.ytimg\.com\/vi(?:_webp)?\/[\w-]{11}\/)(?:default|mqdefault|hqdefault|sddefault)\.(jpg|webp)(\?.*)?$/i
+  );
   if (ytThumb) {
     return `${ytThumb[1]}maxresdefault.jpg`;
   }
@@ -56,6 +58,29 @@ export function getYouTubeCoverCandidates(youtubeId: string): string[] {
     `https://i.ytimg.com/vi/${youtubeId}/hqdefault.jpg`,
     `https://i.ytimg.com/vi/${youtubeId}/mqdefault.jpg`,
   ];
+}
+
+export function isGenericFallbackCover(cover?: string | null): boolean {
+  const c = String(cover || '').trim();
+  if (!c || c.length <= 2) return true;
+  if (
+    c.includes('icon.svg') ||
+    c.includes('undefined') ||
+    c.startsWith('data:image/svg') ||
+    /\/assets\/images\/cover_/i.test(c) ||
+    /\/src\/assets\/images\/cover_/i.test(c)
+  ) {
+    return true;
+  }
+  return false;
+}
+
+export function isGenericAlbumLabel(album?: string | null): boolean {
+  const s = String(album || '').trim();
+  if (!s) return true;
+  return /^(youtube|soundcloud|spotify|deezer|vk|yandex|radio|downloads?|descargas?|m[úu]sica|music|audio|tracks?|songs?|singles?|imported playlist|m3u import|csv import|spotify playlist|links?|enlaces?|archivo local|local file|archivos locales|local files|stream|unknown|desconocido)$/i.test(
+    s
+  );
 }
 
 export function resolveTrackCover(track?: Partial<Track> | null): string {
@@ -78,48 +103,191 @@ export function formatTime(secs: number): string {
   return `${m}:${s < 10 ? '0' : ''}${s}`;
 }
 
+function stripBom(text: string): string {
+  return String(text || '').replace(/^\uFEFF/, '');
+}
+
+export function repairMojibakeText(input: string): string {
+  let s = stripBom(input);
+  if (!s) return s;
+  // Repair common UTF-8 interpreted as Windows-1252 / Latin-1 sequences (Ã¡, Ã©, Ã±, etc.)
+  if (/Ã[\u0080-\u00BF]|Â[\u0080-\u00BF]|â€/.test(s)) {
+    try {
+      const bytes = new Uint8Array(s.length);
+      let convertible = true;
+      for (let i = 0; i < s.length; i++) {
+        const code = s.charCodeAt(i);
+        if (code > 0xff) {
+          convertible = false;
+          break;
+        }
+        bytes[i] = code;
+      }
+      if (convertible) {
+        const decoded = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+        if (decoded) s = decoded;
+      }
+    } catch {
+      // Keep original text if not pure Latin-1 mojibake
+    }
+  }
+  return s;
+}
+
+export function decodePlaylistBuffer(buffer: ArrayBuffer): string {
+  const bytes = new Uint8Array(buffer);
+  if (bytes.length >= 3 && bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf) {
+    return stripBom(new TextDecoder('utf-8').decode(bytes.subarray(3)));
+  }
+  if (bytes.length >= 2 && bytes[0] === 0xff && bytes[1] === 0xfe) {
+    return stripBom(new TextDecoder('utf-16le').decode(bytes.subarray(2)));
+  }
+  if (bytes.length >= 2 && bytes[0] === 0xfe && bytes[1] === 0xff) {
+    // Swap bytes for UTF-16BE
+    const swapped = new Uint8Array(bytes.length - 2);
+    for (let i = 2; i + 1 < bytes.length; i += 2) {
+      swapped[i - 2] = bytes[i + 1];
+      swapped[i - 1] = bytes[i];
+    }
+    return stripBom(new TextDecoder('utf-16le').decode(swapped));
+  }
+  try {
+    const utf8 = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+    return repairMojibakeText(utf8);
+  } catch {
+    return stripBom(new TextDecoder('windows-1252').decode(bytes));
+  }
+}
+
+export function derivePlaylistNameFromFile(fileName: string, fallback = 'Playlist'): string {
+  let raw = String(fileName || '').trim();
+  if (!raw) return fallback;
+  // Handle URL paths or Android content URI segments
+  const slashIdx = Math.max(raw.lastIndexOf('/'), raw.lastIndexOf('\\'));
+  if (slashIdx >= 0) raw = raw.slice(slashIdx + 1);
+  raw = raw.split('?')[0].split('#')[0];
+  try {
+    raw = decodeURIComponent(raw);
+  } catch {
+    // Ignore malformed URI components
+  }
+  raw = repairMojibakeText(raw)
+    .replace(/\.(m3u8?|csv|txt|json|pls|xspf)$/i, '')
+    .trim();
+  return raw || fallback;
+}
+
+export function extractM3uPlaylistName(content: string): string | null {
+  const clean = repairMojibakeText(content);
+  const lines = clean.split(/\r?\n/);
+  for (const rawLine of lines) {
+    const line = rawLine.trim();
+    if (!line) continue;
+    if (/^#PLAYLIST\s*:/i.test(line)) {
+      const name = line.replace(/^#PLAYLIST\s*:/i, '').trim();
+      if (name) return name;
+    }
+  }
+  return null;
+}
+
+function parseTrackNameFromPath(pathOrUrl: string, fallbackIdx: number): { artist: string; title: string } {
+  let raw = String(pathOrUrl || '').trim();
+  raw = raw.split('?')[0].split('#')[0];
+  const slash = Math.max(raw.lastIndexOf('/'), raw.lastIndexOf('\\'));
+  let base = slash >= 0 ? raw.slice(slash + 1) : raw;
+  try {
+    base = decodeURIComponent(base);
+  } catch {
+    // Keep raw segment
+  }
+  base = base
+    .replace(/\.(mp3|m4a|aac|flac|ogg|oga|opus|wav|weba|wma|alac|aiff?)$/i, '')
+    .replace(/^\d{1,3}[\s._-]+/, '')
+    .replace(/_/g, ' ')
+    .trim();
+
+  if (!base) {
+    return { artist: 'Import', title: `Track ${fallbackIdx + 1}` };
+  }
+  const dashMatch = base.match(/^(.+?)\s+[-–—]\s+(.+)$/);
+  if (dashMatch) {
+    return {
+      artist: dashMatch[1].trim() || 'Import',
+      title: dashMatch[2].trim() || base,
+    };
+  }
+  return { artist: 'Import', title: base };
+}
+
 export function parseM3uContent(content: string): Track[] {
   const tracks: Track[] = [];
-  const lines = content.split(/\r?\n/);
+  const clean = repairMojibakeText(content);
+  const lines = clean.split(/\r?\n/);
   let pendingTitle: string | null = null;
   let pendingArtist: string | null = null;
+  let pendingAlbum = '';
+  let pendingGenre = '';
+  let pendingDuration = 0;
 
   lines.forEach((rawLine, idx) => {
     const line = rawLine.trim();
     if (!line) return;
+    if (/^#EXTM3U/i.test(line) || /^#PLAYLIST:/i.test(line)) return;
+
+    if (/^#EXTART:/i.test(line)) {
+      pendingArtist = line.slice(8).trim() || pendingArtist;
+      return;
+    }
+    if (/^#EXTALB:/i.test(line)) {
+      pendingAlbum = line.slice(8).trim();
+      return;
+    }
+    if (/^#EXTGENRE:/i.test(line)) {
+      pendingGenre = line.slice(10).trim();
+      return;
+    }
     if (line.startsWith('#EXTINF:')) {
       const rest = line.substring(8);
       const comma = rest.indexOf(',');
-      const meta = comma >= 0 ? rest.substring(comma + 1).trim() : '';
+      const headerPart = comma >= 0 ? rest.substring(0, comma) : rest;
+      const durNum = parseInt(headerPart.trim().split(/\s+/)[0] || '0', 10);
+      if (Number.isFinite(durNum) && durNum > 0) pendingDuration = durNum;
+      const meta = (comma >= 0 ? rest.substring(comma + 1) : '').trim();
       if (meta.includes(' - ')) {
         const parts = meta.split(' - ');
-        pendingArtist = parts[0].trim();
+        pendingArtist = parts[0].trim() || pendingArtist;
         pendingTitle = parts.slice(1).join(' - ').trim();
-      } else {
-        pendingTitle = meta || `Track ${idx + 1}`;
-        pendingArtist = 'M3U';
+      } else if (meta) {
+        pendingTitle = meta;
       }
     } else if (!line.startsWith('#')) {
       const youtubeId = extractYouTubeId(line);
+      const inferred = parseTrackNameFromPath(line, tracks.length);
+      const title = (pendingTitle || inferred.title || `Track ${tracks.length + 1}`).trim();
+      const artist = (pendingArtist || (inferred.artist !== 'Import' ? inferred.artist : 'Import')).trim();
+
+      const isHttpStream = /^https?:\/\//i.test(line) && !youtubeId;
       tracks.push({
         id: `m3u_${Date.now()}_${idx}`,
-        title: pendingTitle || `Track ${tracks.length + 1}`,
-        artist: pendingArtist || 'Import',
-        platform: youtubeId ? 'youtube' : 'local',
+        title,
+        artist,
+        album: pendingAlbum,
+        genre: pendingGenre,
+        platform: youtubeId ? 'youtube' : isHttpStream ? 'radio' : 'local',
         cover: youtubeId ? `https://i.ytimg.com/vi/${youtubeId}/maxresdefault.jpg` : COVER_ARTWORKS.lofiRain,
         src: youtubeId || line,
         youtubeId,
-        duration: 0,
+        duration: pendingDuration,
       });
       pendingTitle = null;
       pendingArtist = null;
+      pendingAlbum = '';
+      pendingGenre = '';
+      pendingDuration = 0;
     }
   });
   return tracks;
-}
-
-function stripBom(text: string): string {
-  return String(text || '').replace(/^\uFEFF/, '');
 }
 
 function detectCsvDelimiter(headerLine: string): string {
@@ -199,20 +367,21 @@ function parseCsvRows(content: string): string[][] {
 }
 
 export function isArtistOnlyCsv(content: string): boolean {
-  const clean = stripBom(content);
+  const clean = repairMojibakeText(content);
   const rows = parseCsvRows(clean);
   if (!rows.length) return false;
   const cols = rows[0].map((c) => c.toLowerCase().trim());
 
   const hasArtistHeader = cols.some((c) =>
-    /^(artist|artista|artists|artistas|artist name|artist name\(s\)|nombre|name|cantante|band|banda)$/.test(c)
+    /^(artist|artista|artists|artistas|artist[\s_]*name(\(s\))?|nombre(\s+del\s+artista)?|cantante|band|banda)$/.test(c)
   );
   const hasTrackHeader = cols.some((c) =>
-    /^(title|titulo|título|track|track name|song|cancion|canción|url|src|source|youtube|youtubeid)$/.test(c)
+    /^(title|titulo|título|track(\s*(name|title))?|track_name|song(\s*name)?|cancion|canción|url|src|source|youtube|youtubeid|album|álbum)$/.test(
+      c
+    )
   );
 
   if (hasArtistHeader && !hasTrackHeader) return true;
-  // Single column without URLs = list of artists
   if (cols.length === 1 && !/https?:\/\/|[\w-]{11}/i.test(rows[0][0])) {
     const sample = rows.slice(0, 5).flat().join('\n');
     if (!/https?:\/\//i.test(sample)) return true;
@@ -223,7 +392,7 @@ export function isArtistOnlyCsv(content: string): boolean {
 export function parseArtistsCsvContent(
   content: string
 ): Array<{ name: string; genre?: string; cover?: string }> {
-  const clean = stripBom(content);
+  const clean = repairMojibakeText(content);
   const rows = parseCsvRows(clean);
   if (!rows.length) return [];
 
@@ -233,14 +402,14 @@ export function parseArtistsCsvContent(
     firstCols.findIndex((c) => patterns.some((rx) => rx.test(c)));
 
   let artistIdx = findCol([
-    /^artist(s|\s*name(\(s\))?)?$/,
+    /^artist(s|[\s_]*name(\(s\))?)?$/,
     /^artista(s)?$/,
     /^nombre(\s+del\s+artista)?$/,
     /^name$/,
     /^cantante$/,
     /^band(a)?$/,
   ]);
-  const genreIdx = findCol([/^genre$/, /^g[eé]nero$/, /^style$/, /^estilo$/]);
+  const genreIdx = findCol([/^genre(s)?$/, /^g[eé]nero(s)?$/, /^style$/, /^estilo$/]);
   const coverIdx = findCol([/^cover$/, /^image(n)?$/, /^photo$/, /^foto$/, /^avatar$/, /^artwork$/]);
 
   const hasHeader = artistIdx >= 0 || genreIdx >= 0 || coverIdx >= 0;
@@ -255,7 +424,6 @@ export function parseArtistsCsvContent(
     const rawName = String(cols[artistIdx] || '').trim();
     if (!rawName) continue;
 
-    // Handle multi-artist Spotify CSV fields separated by semicolons/pipes if any
     const subNames =
       detectCsvContentDelimiter(clean) === ',' && rawName.includes(';')
         ? rawName.split(';').map((x) => x.trim()).filter(Boolean)
@@ -276,20 +444,19 @@ export function parseArtistsCsvContent(
 }
 
 export function parseCsvContent(content: string): Track[] {
-  const clean = stripBom(content);
+  const clean = repairMojibakeText(content);
   const rows = parseCsvRows(clean);
   if (!rows.length) return [];
   const firstCols = rows[0].map((c) => c.toLowerCase().trim());
-  const headerJoined = rows[0].join(',').toLowerCase();
+  const headerJoined = firstCols.join(',');
   const hasHeader =
-    headerJoined.includes('title') ||
-    headerJoined.includes('titulo') ||
-    headerJoined.includes('título') ||
-    headerJoined.includes('track') ||
-    headerJoined.includes('artist') ||
-    headerJoined.includes('artista') ||
-    headerJoined.includes('url') ||
-    headerJoined.includes('src');
+    firstCols.some((c) =>
+      /^(title|t[ií]tulo|titulo|track(\s*(name|title))?|track_name|song(\s*name)?|canci[oó]n|cancion|name|nombre|artist(s|[\s_]*name(\(s\))?)?|artista(s)?|url|src|uri|link|enlace|youtube(id)?|album(\s*name)?|[aá]lbum)$/.test(
+        c
+      )
+    ) ||
+    headerJoined.includes('track name') ||
+    headerJoined.includes('artist name');
   const start = hasHeader ? 1 : 0;
 
   const colIndex = (rxs: RegExp[], fallback: number): number => {
@@ -298,27 +465,78 @@ export function parseCsvContent(content: string): Track[] {
     return found >= 0 ? found : -1;
   };
 
-  const titleCol = colIndex([/^title$/, /^t[ií]tulo$/, /^track(\s*name)?$/, /^song$/, /^canci[oó]n$/], 0);
-  const artistCol = colIndex([/^artist(s|\s*name(\(s\))?)?$/, /^artista(s)?$/], 1);
-  const platformCol = colIndex([/^platform$/, /^plataforma$/, /^source$/], 2);
-  const ytCol = colIndex([/^youtube(id)?$/, /^video(id)?$/], 3);
-  const srcCol = colIndex([/^src$/, /^url$/, /^link$/, /^enlace$/], 4);
-  const albumCol = colIndex([/^album( name)?$/, /^[aá]lbum$/], 5);
-  const yearCol = colIndex([/^year$/, /^a[nñ]o$/], 6);
-  const genreCol = colIndex([/^genre$/, /^g[eé]nero$/], 7);
+  const titleCol = colIndex(
+    [
+      /^title$/,
+      /^t[ií]tulo$/,
+      /^titulo$/,
+      /^track[\s_]*(name|title)?$/,
+      /^song([\s_]*name)?$/,
+      /^canci[oó]n$/,
+      /^cancion$/,
+      /^nombre(\s+de\s+(la\s+)?canci[oó]n)?$/,
+      /^name$/,
+    ],
+    0
+  );
+  const artistCol = colIndex(
+    [
+      /^artist(s|[\s_]*name(\(s\))?)?$/,
+      /^artista(s)?$/,
+      /^int[eé]rprete(s)?$/,
+      /^autor(es)?$/,
+      /^author$/,
+      /^band(a)?$/,
+    ],
+    1
+  );
+  const platformCol = colIndex([/^platform$/, /^plataforma$/, /^source$/, /^fuente$/], 2);
+  const ytCol = colIndex([/^youtube[\s_]*(id)?$/, /^video[\s_]*(id)?$/, /^yt$/], 3);
+  const srcCol = colIndex(
+    [/^src$/, /^url$/, /^link$/, /^enlace$/, /^(track[\s_]*)?uri$/, /^file$/, /^path$/, /^ruta$/],
+    4
+  );
+  const albumCol = colIndex([/^album([\s_]*name)?$/, /^[aá]lbum$/, /^disco$/], 5);
+  const yearCol = colIndex([/^year$/, /^a[nñ]o$/, /^release[\s_]*date$/], 6);
+  const genreCol = colIndex([/^genre(s)?$/, /^g[eé]nero(s)?$/, /^style$/], 7);
+  const coverCol = colIndex([/^cover$/, /^artwork$/, /^image(n)?$/, /^thumbnail$/, /^portada$/], -1);
 
   const tracks: Track[] = [];
 
   for (let i = start; i < rows.length; i++) {
     const cols = rows[i];
-    const title = (titleCol >= 0 ? cols[titleCol] : cols[0])?.trim() || '';
-    const artist = (artistCol >= 0 ? cols[artistCol] : cols[1])?.trim() || 'Unknown';
+    let title = (titleCol >= 0 ? cols[titleCol] : !hasHeader ? cols[0] : '')?.trim() || '';
+    let artist = (artistCol >= 0 ? cols[artistCol] : !hasHeader ? cols[1] : '')?.trim() || 'Unknown';
     const rawYt = (ytCol >= 0 ? cols[ytCol] : '')?.trim() || '';
     const rawSrc = (srcCol >= 0 ? cols[srcCol] : '')?.trim() || rawYt;
 
     if (!title && !rawSrc) continue;
 
+    // Clean Spotify-style semicolon-joined artists ("Artist A; Artist B" -> "Artist A, Artist B")
+    if (artist.includes(';')) {
+      artist = artist
+        .split(';')
+        .map((a) => a.trim())
+        .filter(Boolean)
+        .join(', ');
+    }
+
+    // If title wasn't found in its own column but "Artist - Title" is in rawSrc or first non-empty cell
+    if (!title && rawSrc) {
+      const parsed = parseTrackNameFromPath(rawSrc, i);
+      title = parsed.title;
+      if (artist === 'Unknown' && parsed.artist !== 'Import') artist = parsed.artist;
+    }
+
     const youtubeId = extractYouTubeId(rawYt || rawSrc);
+    const isPlayableDirectSrc =
+      Boolean(rawSrc) &&
+      (/^https?:\/\//i.test(rawSrc) ||
+        rawSrc.startsWith('blob:') ||
+        rawSrc.startsWith('offline://') ||
+        rawSrc.startsWith('localdb://')) &&
+      !/^https?:\/\/(open\.spotify\.com|music\.apple\.com)/i.test(rawSrc);
+
     const platRaw = ((platformCol >= 0 ? cols[platformCol] : '') || (youtubeId ? 'youtube' : 'youtube')).toLowerCase();
     const platform: Track['platform'] =
       platRaw === 'youtube' || platRaw === 'vk' || platRaw === 'yandex' || platRaw === 'radio' || platRaw === 'local'
@@ -326,7 +544,18 @@ export function parseCsvContent(content: string): Track[] {
         : 'youtube';
 
     const resolvedSrc =
-      youtubeId || rawSrc || `resolve://${encodeURIComponent(`${artist !== 'Unknown' ? artist : ''} ${title}`.trim())}`;
+      youtubeId ||
+      (isPlayableDirectSrc
+        ? rawSrc
+        : `resolve://${encodeURIComponent(`${artist !== 'Unknown' ? artist : ''} ${title}`.trim())}`);
+
+    const rawCover = coverCol >= 0 ? cols[coverCol]?.trim() : '';
+    const cover =
+      rawCover && /^https?:\/\//i.test(rawCover)
+        ? upgradeCoverUrl(rawCover)
+        : youtubeId
+        ? `https://i.ytimg.com/vi/${youtubeId}/maxresdefault.jpg`
+        : COVER_ARTWORKS.velvetEcho;
 
     tracks.push({
       id: `csv_${Date.now()}_${i}`,
@@ -335,13 +564,12 @@ export function parseCsvContent(content: string): Track[] {
       platform: youtubeId ? 'youtube' : platform,
       youtubeId,
       src: resolvedSrc,
-      cover: youtubeId ? `https://i.ytimg.com/vi/${youtubeId}/maxresdefault.jpg` : COVER_ARTWORKS.velvetEcho,
-      album: (albumCol >= 0 ? cols[albumCol] : cols[5])?.trim() || '',
-      year: (yearCol >= 0 ? cols[yearCol] : cols[6])?.trim() || '',
-      genre: (genreCol >= 0 ? cols[genreCol] : cols[7])?.trim() || '',
+      cover,
+      album: (albumCol >= 0 ? cols[albumCol] : !hasHeader ? cols[5] : '')?.trim() || '',
+      year: (yearCol >= 0 ? cols[yearCol] : !hasHeader ? cols[6] : '')?.trim() || '',
+      genre: (genreCol >= 0 ? cols[genreCol] : !hasHeader ? cols[7] : '')?.trim() || '',
       duration: 0,
     });
   }
   return tracks;
 }
-

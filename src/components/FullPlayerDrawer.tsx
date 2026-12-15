@@ -182,40 +182,6 @@ const AudioCanvasOverlay: React.FC<{
         ctx.fill();
       }
 
-      // Harmonic wave + dot-matrix spectrum across lower horizon
-      const count = smoothBins.length;
-      const baseY = isVideo ? h * 0.32 : h * 0.67;
-      const span = Math.min(w - 32, 680);
-      const startX = (w - span) / 2;
-
-      ctx.save();
-      ctx.beginPath();
-      for (let i = 0; i < count; i++) {
-        const amp = smoothBins[i];
-        const x = startX + (span / (count - 1)) * i;
-        const envelope = Math.sin((i / (count - 1)) * Math.PI);
-        const dy = baseY - amp * 34 * envelope * (0.4 + 0.6 * Math.abs(Math.sin(phase + i * 0.25)));
-        if (i === 0) ctx.moveTo(x, dy);
-        else ctx.lineTo(x, dy);
-      }
-      ctx.strokeStyle = isLive ? `${accentColor}aa` : 'rgba(255,255,255,0.2)';
-      ctx.lineWidth = 1.6;
-      ctx.stroke();
-      ctx.restore();
-
-      for (let i = 0; i < count; i++) {
-        const amp = smoothBins[i];
-        const envelope = Math.sin((i / (count - 1)) * Math.PI);
-        const dx = startX + (span / (count - 1)) * i;
-        const lift = amp * 34 * envelope * Math.abs(Math.sin(phase + i * 0.28));
-        const dy = baseY - lift;
-        const r = 1.15 + amp * 2.1 * envelope;
-        ctx.fillStyle = `rgba(255, 255, 255, ${(0.22 + amp * 0.65).toFixed(3)})`;
-        ctx.beginPath();
-        ctx.arc(dx, dy, r, 0, Math.PI * 2);
-        ctx.fill();
-      }
-
       if (!prefersReducedMotion) {
         rafId = requestAnimationFrame(render);
       }
@@ -238,6 +204,266 @@ const AudioCanvasOverlay: React.FC<{
       }
       aria-hidden="true"
     />
+  );
+};
+
+const WaveformSeekBar: React.FC<{
+  currentTime: number;
+  duration: number;
+  isPlaying: boolean;
+  visualizerEnabled: boolean;
+  accentColor: string;
+  onSeek: (seconds: number) => void;
+}> = ({ currentTime, duration, isPlaying, visualizerEnabled, accentColor, onSeek }) => {
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const draggingRef = useRef(false);
+  const [scrubSeconds, setScrubSeconds] = useState<number | null>(null);
+
+  const displayedTime = scrubSeconds ?? currentTime;
+  const progress = duration > 0 ? Math.min(1, Math.max(0, displayedTime / duration)) : 0;
+
+  const progressRef = useRef(progress);
+  const activeRef = useRef(isPlaying);
+  const visRef = useRef(visualizerEnabled);
+  const accentRef = useRef(accentColor);
+  const scrubbingRef = useRef(false);
+
+  useEffect(() => {
+    progressRef.current = progress;
+  }, [progress]);
+
+  useEffect(() => {
+    activeRef.current = isPlaying;
+  }, [isPlaying]);
+
+  useEffect(() => {
+    visRef.current = visualizerEnabled;
+  }, [visualizerEnabled]);
+
+  useEffect(() => {
+    accentRef.current = accentColor;
+  }, [accentColor]);
+
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+
+    const prefersReducedMotion =
+      typeof window !== 'undefined' &&
+      window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+
+    const count = 52;
+    const smoothBins = new Float32Array(count);
+    let phase = 0;
+    let smoothEnergy = 0;
+    let rafId = 0;
+
+    const render = () => {
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      const w = canvas.clientWidth || 320;
+      const h = canvas.clientHeight || 42;
+      if (canvas.width !== Math.round(w * dpr) || canvas.height !== Math.round(h * dpr)) {
+        canvas.width = Math.round(w * dpr);
+        canvas.height = Math.round(h * dpr);
+      }
+
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.clearRect(0, 0, w, h);
+
+      const isLive = activeRef.current && visRef.current;
+      const freq = audioEngine.getFrequencyData(count);
+
+      let energy = 0;
+      for (let i = 0; i < count; i++) {
+        const target = isLive ? Math.max(0.08, freq[i] || 0.14) : 0.03;
+        smoothBins[i] += (target - smoothBins[i]) * 0.25;
+        if (i < 20) energy += smoothBins[i];
+      }
+      energy /= 20;
+      smoothEnergy += (energy - smoothEnergy) * 0.16;
+
+      if (!prefersReducedMotion) {
+        phase += isLive ? 0.048 + smoothEnergy * 0.045 : 0.008;
+      }
+
+      const padX = 8;
+      const span = Math.max(20, w - padX * 2);
+      const midY = h * 0.52;
+      const prog = progressRef.current;
+      const thumbX = padX + prog * span;
+      const accent = accentRef.current || '#f59e0b';
+
+      const xs: number[] = new Array(count);
+      const ys: number[] = new Array(count);
+
+      for (let i = 0; i < count; i++) {
+        const t = i / (count - 1);
+        const x = padX + span * t;
+        const envelope = 0.25 + 0.75 * Math.sin(t * Math.PI);
+        const amp = smoothBins[i];
+        const wave = isLive
+          ? Math.sin(phase + i * 0.36) * amp * 13.5 * envelope
+          : Math.sin(phase + i * 0.28) * 1.4 * envelope;
+        xs[i] = x;
+        ys[i] = Math.max(5, Math.min(h - 5, midY + wave));
+      }
+
+      // Compute interpolated thumbY right on the wave curve
+      const exactIdx = prog * (count - 1);
+      const i0 = Math.min(count - 1, Math.max(0, Math.floor(exactIdx)));
+      const i1 = Math.min(count - 1, i0 + 1);
+      const frac = exactIdx - i0;
+      const thumbY = ys[i0] + (ys[i1] - ys[i0]) * frac;
+
+      // Draw unplayed curve segment (thumbX -> end)
+      ctx.save();
+      ctx.beginPath();
+      ctx.moveTo(thumbX, thumbY);
+      for (let i = 0; i < count; i++) {
+        if (xs[i] > thumbX) ctx.lineTo(xs[i], ys[i]);
+      }
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.26)';
+      ctx.lineWidth = 1.75;
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+      ctx.stroke();
+      ctx.restore();
+
+      // Draw played curve segment (start -> thumbX)
+      ctx.save();
+      ctx.beginPath();
+      ctx.moveTo(xs[0], ys[0]);
+      for (let i = 1; i < count; i++) {
+        if (xs[i] <= thumbX) ctx.lineTo(xs[i], ys[i]);
+      }
+      ctx.lineTo(thumbX, thumbY);
+      ctx.strokeStyle = accent;
+      ctx.lineWidth = 2.4;
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+      ctx.stroke();
+      ctx.restore();
+
+      // Draw harmonic dot-matrix nodes along the moving wave
+      for (let i = 0; i < count; i++) {
+        const amp = smoothBins[i];
+        const played = xs[i] <= thumbX;
+        const r = isLive ? 1.05 + amp * 1.65 : 1.0;
+        ctx.fillStyle = played
+          ? `rgba(255, 255, 255, ${(0.55 + amp * 0.45).toFixed(3)})`
+          : `rgba(255, 255, 255, ${(0.18 + amp * 0.35).toFixed(3)})`;
+        ctx.beginPath();
+        ctx.arc(xs[i], ys[i], r, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      // Outer glow + solid scrubber thumb
+      const thumbRadius = scrubbingRef.current ? 7 : 5.5;
+      ctx.save();
+      ctx.fillStyle = `${accent}40`;
+      ctx.beginPath();
+      ctx.arc(thumbX, thumbY, thumbRadius + 5, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.fillStyle = accent;
+      ctx.beginPath();
+      ctx.arc(thumbX, thumbY, thumbRadius, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+
+      if (!prefersReducedMotion) {
+        rafId = requestAnimationFrame(render);
+      }
+    };
+
+    render();
+    return () => {
+      if (rafId) cancelAnimationFrame(rafId);
+    };
+  }, []);
+
+  const calcSecondsFromClientX = (clientX: number) => {
+    const el = containerRef.current;
+    if (!el || duration <= 0) return 0;
+    const rect = el.getBoundingClientRect();
+    const padX = 8;
+    const span = Math.max(1, rect.width - padX * 2);
+    const ratio = Math.min(1, Math.max(0, (clientX - rect.left - padX) / span));
+    return ratio * duration;
+  };
+
+  return (
+    <div>
+      <div
+        ref={containerRef}
+        data-no-swipe="true"
+        role="slider"
+        tabIndex={duration > 0 ? 0 : -1}
+        aria-label="Seek timeline"
+        aria-valuemin={0}
+        aria-valuemax={Math.max(0, Math.round(duration))}
+        aria-valuenow={Math.round(displayedTime)}
+        onPointerDown={(e) => {
+          if (duration <= 0) return;
+          e.stopPropagation();
+          draggingRef.current = true;
+          scrubbingRef.current = true;
+          try {
+            e.currentTarget.setPointerCapture(e.pointerId);
+          } catch {
+            // Ignore
+          }
+          const sec = calcSecondsFromClientX(e.clientX);
+          setScrubSeconds(sec);
+          onSeek(sec);
+        }}
+        onPointerMove={(e) => {
+          if (!draggingRef.current || duration <= 0) return;
+          e.stopPropagation();
+          const sec = calcSecondsFromClientX(e.clientX);
+          setScrubSeconds(sec);
+          onSeek(sec);
+        }}
+        onPointerUp={(e) => {
+          if (!draggingRef.current) return;
+          draggingRef.current = false;
+          scrubbingRef.current = false;
+          setScrubSeconds(null);
+          try {
+            e.currentTarget.releasePointerCapture(e.pointerId);
+          } catch {
+            // Ignore
+          }
+        }}
+        onPointerCancel={() => {
+          draggingRef.current = false;
+          scrubbingRef.current = false;
+          setScrubSeconds(null);
+        }}
+        onKeyDown={(e) => {
+          if (duration <= 0) return;
+          if (e.key === 'ArrowRight') {
+            e.preventDefault();
+            onSeek(Math.min(duration, currentTime + 5));
+          } else if (e.key === 'ArrowLeft') {
+            e.preventDefault();
+            onSeek(Math.max(0, currentTime - 5));
+          }
+        }}
+        className={`relative w-full h-11 touch-none select-none ${
+          duration > 0 ? 'cursor-pointer' : 'opacity-45 cursor-default'
+        }`}
+      >
+        <canvas ref={canvasRef} className="w-full h-full block" />
+      </div>
+      <div className="flex justify-between text-[11px] font-mono-tabular text-zinc-300 mt-0.5">
+        <span>{formatTime(displayedTime)}</span>
+        <span>{duration > 0 ? formatTime(duration) : 'LIVE'}</span>
+      </div>
+    </div>
   );
 };
 
@@ -447,7 +673,12 @@ export const FullPlayerDrawer: React.FC<FullPlayerDrawerProps> = ({
 
   const coverCandidates: string[] = [];
   const primaryCover = upgradeCoverUrl(resolveTrackCover(track));
-  if (primaryCover) coverCandidates.push(primaryCover);
+  if (primaryCover) {
+    coverCandidates.push(primaryCover);
+    if (/\/1000x1000bb\./i.test(primaryCover)) {
+      coverCandidates.push(primaryCover.replace(/\/1000x1000bb\./i, '/600x600bb.'));
+    }
+  }
   if (ytIdForTrack) {
     for (const c of getYouTubeCoverCandidates(ytIdForTrack)) {
       if (!coverCandidates.includes(c)) coverCandidates.push(c);
@@ -461,8 +692,6 @@ export const FullPlayerDrawer: React.FC<FullPlayerDrawerProps> = ({
       setCoverFailed(true);
     }
   };
-
-  const sliderVal = duration > 0 ? Math.floor((currentTime / duration) * 1000) : 0;
 
   const hudLayer = (
     <div
@@ -543,31 +772,27 @@ export const FullPlayerDrawer: React.FC<FullPlayerDrawerProps> = ({
             <h2 className="font-display text-2xl sm:text-3xl font-bold text-white truncate drop-shadow">
               {track.title}
             </h2>
-            <p className="text-sm sm:text-base text-zinc-200/90 truncate mt-0.5">{track.artist}</p>
+            <button
+              type="button"
+              onClick={onGoArtist}
+              className="text-sm sm:text-base text-zinc-200/90 hover:text-white hover:underline truncate mt-0.5 block max-w-full text-left"
+            >
+              {track.artist}
+            </button>
             <p className="text-[11px] font-mono-tabular text-zinc-400 truncate mt-1">
               {es ? 'Códec' : 'Codec'}: {displayCodec}
             </p>
           </div>
 
-          {/* Seek Scrubber */}
-          <div>
-            <input
-              type="range"
-              min={0}
-              max={1000}
-              value={sliderVal}
-              disabled={duration <= 0}
-              onChange={(e) => {
-                if (duration > 0) onSeek((Number(e.target.value) / 1000) * duration);
-              }}
-              className="melodic-range w-full disabled:opacity-45"
-              aria-label="Seek timeline"
-            />
-            <div className="flex justify-between text-[11px] font-mono-tabular text-zinc-300 mt-1">
-              <span>{formatTime(currentTime)}</span>
-              <span>{duration > 0 ? formatTime(duration) : 'LIVE'}</span>
-            </div>
-          </div>
+          {/* Moving Harmonic Wave Playback Bar */}
+          <WaveformSeekBar
+            currentTime={currentTime}
+            duration={duration}
+            isPlaying={isPlaying}
+            visualizerEnabled={visualizerEnabled}
+            accentColor={accentColor}
+            onSeek={onSeek}
+          />
 
           {/* Primary Transport Bar */}
           <div className="flex items-center justify-between pt-1">

@@ -1,7 +1,12 @@
 import type { EqPresetId } from '../types';
 import { extractYouTubeId } from './importers';
 import { isPersistentLocalUri, resolveLocalAudioBlobUrl } from './storage';
-import { resolveBackendUrl } from './androidBridge';
+import {
+  onNativeMediaAction,
+  requestNativeNotificationPermission,
+  resolveBackendUrl,
+  syncNativeBackgroundPlayback,
+} from './androidBridge';
 
 declare global {
   interface Window {
@@ -201,6 +206,14 @@ class MelodicAudioEngine {
   private localRecoverySeq = -1;
   private fallbackYtIdOnStreamError: string | null = null;
   private remoteContentLength = 0;
+  private currentMeta: { title: string; artist: string; album: string; cover: string } = {
+    title: 'Melodic',
+    artist: '',
+    album: '',
+    cover: '',
+  };
+  private lastPositionSyncAt = 0;
+  private lastNativeSyncAt = 0;
 
   public onPlayStateChange?: (playing: boolean) => void;
   public onTimeUpdate?: (current: number, duration: number) => void;
@@ -238,7 +251,149 @@ class MelodicAudioEngine {
 
     this.bindHtmlAudioEvents();
     this.setupMediaSessionHandlers();
+    this.setupBackgroundResilience();
     this.preloadYouTubeApi();
+  }
+
+  private resolveAbsoluteArtworkUrl(rawCover?: string): string {
+    const trimmed = String(rawCover || '').trim();
+    if (!trimmed) return '';
+    if (trimmed.startsWith('data:image/svg')) return '';
+    if (/^(data:image\/|https?:\/\/)/i.test(trimmed)) return trimmed;
+    if (typeof window !== 'undefined' && trimmed.startsWith('/')) {
+      try {
+        return new URL(trimmed, window.location.origin).href;
+      } catch {
+        return trimmed;
+      }
+    }
+    return trimmed;
+  }
+
+  private setupBackgroundResilience() {
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', () => {
+        if (!this.isPlaying || this.ytMode) return;
+        if (!this.usingPlainAudio && this.audioCtx && this.audioCtx.state !== 'running') {
+          this.audioCtx.resume().catch(() => {});
+          window.setTimeout(() => {
+            if (
+              this.isPlaying &&
+              !this.ytMode &&
+              !this.usingPlainAudio &&
+              this.audioCtx &&
+              this.audioCtx.state !== 'running'
+            ) {
+              const target = this.fallbackDirectUrl || this.audio.src;
+              if (target) {
+                this.fallbackDirectUrl = null;
+                this.playOnPlainAudio(target, this.audio.currentTime || 0);
+              }
+            }
+          }, 400);
+        }
+      });
+    }
+
+    onNativeMediaAction((ev) => {
+      switch (ev.action) {
+        case 'play':
+          this.play();
+          break;
+        case 'pause':
+          this.pause();
+          break;
+        case 'next':
+          this.onNextTrackAction?.();
+          break;
+        case 'prev':
+          this.onPrevTrackAction?.();
+          break;
+        case 'seek':
+          if (typeof ev.position === 'number' && Number.isFinite(ev.position)) {
+            this.seek(Math.max(0, ev.position));
+          }
+          break;
+        case 'duck':
+          this.setAudioFocusDuck(true);
+          break;
+        case 'unduck':
+          this.setAudioFocusDuck(false);
+          break;
+      }
+    });
+  }
+
+  private syncPositionAndNative(forceNative = false) {
+    const pos = this.getCurrentTime();
+    const dur = this.getDuration();
+    const now = Date.now();
+
+    if (this.mediaSessionEnabled && typeof navigator !== 'undefined' && 'mediaSession' in navigator) {
+      try {
+        navigator.mediaSession.playbackState = this.isPlaying ? 'playing' : 'paused';
+        if (typeof navigator.mediaSession.setPositionState === 'function' && Number.isFinite(dur) && dur > 0) {
+          if (forceNative || now - this.lastPositionSyncAt >= 1500) {
+            this.lastPositionSyncAt = now;
+            navigator.mediaSession.setPositionState({
+              duration: dur,
+              playbackRate: this.isPlaying ? 1 : 0,
+              position: Math.max(0, Math.min(dur, Number.isFinite(pos) ? pos : 0)),
+            });
+          }
+        }
+      } catch {
+        // Ignore unsupported positionState values on live streams
+      }
+    }
+
+    if (this.mediaSessionEnabled && (forceNative || now - this.lastNativeSyncAt >= 4000)) {
+      this.lastNativeSyncAt = now;
+      syncNativeBackgroundPlayback({
+        title: this.currentMeta.title || 'Melodic',
+        artist: this.currentMeta.artist || '',
+        album: this.currentMeta.album || '',
+        cover: this.resolveAbsoluteArtworkUrl(this.currentMeta.cover),
+        isPlaying: this.isPlaying,
+        duration: Number.isFinite(dur) && dur > 0 ? dur : 0,
+        position: Number.isFinite(pos) && pos >= 0 ? pos : 0,
+      });
+    }
+  }
+
+  private applyMediaMetadata() {
+    if (!this.mediaSessionEnabled) return;
+    const resolvedCover = this.resolveAbsoluteArtworkUrl(this.currentMeta.cover);
+    if (typeof navigator !== 'undefined' && 'mediaSession' in navigator) {
+      try {
+        navigator.mediaSession.metadata = new MediaMetadata({
+          title: this.currentMeta.title || 'Melodic',
+          artist: this.currentMeta.artist || '',
+          album: this.currentMeta.album || '',
+          artwork: resolvedCover
+            ? [
+                { src: resolvedCover, sizes: '512x512', type: 'image/jpeg' },
+                { src: resolvedCover, sizes: '1080x1080', type: 'image/jpeg' },
+              ]
+            : [],
+        });
+      } catch {
+        // Ignore MediaMetadata errors
+      }
+    }
+    this.syncPositionAndNative(true);
+  }
+
+  public updateMediaMetadata(
+    patch: Partial<{ title: string; artist: string; album: string; cover: string }>
+  ) {
+    this.currentMeta = {
+      title: patch.title !== undefined ? patch.title : this.currentMeta.title,
+      artist: patch.artist !== undefined ? patch.artist : this.currentMeta.artist,
+      album: patch.album !== undefined ? patch.album : this.currentMeta.album,
+      cover: patch.cover !== undefined ? patch.cover : this.currentMeta.cover,
+    };
+    this.applyMediaMetadata();
   }
 
   private get activeHtmlAudio(): HTMLAudioElement {
@@ -284,6 +439,7 @@ class MelodicAudioEngine {
       if (!this.ytMode && this.usingPlainAudio === isPlain) {
         this.isPlaying = true;
         this.onPlayStateChange?.(true);
+        this.syncPositionAndNative(true);
         if (!isPlain && this.audioCtx?.state === 'suspended') {
           const playSeq = this.activeLoadSeq;
           this.audioCtx.resume().catch(() => {});
@@ -293,7 +449,7 @@ class MelodicAudioEngine {
               !this.ytMode &&
               !this.usingPlainAudio &&
               !el.paused &&
-              this.audioCtx?.state === 'suspended'
+              this.audioCtx?.state !== 'running'
             ) {
               const target = this.fallbackDirectUrl || el.src;
               if (target) {
@@ -306,12 +462,15 @@ class MelodicAudioEngine {
       }
     });
     el.addEventListener('loadedmetadata', () => {
-      if (!this.ytMode && this.usingPlainAudio === isPlain && this.remoteContentLength > 0) {
-        const dur = Number.isFinite(el.duration) ? el.duration : 0;
-        if (dur > 1 && this.currentCodec && !this.currentCodec.includes('kbps')) {
-          const kbps = Math.round((this.remoteContentLength * 8) / 1000 / dur);
-          if (kbps >= 32 && kbps <= 2000) {
-            this.setCodec(`${this.currentCodec} · ${kbps} kbps`);
+      if (!this.ytMode && this.usingPlainAudio === isPlain) {
+        this.syncPositionAndNative(true);
+        if (this.remoteContentLength > 0) {
+          const dur = Number.isFinite(el.duration) ? el.duration : 0;
+          if (dur > 1 && this.currentCodec && !this.currentCodec.includes('kbps')) {
+            const kbps = Math.round((this.remoteContentLength * 8) / 1000 / dur);
+            if (kbps >= 32 && kbps <= 2000) {
+              this.setCodec(`${this.currentCodec} · ${kbps} kbps`);
+            }
           }
         }
       }
@@ -320,12 +479,14 @@ class MelodicAudioEngine {
       if (!this.ytMode && this.usingPlainAudio === isPlain) {
         this.isPlaying = false;
         this.onPlayStateChange?.(false);
+        this.syncPositionAndNative(true);
       }
     });
     el.addEventListener('ended', () => {
       if (!this.ytMode && this.usingPlainAudio === isPlain) {
         this.isPlaying = false;
         this.onPlayStateChange?.(false);
+        this.syncPositionAndNative(true);
         this.onTrackEnd?.();
       }
     });
@@ -333,6 +494,7 @@ class MelodicAudioEngine {
       if (!this.ytMode && this.usingPlainAudio === isPlain) {
         const dur = Number.isFinite(el.duration) ? el.duration : 0;
         this.onTimeUpdate?.(el.currentTime || 0, dur);
+        this.syncPositionAndNative(false);
       }
     });
     el.addEventListener('error', () => {
@@ -386,13 +548,43 @@ class MelodicAudioEngine {
 
   private setupMediaSessionHandlers() {
     if (this.mediaSessionEnabled && typeof navigator !== 'undefined' && 'mediaSession' in navigator) {
-      try {
-        navigator.mediaSession.setActionHandler('play', () => this.play());
-        navigator.mediaSession.setActionHandler('pause', () => this.pause());
-        navigator.mediaSession.setActionHandler('nexttrack', () => this.onNextTrackAction?.());
-        navigator.mediaSession.setActionHandler('previoustrack', () => this.onPrevTrackAction?.());
-      } catch {
-        // Ignore unsupported actions
+      const handlers: Array<[MediaSessionAction, MediaSessionActionHandler]> = [
+        ['play', () => this.play()],
+        ['pause', () => this.pause()],
+        ['stop', () => this.pause()],
+        ['nexttrack', () => this.onNextTrackAction?.()],
+        ['previoustrack', () => this.onPrevTrackAction?.()],
+        [
+          'seekto',
+          (details) => {
+            if (typeof details.seekTime === 'number' && Number.isFinite(details.seekTime)) {
+              this.seek(Math.max(0, details.seekTime));
+            }
+          },
+        ],
+        [
+          'seekbackward',
+          (details) => {
+            const offset = details.seekOffset || 10;
+            this.seek(Math.max(0, this.getCurrentTime() - offset));
+          },
+        ],
+        [
+          'seekforward',
+          (details) => {
+            const offset = details.seekOffset || 10;
+            const dur = this.getDuration();
+            const target = this.getCurrentTime() + offset;
+            this.seek(dur > 0 ? Math.min(dur, target) : target);
+          },
+        ],
+      ];
+      for (const [action, handler] of handlers) {
+        try {
+          navigator.mediaSession.setActionHandler(action, handler);
+        } catch {
+          // Ignore unsupported actions
+        }
       }
     }
   }
@@ -401,11 +593,21 @@ class MelodicAudioEngine {
     this.mediaSessionEnabled = enabled;
     if (enabled) {
       this.setupMediaSessionHandlers();
+      this.applyMediaMetadata();
       return;
     }
     if (typeof navigator === 'undefined' || !('mediaSession' in navigator)) return;
     try {
-      for (const action of ['play', 'pause', 'nexttrack', 'previoustrack'] as const) {
+      for (const action of [
+        'play',
+        'pause',
+        'stop',
+        'nexttrack',
+        'previoustrack',
+        'seekto',
+        'seekbackward',
+        'seekforward',
+      ] as const) {
         navigator.mediaSession.setActionHandler(action, null);
       }
     } catch {
@@ -420,6 +622,17 @@ class MelodicAudioEngine {
         window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
       if (!AudioCtx) return;
       this.audioCtx = new AudioCtx();
+      this.audioCtx.onstatechange = () => {
+        if (
+          this.isPlaying &&
+          !this.ytMode &&
+          !this.usingPlainAudio &&
+          this.audioCtx &&
+          this.audioCtx.state !== 'running'
+        ) {
+          this.audioCtx.resume().catch(() => {});
+        }
+      };
       this.sourceNode = this.audioCtx.createMediaElementSource(this.audio);
       this.preampNode = this.audioCtx.createGain();
       this.preampNode.gain.value = Math.pow(10, this.preampDb / 20);
@@ -703,6 +916,7 @@ class MelodicAudioEngine {
             this.isPlaying = true;
             this.ytDuration = this.ytPlayer?.getDuration() || 0;
             this.onPlayStateChange?.(true);
+            this.syncPositionAndNative(true);
             this.startYtProgressLoop();
           } else if (ev.data === BUFFERING) {
             this.onYtAutoplayBlocked?.(false);
@@ -719,11 +933,13 @@ class MelodicAudioEngine {
           } else if (ev.data === PAUSED) {
             this.isPlaying = false;
             this.onPlayStateChange?.(false);
+            this.syncPositionAndNative(true);
           } else if (ev.data === ENDED) {
             this.ytWantPlay = false;
             this.clearYtStallCheck();
             this.isPlaying = false;
             this.onPlayStateChange?.(false);
+            this.syncPositionAndNative(true);
             this.onTrackEnd?.();
           }
         },
@@ -962,18 +1178,16 @@ class MelodicAudioEngine {
     this.fallbackYtIdOnStreamError = null;
     this.fallbackDirectUrl = null;
     this.unlockAudioContext();
+    requestNativeNotificationPermission();
 
-    if (typeof navigator !== 'undefined' && 'mediaSession' in navigator && meta) {
-      try {
-        navigator.mediaSession.metadata = new MediaMetadata({
-          title: meta.title || 'Melodic',
-          artist: meta.artist || '',
-          album: meta.album || '',
-          artwork: meta.cover ? [{ src: meta.cover, sizes: '1080x1080', type: 'image/jpeg' }] : [],
-        });
-      } catch {
-        // Ignore MediaMetadata errors
-      }
+    if (meta) {
+      this.currentMeta = {
+        title: meta.title || 'Melodic',
+        artist: meta.artist || '',
+        album: meta.album || '',
+        cover: meta.cover || '',
+      };
+      this.applyMediaMetadata();
     }
 
     let targetSrc = srcOrId;
@@ -1036,10 +1250,15 @@ class MelodicAudioEngine {
     if (ytId) {
       const proxyHost = (localStorage.getItem('melodic_proxy_host') || '').trim();
       const useProxy = localStorage.getItem('melodic_use_proxy') === '1';
-      if (useProxy && proxyHost) {
+      // Always try direct audio stream first so playback runs in HTML5 Audio / background mode;
+      // fall back immediately to YouTube iframe if unavailable or timed out.
+      try {
+        const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+        const timer = controller ? window.setTimeout(() => controller.abort(), 2600) : null;
         try {
           const res = await fetch(`/api/yt-audio?videoId=${encodeURIComponent(ytId)}`, {
-            headers: { 'x-proxy-host': proxyHost },
+            headers: useProxy && proxyHost ? { 'x-proxy-host': proxyHost } : undefined,
+            signal: controller?.signal,
           });
           if (seq !== this.activeLoadSeq) return;
           if (res.ok) {
@@ -1050,9 +1269,11 @@ class MelodicAudioEngine {
               return;
             }
           }
-        } catch {
-          if (seq !== this.activeLoadSeq) return;
+        } finally {
+          if (timer) window.clearTimeout(timer);
         }
+      } catch {
+        if (seq !== this.activeLoadSeq) return;
       }
 
       this.startYouTubeIframe(ytId);

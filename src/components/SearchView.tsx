@@ -1,7 +1,9 @@
-import React from 'react';
-import { Disc3, Globe, MoreVertical, Radio, Search, X } from 'lucide-react';
+import React, { useMemo } from 'react';
+import { Disc3, Globe, MoreVertical, Radio, Search, User, X } from 'lucide-react';
 import { CoverArt } from './CoverArt';
+import type { CollectionDetailTarget } from './CollectionDetailView';
 import { formatTime } from '../lib/importers';
+import { createCalmTapHandler } from '../lib/touchGuard';
 import { translate } from '../i18n';
 import type { Language, PlatformId, Playlist, SearchChip, Track } from '../types';
 
@@ -21,7 +23,7 @@ interface SearchViewProps {
   onOpenPlatformPicker: () => void;
   onPlayQueue: (tracks: Track[], index: number) => void;
   onStartRadio: (track: Track) => void;
-  onOpenPlaylist: (playlist: Playlist) => void;
+  onOpenCollection: (target: CollectionDetailTarget) => void;
   onOpenContext: (track: Track) => void;
 }
 
@@ -41,7 +43,7 @@ export const SearchView: React.FC<SearchViewProps> = ({
   onOpenPlatformPicker,
   onPlayQueue,
   onStartRadio,
-  onOpenPlaylist,
+  onOpenCollection,
   onOpenContext,
 }) => {
   const chips: Array<{ id: SearchChip; label: string }> = [
@@ -54,6 +56,28 @@ export const SearchView: React.FC<SearchViewProps> = ({
 
   const qLower = query.trim().toLowerCase();
   const matchedPlaylists = playlists.filter((p) => !qLower || p.name.toLowerCase().includes(qLower));
+
+  const groupedArtists = useMemo(() => {
+    const map = new Map<string, { name: string; tracks: Track[] }>();
+    for (const t of tracks) {
+      const name = (t.artist || 'Unknown').trim();
+      const key = name.toLowerCase();
+      if (!map.has(key)) map.set(key, { name, tracks: [] });
+      map.get(key)!.tracks.push(t);
+    }
+    return Array.from(map.values());
+  }, [tracks]);
+
+  const groupedAlbums = useMemo(() => {
+    const map = new Map<string, { name: string; artist: string; tracks: Track[] }>();
+    for (const t of tracks) {
+      const alb = (t.album || t.platform || 'Singles').trim();
+      const key = alb.toLowerCase();
+      if (!map.has(key)) map.set(key, { name: alb, artist: t.artist || '', tracks: [] });
+      map.get(key)!.tracks.push(t);
+    }
+    return Array.from(map.values());
+  }, [tracks]);
 
   return (
     <div className="space-y-6 pb-8">
@@ -96,7 +120,7 @@ export const SearchView: React.FC<SearchViewProps> = ({
       </div>
 
       {/* Segmented Filter Controls */}
-      <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
+      <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-1">
         {chips.map((c) => {
           const active = activeChip === c.id;
           return (
@@ -127,16 +151,10 @@ export const SearchView: React.FC<SearchViewProps> = ({
             {matchedPlaylists.map((pl) => (
               <div
                 key={pl.id}
-                onClick={() => onOpenPlaylist(pl)}
+                {...createCalmTapHandler(() => onOpenCollection({ kind: 'playlist', playlistId: pl.id }))}
                 role="button"
                 tabIndex={0}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter' || e.key === ' ') {
-                    e.preventDefault();
-                    onOpenPlaylist(pl);
-                  }
-                }}
-                className="flex items-center gap-3.5 px-4 py-3 cursor-pointer hover:bg-white/[0.04] transition-colors"
+                className="flex items-center gap-3.5 px-4 py-3 cursor-pointer hover:bg-white/[0.04] transition-colors select-none touch-pan-y"
               >
                 <CoverArt track={pl.tracks[0]} alt={pl.name} className="w-12 h-12" rounded="rounded-lg" />
                 <div className="min-w-0 flex-1">
@@ -146,6 +164,74 @@ export const SearchView: React.FC<SearchViewProps> = ({
                   </p>
                 </div>
               </div>
+            ))}
+          </div>
+        )
+      ) : activeChip === 'artists' ? (
+        groupedArtists.length === 0 && !isSearching ? (
+          <div className="py-16 text-center flex flex-col items-center gap-3 text-zinc-500">
+            <User className="w-10 h-10 text-zinc-600" />
+            <p className="text-sm">{translate(lang, 'noResults')}</p>
+          </div>
+        ) : (
+          <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3">
+            {groupedArtists.map((art) => (
+              <button
+                key={`sr_art_${art.name}`}
+                type="button"
+                {...createCalmTapHandler(() =>
+                  onOpenCollection({
+                    kind: 'artist',
+                    title: art.name,
+                    cover: art.tracks[0]?.cover,
+                    tracks: art.tracks,
+                  })
+                )}
+                className="text-left rounded-2xl bg-zinc-900/60 hover:bg-zinc-900 border border-white/5 hover:border-white/15 p-3 transition-colors select-none touch-pan-y"
+              >
+                <div className="aspect-square rounded-full overflow-hidden border border-white/10 mb-3 bg-zinc-950">
+                  <CoverArt track={art.tracks[0]} alt={art.name} className="w-full h-full" rounded="rounded-full" />
+                </div>
+                <p className="text-sm font-semibold text-white truncate text-center">{art.name}</p>
+                <p className="text-xs text-zinc-400 mt-0.5 font-mono-tabular text-center">
+                  {art.tracks.length} {translate(lang, 'tracks')}
+                </p>
+              </button>
+            ))}
+          </div>
+        )
+      ) : activeChip === 'albums' ? (
+        groupedAlbums.length === 0 && !isSearching ? (
+          <div className="py-16 text-center flex flex-col items-center gap-3 text-zinc-500">
+            <Disc3 className="w-10 h-10 text-zinc-600" />
+            <p className="text-sm">{translate(lang, 'noResults')}</p>
+          </div>
+        ) : (
+          <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3">
+            {groupedAlbums.map((alb) => (
+              <button
+                key={`sr_alb_${alb.name}`}
+                type="button"
+                {...createCalmTapHandler(() =>
+                  onOpenCollection({
+                    kind: 'album',
+                    title: alb.name,
+                    artist: alb.artist,
+                    cover: alb.tracks[0]?.cover,
+                    tracks: alb.tracks,
+                  })
+                )}
+                className="text-left rounded-2xl bg-zinc-900/60 hover:bg-zinc-900 border border-white/5 hover:border-white/15 p-3 transition-colors select-none touch-pan-y"
+              >
+                <div className="aspect-square rounded-xl overflow-hidden border border-white/10 mb-3 bg-zinc-950">
+                  <CoverArt track={alb.tracks[0]} alt={alb.name} className="w-full h-full" rounded="rounded-xl" />
+                </div>
+                <p className="text-sm font-semibold text-white truncate">{alb.name}</p>
+                <p className="text-xs text-zinc-400 truncate mt-0.5">{alb.artist}</p>
+                <p className="text-[11px] text-zinc-500 mt-0.5 font-mono-tabular">
+                  {alb.tracks.length} {translate(lang, 'tracks')}
+                </p>
+              </button>
             ))}
           </div>
         )
@@ -161,16 +247,10 @@ export const SearchView: React.FC<SearchViewProps> = ({
             return (
               <div
                 key={`${track.id}_${idx}`}
-                onClick={() => onPlayQueue(tracks, idx)}
+                {...createCalmTapHandler(() => onPlayQueue(tracks, idx))}
                 role="button"
                 tabIndex={0}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter' || e.key === ' ') {
-                    e.preventDefault();
-                    onPlayQueue(tracks, idx);
-                  }
-                }}
-                className={`flex items-center gap-3.5 px-4 py-2.5 cursor-pointer hover:bg-white/[0.04] transition-colors ${
+                className={`flex items-center gap-3.5 px-4 py-2.5 cursor-pointer hover:bg-white/[0.04] transition-colors select-none touch-pan-y ${
                   active ? 'bg-white/[0.06]' : ''
                 }`}
               >

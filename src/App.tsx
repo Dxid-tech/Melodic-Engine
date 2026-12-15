@@ -4,9 +4,14 @@ import { AlertTriangle, FolderSync, Loader2, Plus, SlidersHorizontal } from 'luc
 import { PLATFORM_CATALOGS } from './data/catalog';
 import { audioEngine } from './lib/audioEngine';
 import {
+  decodePlaylistBuffer,
+  derivePlaylistNameFromFile,
+  extractM3uPlaylistName,
   extractYouTubeId,
   formatTime,
   isArtistOnlyCsv,
+  isGenericAlbumLabel,
+  isGenericFallbackCover,
   parseArtistsCsvContent,
   parseCsvContent,
   parseM3uContent,
@@ -14,6 +19,7 @@ import {
 } from './lib/importers';
 import { extractAudioMetadata, fileToCoverDataUrl, parseTrackFromFilename } from './lib/audioMetadata';
 import {
+  clearCustomVisualBlob,
   clearLocalAudioTracks,
   clearOfflineDownloads,
   clearPlaylistsDb,
@@ -21,12 +27,14 @@ import {
   getOfflineDownload,
   isLiveSessionBlobUrl,
   isPersistentLocalUri,
+  loadCustomVisualBlobUrl,
   loadFolderHandleRecords,
   loadLocalAudioTracks,
   loadOfflineDownloads,
   loadPlaylistsFromDb,
   removeFolderHandleRecord,
   resolveLocalAudioBlobUrl,
+  saveCustomVisualBlob,
   saveFileHandleRecord,
   saveFolderHandleRecord,
   saveLocalAudioTrack,
@@ -72,6 +80,7 @@ import type {
 import { HomeView } from './components/HomeView';
 import { SearchView } from './components/SearchView';
 import { LibraryView } from './components/LibraryView';
+import { CollectionDetailTarget, CollectionDetailView } from './components/CollectionDetailView';
 import { StreamingView } from './components/StreamingView';
 import { SettingsView } from './components/SettingsView';
 import { MiniPlayer } from './components/MiniPlayer';
@@ -277,6 +286,15 @@ export default function App() {
   }));
   const [accentColor, setAccentColor] = useState(() => localStorage.getItem('melodic_accent_color') || '#f59e0b');
   const [customBg, setCustomBg] = useState(() => localStorage.getItem('melodic_custom_bg') || '');
+  const [resolvedCustomBg, setResolvedCustomBg] = useState(() => {
+    const saved = localStorage.getItem('melodic_custom_bg') || '';
+    return saved.startsWith('customvisual://') ? '' : saved;
+  });
+  const [homeHero, setHomeHero] = useState(() => localStorage.getItem('melodic_home_hero') || '');
+  const [resolvedHomeHero, setResolvedHomeHero] = useState(() => {
+    const saved = localStorage.getItem('melodic_home_hero') || '';
+    return saved.startsWith('customvisual://') ? '' : saved;
+  });
   const [miniStyle, setMiniStyle] = useState<MiniPlayerStyle>(
     () => (localStorage.getItem('melodic_mini_style') as MiniPlayerStyle) || 'pill'
   );
@@ -332,13 +350,15 @@ export default function App() {
   const [sleepRemaining, setSleepRemaining] = useState<number>(0);
   const [sleepEndOfTrack, setSleepEndOfTrack] = useState(false);
 
-  // Sheets & Context
+  // Sheets, Collection Detail Stack & Context
   const [activeSheet, setActiveSheet] = useState<ActiveSheet>(null);
   const [selectedPlaylistId, setSelectedPlaylistId] = useState<string | null>(null);
+  const [detailStack, setDetailStack] = useState<CollectionDetailTarget[]>([]);
   const [pendingTrackForPlaylist, setPendingTrackForPlaylist] = useState<Track | null>(null);
   const [contextTrack, setContextTrack] = useState<Track | null>(null);
   const [importLinkError, setImportLinkError] = useState<string | null>(null);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
+  const mainScrollRef = useRef<HTMLElement | null>(null);
   const [localScanState, setLocalScanState] = useState<{
     active: boolean;
     scanned: number;
@@ -376,8 +396,18 @@ export default function App() {
   const infinityInFlightRef = useRef<boolean>(false);
   const lastAutoExtendKeyRef = useRef<string>('');
   const prewarmedArtistsRef = useRef<Set<string>>(new Set());
+  const artworkInFlightRef = useRef<Set<string>>(new Set());
+  const artworkAttemptedRef = useRef<Set<string>>(new Set());
+  const [resolvedArtworkMap, setResolvedArtworkMap] = useState<
+    Record<string, { cover: string; album?: string }>
+  >(() => readJson<Record<string, { cover: string; album?: string }>>('melodic_cover_cache_v1', {}));
+  const resolvedArtworkMapRef = useRef(resolvedArtworkMap);
   const shuffleSessionRef = useRef<number>(0);
   const pendingCloudDriveRef = useRef<boolean>(false);
+
+  useEffect(() => {
+    resolvedArtworkMapRef.current = resolvedArtworkMap;
+  }, [resolvedArtworkMap]);
 
   useEffect(() => {
     const el = audioFolderImportRef.current;
@@ -647,8 +677,17 @@ export default function App() {
   // Combined catalog
   const allTracks = useMemo(() => {
     const map = new Map<string, Track>();
-    const push = (t: Track) => {
-      if (!t || !t.id || isTrackHidden(t, hiddenTrackIds)) return;
+    const push = (rawTrack: Track) => {
+      if (!rawTrack || !rawTrack.id || isTrackHidden(rawTrack, hiddenTrackIds)) return;
+      const cachedArt = resolvedArtworkMap[rawTrack.id];
+      const t =
+        cachedArt?.cover && isGenericFallbackCover(rawTrack.cover)
+          ? {
+              ...rawTrack,
+              cover: cachedArt.cover,
+              album: isGenericAlbumLabel(rawTrack.album) && cachedArt.album ? cachedArt.album : rawTrack.album,
+            }
+          : rawTrack;
       if (!map.has(t.id)) map.set(t.id, t);
     };
     offlineDownloads.forEach(push);
@@ -657,7 +696,7 @@ export default function App() {
     playlists.forEach((pl) => pl.tracks.forEach(push));
     Object.values(PLATFORM_CATALOGS).forEach((arr) => arr.forEach(push));
     return Array.from(map.values());
-  }, [recentHistory, importedTracks, offlineDownloads, playlists, hiddenTrackIds]);
+  }, [recentHistory, importedTracks, offlineDownloads, playlists, hiddenTrackIds, resolvedArtworkMap]);
 
   useEffect(() => {
     audioEngine.setMediaSessionEnabled(prefs.notif_media !== false);
@@ -796,7 +835,18 @@ export default function App() {
   const playTrackFromList = useCallback(
     (list: Track[], index: number, openDrawer = false) => {
       if (!list.length || index < 0 || index >= list.length) return;
-      const track = { ...list[index] };
+      const rawTrack = list[index];
+      const cachedArt = resolvedArtworkMapRef.current[rawTrack.id];
+      const track: Track = {
+        ...rawTrack,
+        ...(cachedArt?.cover && isGenericFallbackCover(rawTrack.cover)
+          ? {
+              cover: cachedArt.cover,
+              album:
+                isGenericAlbumLabel(rawTrack.album) && cachedArt.album ? cachedArt.album : rawTrack.album,
+            }
+          : {}),
+      };
       const recoveredYt = extractYouTubeId(track.youtubeId || track.src);
       if (recoveredYt) {
         track.youtubeId = recoveredYt;
@@ -1822,10 +1872,11 @@ export default function App() {
         const { text } = (await res.json()) as { text: string };
         const tracks = parseM3uContent(text);
         if (tracks.length) {
-          createPlaylist('M3U Import', '', tracks);
+          const playlistName = extractM3uPlaylistName(text) || derivePlaylistNameFromFile(url, 'M3U Import');
+          createPlaylist(playlistName, '', tracks);
           startPlaybackQueue(tracks, 0);
           setActiveSheet(null);
-          showToast(`M3U: ${tracks.length}`);
+          showToast(`${playlistName}: ${tracks.length}`);
           return;
         }
         setImportLinkError(resolveLanguage(lang) === 'es' ? 'El archivo M3U no contiene pistas válidas' : 'No valid tracks in M3U');
@@ -1859,10 +1910,11 @@ export default function App() {
         }
         const tracks = parseCsvContent(text);
         if (tracks.length) {
-          createPlaylist('CSV Import', '', tracks);
+          const playlistName = derivePlaylistNameFromFile(url, 'CSV Import');
+          createPlaylist(playlistName, '', tracks);
           startPlaybackQueue(tracks, 0);
           setActiveSheet(null);
-          showToast(`CSV: ${tracks.length}`);
+          showToast(`${playlistName}: ${tracks.length}`);
           return;
         }
         setImportLinkError(resolveLanguage(lang) === 'es' ? 'CSV sin pistas ni artistas válidos' : 'No valid tracks or artists in CSV');
@@ -2026,7 +2078,9 @@ export default function App() {
     const reader = new FileReader();
     reader.onload = (e) => {
       try {
-        const content = String(e.target?.result || '');
+        const rawResult = e.target?.result;
+        const content =
+          rawResult instanceof ArrayBuffer ? decodePlaylistBuffer(rawResult) : String(rawResult || '');
         const name = file.name.toLowerCase();
         let parsed: Array<{ name: string; genre?: string; cover?: string }> = [];
         if (name.endsWith('.m3u') || name.endsWith('.m3u8') || content.trimStart().startsWith('#EXTM3U')) {
@@ -2075,64 +2129,100 @@ export default function App() {
         showToast(resolveLanguage(lang) === 'es' ? 'Error al importar artistas' : 'Error importing artists');
       }
     };
-    reader.readAsText(file);
+    reader.readAsArrayBuffer(file);
   };
 
-  const handlePlayLibraryArtist = useCallback(
-    async (artistName: string, existingTracks: Track[]) => {
-      if (existingTracks.length > 0) {
-        startPlaybackQueue(existingTracks, 0);
-        return;
-      }
-      setStationLoading(true);
-      setFullPlayerOpen(true);
-      showToast(resolveLanguage(lang) === 'es' ? `Cargando ${artistName}...` : `Loading ${artistName}...`);
-      try {
-        const headers: Record<string, string> = {};
-        if (youtubeApiKey) headers['x-youtube-key'] = youtubeApiKey;
-        if (prefs.use_proxy && proxyHost) headers['x-proxy-host'] = proxyHost;
-        const res = await fetch(`/api/search?q=${encodeURIComponent(artistName)}`, { headers });
-        if (res.ok) {
-          const data = (await res.json()) as { tracks?: Track[] };
-          const tracks = (data.tracks || []).slice(0, 20).map((t) => ({
-            ...t,
-            artist: t.artist && t.artist !== 'YouTube' ? t.artist : artistName,
-          }));
-          if (tracks.length) {
-            setImportedTracks((prev) => {
-              const seen = new Set(prev.map((x) => x.id));
-              const fresh = tracks.filter((x) => !seen.has(x.id));
-              const next = [...fresh, ...prev].slice(0, 600);
-              persistImportedCatalog(next);
-              return next;
-            });
-            if (tracks[0].cover) {
-              setImportedArtists((prev) => {
-                const next = prev.map((a) =>
-                  a.name.toLowerCase() === artistName.toLowerCase() && !a.cover
-                    ? { ...a, cover: tracks[0].cover }
-                    : a
-                );
-                try {
-                  localStorage.setItem('melodic_imported_artists', JSON.stringify(next));
-                } catch {
-                  // Ignore
-                }
-                return next;
-              });
-            }
-            startPlaybackQueue(tracks, 0);
-            return;
+  const handleCacheArtistTracks = useCallback(
+    (artistName: string, tracks: Track[]) => {
+      if (!tracks.length) return;
+      setImportedTracks((prev) => {
+        const seen = new Set(prev.map((x) => x.id));
+        const fresh = tracks.filter((x) => !seen.has(x.id));
+        if (!fresh.length) return prev;
+        const next = [...fresh, ...prev].slice(0, 600);
+        persistImportedCatalog(next);
+        return next;
+      });
+      if (tracks[0]?.cover) {
+        setImportedArtists((prev) => {
+          const next = prev.map((a) =>
+            a.name.toLowerCase() === artistName.toLowerCase() && !a.cover
+              ? { ...a, cover: tracks[0].cover }
+              : a
+          );
+          try {
+            localStorage.setItem('melodic_imported_artists', JSON.stringify(next));
+          } catch {
+            // Ignore
           }
-        }
-      } catch {
-        // Handled by toast below
-      } finally {
-        setStationLoading(false);
+          return next;
+        });
       }
-      showToast(resolveLanguage(lang) === 'es' ? `No se encontraron pistas para ${artistName}` : `No tracks found for ${artistName}`);
     },
-    [lang, persistImportedCatalog, prefs.use_proxy, proxyHost, showToast, startPlaybackQueue, youtubeApiKey]
+    [persistImportedCatalog]
+  );
+
+  const openCollectionDetail = useCallback((target: CollectionDetailTarget) => {
+    setDetailStack([target]);
+    requestAnimationFrame(() => mainScrollRef.current?.scrollTo({ top: 0 }));
+  }, []);
+
+  const pushCollectionDetail = useCallback((target: CollectionDetailTarget) => {
+    setDetailStack((prev) => [...prev, target]);
+    requestAnimationFrame(() => mainScrollRef.current?.scrollTo({ top: 0 }));
+  }, []);
+
+  const popCollectionDetail = useCallback(() => {
+    setDetailStack((prev) => prev.slice(0, -1));
+  }, []);
+
+  const switchMainTab = useCallback((tab: NavTab) => {
+    setDetailStack([]);
+    setActiveTab(tab);
+  }, []);
+
+  const openArtistProfile = useCallback(
+    (artistName: string) => {
+      const clean = artistName.trim();
+      if (!clean) return;
+      const key = clean.toLowerCase();
+      const matched = allTracks.filter((t) => {
+        const norm = (t.artist || '').trim().toLowerCase();
+        return norm === key || norm.split(/[,&/]/).some((part) => part.trim() === key);
+      });
+      const imp = importedArtists.find((a) => a.name.trim().toLowerCase() === key);
+      setFullPlayerOpen(false);
+      openCollectionDetail({
+        kind: 'artist',
+        title: clean,
+        cover: imp?.cover || matched[0]?.cover,
+        genre: imp?.genre,
+        tracks: matched,
+      });
+    },
+    [allTracks, importedArtists, openCollectionDetail]
+  );
+
+  const openAlbumProfile = useCallback(
+    (albumTitle: string, fallbackTrack?: Track) => {
+      const clean = albumTitle.trim();
+      if (!clean) return;
+      const key = clean.toLowerCase();
+      const matched = allTracks.filter(
+        (t) => (t.album || t.platform || '').trim().toLowerCase() === key
+      );
+      setFullPlayerOpen(false);
+      openCollectionDetail({
+        kind: 'album',
+        title: clean,
+        artist: fallbackTrack?.artist || matched[0]?.artist,
+        cover: fallbackTrack?.cover || matched[0]?.cover,
+        year: fallbackTrack?.year || matched[0]?.year,
+        genre: fallbackTrack?.genre || matched[0]?.genre,
+        tracks: matched.length ? matched : fallbackTrack ? [fallbackTrack] : [],
+      });
+    },
+    [allTracks, openCollectionDetail]
   );
 
   const handleShuffleAllArtists = useCallback(async () => {
@@ -2337,20 +2427,30 @@ export default function App() {
     const reader = new FileReader();
     reader.onload = (e) => {
       try {
-        const content = String(e.target?.result || '');
+        const rawResult = e.target?.result;
+        const content =
+          rawResult instanceof ArrayBuffer ? decodePlaylistBuffer(rawResult) : String(rawResult || '');
         const name = file.name.toLowerCase();
-        if (name.endsWith('.m3u') || name.endsWith('.m3u8') || content.trim().startsWith('#EXTM3U')) {
+        const originalPlaylistName = derivePlaylistNameFromFile(file.name, 'Imported Playlist');
+        const firstLineClean = (content.split(/\r?\n/)[0] || '').replace(/^["'\uFEFF]+/, '');
+
+        if (name.endsWith('.m3u') || name.endsWith('.m3u8') || content.trimStart().startsWith('#EXTM3U')) {
           const tracks = parseM3uContent(content);
           if (tracks.length) {
-            createPlaylist('M3U Import', '', tracks);
+            const m3uTitle = extractM3uPlaylistName(content) || originalPlaylistName;
+            createPlaylist(m3uTitle, '', tracks);
             startPlaybackQueue(tracks, 0);
+            void enrichTrackListArtwork(tracks, 24);
+            showToast(`${m3uTitle} · ${tracks.length}`);
+          } else {
+            showToast(resolveLanguage(lang) === 'es' ? 'El archivo M3U no contiene pistas válidas' : 'No valid tracks in M3U');
           }
           return;
         }
         if (
           name.endsWith('.csv') ||
-          ((content.includes(',') || content.includes(';')) &&
-            /^(title|artist|artista|url|nombre)/i.test(content.split('\n')[0] || ''))
+          ((content.includes(',') || content.includes(';') || content.includes('\t')) &&
+            /^(title|t[ií]tulo|track|song|canci[oó]n|artist|artista|url|src|nombre|name)/i.test(firstLineClean))
         ) {
           if (isArtistOnlyCsv(content)) {
             const count = importArtistsFromCsvText(content);
@@ -2358,8 +2458,12 @@ export default function App() {
           }
           const tracks = parseCsvContent(content);
           if (tracks.length) {
-            createPlaylist('CSV Import', '', tracks);
+            createPlaylist(originalPlaylistName, '', tracks);
             startPlaybackQueue(tracks, 0);
+            void enrichTrackListArtwork(tracks, 24);
+            showToast(`${originalPlaylistName} · ${tracks.length}`);
+          } else {
+            showToast(resolveLanguage(lang) === 'es' ? 'El CSV no contiene pistas válidas' : 'No valid tracks in CSV');
           }
           return;
         }
@@ -2376,7 +2480,7 @@ export default function App() {
           setPlaylists((prev) => {
             const added = imported.playlists.map((p: Partial<Playlist>, i: number) => ({
               id: p.id || `imp_pl_${Date.now()}_${i}`,
-              name: p.name || 'Imported Playlist',
+              name: p.name || originalPlaylistName,
               desc: p.desc || '',
               tracks: p.tracks || [],
               created: p.created || Date.now(),
@@ -2397,14 +2501,14 @@ export default function App() {
             youtubeId: t.youtubeId || null,
             duration: t.duration || 0,
           }));
-          createPlaylist('JSON Import', `${tracks.length} tracks`, tracks);
+          createPlaylist(originalPlaylistName, `${tracks.length} tracks`, tracks);
         }
         showToast(translate(lang, 'import'));
       } catch {
         showToast(resolveLanguage(lang) === 'es' ? 'Error al importar' : 'Import error');
       }
     };
-    reader.readAsText(file);
+    reader.readAsArrayBuffer(file);
   };
 
   const describeYtSyncError = useCallback(
@@ -2596,6 +2700,14 @@ export default function App() {
 
   const patchTrackEverywhere = useCallback(
     (trackId: string, patch: Partial<Track>) => {
+      if (currentTrackRef.current?.id === trackId) {
+        audioEngine.updateMediaMetadata({
+          title: patch.title,
+          artist: patch.artist,
+          album: patch.album,
+          cover: patch.cover,
+        });
+      }
       setCurrentTrack((prev) => (prev && prev.id === trackId ? { ...prev, ...patch } : prev));
       setQueue((prev) =>
         prev.some((tr) => tr.id === trackId)
@@ -2636,6 +2748,114 @@ export default function App() {
     },
     [persistImportedCatalog]
   );
+
+  const resolveTrackArtworkNow = useCallback(
+    async (track: Track, upgradeVideoThumb = false): Promise<void> => {
+      if (!track || !track.id || !displaySettings.showNetworkAlbumArt) return;
+      const existingCover = String(track.cover || '').trim();
+      // Never overwrite authentic embedded ID3 / user folder bitmap artwork
+      if (
+        existingCover.startsWith('data:image/jpeg') ||
+        existingCover.startsWith('data:image/png') ||
+        existingCover.startsWith('data:image/webp')
+      ) {
+        return;
+      }
+
+      const cached = resolvedArtworkMapRef.current[track.id];
+      if (cached?.cover) {
+        if (existingCover !== cached.cover) {
+          patchTrackEverywhere(track.id, {
+            cover: cached.cover,
+            ...(isGenericAlbumLabel(track.album) && cached.album ? { album: cached.album } : {}),
+          });
+        }
+        return;
+      }
+
+      const needsLookup =
+        isGenericFallbackCover(existingCover) ||
+        (upgradeVideoThumb &&
+          (/ytimg\.com/i.test(existingCover) || track.id.startsWith('sp_')) &&
+          !!track.title &&
+          !!track.artist);
+
+      if (!needsLookup) return;
+
+      const dedupeKey = `${track.id}|${upgradeVideoThumb ? 'up' : 'base'}`;
+      if (artworkInFlightRef.current.has(track.id) || artworkAttemptedRef.current.has(dedupeKey)) {
+        return;
+      }
+      artworkInFlightRef.current.add(track.id);
+      artworkAttemptedRef.current.add(dedupeKey);
+
+      try {
+        const params = new URLSearchParams();
+        if (track.artist) params.set('artist', track.artist);
+        if (track.title) params.set('title', track.title);
+        if (track.album && !isGenericAlbumLabel(track.album)) params.set('album', track.album);
+        const res = await fetch(`/api/artwork?${params.toString()}`);
+        if (!res.ok) return;
+        const data = (await res.json()) as { cover?: string | null; album?: string };
+        if (!data.cover) return;
+
+        setResolvedArtworkMap((prev) => {
+          const entries = Object.entries(prev);
+          const trimmed = entries.length >= 400 ? Object.fromEntries(entries.slice(-320)) : { ...prev };
+          trimmed[track.id] = { cover: data.cover!, album: data.album };
+          try {
+            localStorage.setItem('melodic_cover_cache_v1', JSON.stringify(trimmed));
+          } catch {
+            // Ignore cache storage limit
+          }
+          return trimmed;
+        });
+
+        const patch: Partial<Track> = { cover: data.cover };
+        if (isGenericAlbumLabel(track.album) && data.album) {
+          patch.album = data.album;
+        }
+        patchTrackEverywhere(track.id, patch);
+      } catch {
+        // Keep fallback artwork if lookup fails
+      } finally {
+        artworkInFlightRef.current.delete(track.id);
+      }
+    },
+    [displaySettings.showNetworkAlbumArt, patchTrackEverywhere]
+  );
+
+  const enrichTrackListArtwork = useCallback(
+    async (tracks: Track[], maxCount = 20) => {
+      if (!displaySettings.showNetworkAlbumArt || !tracks.length) return;
+      const targets = tracks
+        .filter((tr) => isGenericFallbackCover(tr.cover) && !resolvedArtworkMapRef.current[tr.id]?.cover)
+        .slice(0, maxCount);
+      const BATCH = 3;
+      for (let i = 0; i < targets.length; i += BATCH) {
+        await Promise.allSettled(targets.slice(i, i + BATCH).map((tr) => resolveTrackArtworkNow(tr, false)));
+      }
+    },
+    [displaySettings.showNetworkAlbumArt, resolveTrackArtworkNow]
+  );
+
+  // Immediately fetch crisp official album cover whenever the active playing song changes
+  useEffect(() => {
+    if (!currentTrack) return;
+    void resolveTrackArtworkNow(currentTrack, true);
+  }, [currentTrack?.id, resolveTrackArtworkNow]);
+
+  // Enrich default catalog & visible tracks that still have generic placeholder covers
+  useEffect(() => {
+    if (!displaySettings.showNetworkAlbumArt) return;
+    const genericCatalog = [
+      ...PLATFORM_CATALOGS.youtube,
+      ...importedTracks,
+    ].filter((tr) => isGenericFallbackCover(tr.cover) && !resolvedArtworkMapRef.current[tr.id]?.cover);
+    if (genericCatalog.length) {
+      void enrichTrackListArtwork(genericCatalog, 16);
+    }
+  }, [displaySettings.showNetworkAlbumArt, importedTracks.length, enrichTrackListArtwork]);
 
   const brokenLocalCount = useMemo(() => {
     const seen = new Set<string>();
@@ -3641,7 +3861,13 @@ export default function App() {
         localStorage.setItem('melodic_display_settings', JSON.stringify(DEFAULT_DISPLAY_SETTINGS));
         setAccentColor('#f59e0b');
         setCustomBg('');
+        setResolvedCustomBg('');
         localStorage.removeItem('melodic_custom_bg');
+        void clearCustomVisualBlob('app_bg');
+        setHomeHero('');
+        setResolvedHomeHero('');
+        localStorage.removeItem('melodic_home_hero');
+        void clearCustomVisualBlob('home_hero');
         setMiniStyle('pill');
         localStorage.setItem('melodic_mini_style', 'pill');
         setPlayerBg('tint');
@@ -3656,6 +3882,90 @@ export default function App() {
         localStorage.removeItem('melodic_registered_folders');
       }
       showToast(resolveLanguage(lang) === 'es' ? 'Ajustes restablecidos' : 'Selected settings reset');
+    },
+    [lang, showToast]
+  );
+
+  useEffect(() => {
+    let cancelled = false;
+    if (homeHero === 'customvisual://home_hero') {
+      void loadCustomVisualBlobUrl('home_hero').then((url) => {
+        if (!cancelled && url) setResolvedHomeHero(url);
+      });
+    } else {
+      setResolvedHomeHero(homeHero);
+    }
+    return () => {
+      cancelled = true;
+    };
+  }, [homeHero]);
+
+  useEffect(() => {
+    let cancelled = false;
+    if (customBg === 'customvisual://app_bg') {
+      void loadCustomVisualBlobUrl('app_bg').then((url) => {
+        if (!cancelled && url) setResolvedCustomBg(url);
+      });
+    } else {
+      setResolvedCustomBg(customBg);
+    }
+    return () => {
+      cancelled = true;
+    };
+  }, [customBg]);
+
+  const handleUploadHomeHero = useCallback(
+    async (file: File) => {
+      try {
+        const url = await saveCustomVisualBlob('home_hero', file);
+        setHomeHero('customvisual://home_hero');
+        setResolvedHomeHero(url);
+        localStorage.setItem('melodic_home_hero', 'customvisual://home_hero');
+        showToast(resolveLanguage(lang) === 'es' ? 'Imagen / GIF principal actualizado' : 'Home image / GIF updated');
+      } catch {
+        showToast(resolveLanguage(lang) === 'es' ? 'No se pudo cargar la imagen' : 'Could not load image');
+      }
+    },
+    [lang, showToast]
+  );
+
+  const handleSetHomeHeroUrl = useCallback(
+    (url: string) => {
+      const clean = url.trim();
+      if (!clean) {
+        void clearCustomVisualBlob('home_hero');
+        setHomeHero('');
+        setResolvedHomeHero('');
+        localStorage.removeItem('melodic_home_hero');
+        return;
+      }
+      void clearCustomVisualBlob('home_hero');
+      setHomeHero(clean);
+      setResolvedHomeHero(clean);
+      localStorage.setItem('melodic_home_hero', clean);
+    },
+    []
+  );
+
+  const handleResetHomeHero = useCallback(() => {
+    void clearCustomVisualBlob('home_hero');
+    setHomeHero('');
+    setResolvedHomeHero('');
+    localStorage.removeItem('melodic_home_hero');
+    showToast(resolveLanguage(lang) === 'es' ? 'Onda original restaurada' : 'Default wave restored');
+  }, [lang, showToast]);
+
+  const handleUploadCustomBg = useCallback(
+    async (file: File) => {
+      try {
+        const url = await saveCustomVisualBlob('app_bg', file);
+        setCustomBg('customvisual://app_bg');
+        setResolvedCustomBg(url);
+        localStorage.setItem('melodic_custom_bg', 'customvisual://app_bg');
+        showToast(resolveLanguage(lang) === 'es' ? 'Fondo actualizado' : 'Background updated');
+      } catch {
+        showToast(resolveLanguage(lang) === 'es' ? 'No se pudo cargar el fondo' : 'Could not load background');
+      }
     },
     [lang, showToast]
   );
@@ -3766,16 +4076,18 @@ export default function App() {
           if (files.length) void handleLocalAudioFiles(files);
         });
       }}
-      style={
-        customBg
-          ? {
-              backgroundImage: `linear-gradient(rgba(0,0,0,0.82), rgba(0,0,0,0.92)), url('${customBg}')`,
-              backgroundSize: 'cover',
-              backgroundPosition: 'center',
-            }
-          : undefined
-      }
     >
+      {/* Custom Uploaded/Linked Full-App Background (supports animated GIFs) */}
+      {resolvedCustomBg && (
+        <img
+          src={resolvedCustomBg}
+          alt=""
+          referrerPolicy="no-referrer"
+          className="fixed inset-0 w-full h-full object-cover opacity-45 pointer-events-none z-0"
+          aria-hidden="true"
+        />
+      )}
+
       {/* Subtle Background Visualizer */}
       {visualizerEnabled && !displaySettings.reduceEffects && isPlaying && (
         <div className="fixed inset-0 pointer-events-none opacity-15 z-0">
@@ -3854,7 +4166,7 @@ export default function App() {
       <aside
         className={`${
           forcePhone ? 'hidden' : 'hidden lg:flex lg:flex-col'
-        } w-64 shrink-0 border-r border-white/[0.08] bg-[#070708]/90 backdrop-blur-xl p-5 justify-between`}
+        } relative z-10 w-64 shrink-0 border-r border-white/[0.08] bg-[#070708]/90 backdrop-blur-xl p-5 justify-between`}
       >
         <div className="space-y-8">
           <div className="flex items-center px-2">
@@ -3869,7 +4181,7 @@ export default function App() {
                 <button
                   key={item.id}
                   type="button"
-                  onClick={() => setActiveTab(item.id)}
+                  onClick={() => switchMainTab(item.id)}
                   className={`w-full min-h-[44px] flex items-center gap-3.5 px-3.5 rounded-xl text-sm font-medium transition-colors ${
                     active ? 'melodic-nav-active text-white' : 'text-zinc-400 hover:text-white hover:bg-white/[0.04]'
                   }`}
@@ -3901,7 +4213,7 @@ export default function App() {
                   type="button"
                   onClick={() => {
                     setSelectedPlaylistId(pl.id);
-                    setActiveSheet('playlistDetail');
+                    openCollectionDetail({ kind: 'playlist', playlistId: pl.id });
                   }}
                   className="w-full text-left px-2.5 py-2 rounded-lg text-xs text-zinc-300 hover:text-white hover:bg-white/[0.04] truncate"
                 >
@@ -3929,13 +4241,64 @@ export default function App() {
       </aside>
 
       {/* Main Content Area (Stack with translucent bottom overlay dock) */}
-      <div className="relative flex-1 flex flex-col min-w-0 overflow-hidden">
+      <div className="relative z-10 flex-1 flex flex-col min-w-0 overflow-hidden">
         <main
-          className={`flex-1 overflow-y-auto px-4 sm:px-8 pt-safe-top ${
+          ref={mainScrollRef}
+          className={`flex-1 overflow-y-auto overflow-x-hidden px-4 sm:px-8 pt-safe-top ${
             forcePhone ? 'pb-40' : 'pb-40 lg:pb-24'
           } max-w-7xl w-full mx-auto`}
         >
-          {activeTab === 'home' && (
+          {detailStack.length > 0 ? (
+            <CollectionDetailView
+              target={detailStack[detailStack.length - 1]}
+              canGoBack={detailStack.length > 1}
+              lang={lang}
+              accentColor={accentColor}
+              allTracks={allTracks}
+              playlists={playlists}
+              likedTrackIds={likedTrackIds}
+              offlineDownloads={offlineDownloads}
+              importedArtists={importedArtists}
+              currentTrackId={currentTrack?.id}
+              youtubeApiKey={youtubeApiKey}
+              useProxy={prefs.use_proxy}
+              proxyHost={proxyHost}
+              onBack={popCollectionDetail}
+              onOpenTarget={pushCollectionDetail}
+              onPlayQueue={startPlaybackQueue}
+              onShuffleQueue={(tracks) => {
+                if (!tracks.length) return;
+                const shuffled = generateShuffled(tracks);
+                startPlaybackQueue(shuffled, 0);
+              }}
+              onStartRadio={(t) => void startTrackRadio(t)}
+              onToggleLike={toggleLike}
+              onOpenContext={(t) => {
+                setContextTrack(t);
+                setActiveSheet('trackContext');
+              }}
+              onRemoveTrackFromPlaylist={(plId, trackId) => {
+                setPlaylists((prev) => {
+                  const next = prev.map((p) =>
+                    p.id === plId ? { ...p, tracks: p.tracks.filter((t) => t.id !== trackId) } : p
+                  );
+                  void savePlaylistsToDb(next);
+                  return next;
+                });
+              }}
+              onDeletePlaylist={(plId) => {
+                setPlaylists((prev) => {
+                  const next = prev.filter((p) => p.id !== plId);
+                  void savePlaylistsToDb(next);
+                  return next;
+                });
+              }}
+              onCacheArtistTracks={handleCacheArtistTracks}
+              onToast={showToast}
+            />
+          ) : null}
+
+          {detailStack.length === 0 && activeTab === 'home' && (
             <HomeView
               lang={lang}
               allTracks={allTracks}
@@ -3957,11 +4320,18 @@ export default function App() {
               onTogglePlay={handleTogglePlay}
               onStartRadio={(t) => void startTrackRadio(t)}
               onShuffleAllArtists={() => void handleShuffleAllArtists()}
-              onOpenFavorites={() => {
-                setActiveTab('library');
-                setLibSubtab('favorites');
-              }}
+              onOpenFavorites={() => openCollectionDetail({ kind: 'favorites' })}
+              onOpenMix={(mix) =>
+                openCollectionDetail({
+                  kind: 'mix',
+                  title: mix.title,
+                  subtitle: mix.subtitle,
+                  cover: mix.cover,
+                  tracks: mix.tracks,
+                })
+              }
               onSeeAllLibrary={(sub) => {
+                setDetailStack([]);
                 setActiveTab('library');
                 setLibSubtab(sub || 'songs');
               }}
@@ -3969,10 +4339,22 @@ export default function App() {
                 setContextTrack(t);
                 setActiveSheet('trackContext');
               }}
+              homeHeroImage={resolvedHomeHero}
+              customBgActive={Boolean(resolvedCustomBg)}
+              onUploadHomeHero={(file) => void handleUploadHomeHero(file)}
+              onResetHomeHero={handleResetHomeHero}
+              onUploadCustomBg={(file) => void handleUploadCustomBg(file)}
+              onClearCustomBg={() => {
+                void clearCustomVisualBlob('app_bg');
+                setCustomBg('');
+                setResolvedCustomBg('');
+                localStorage.removeItem('melodic_custom_bg');
+                showToast(resolveLanguage(lang) === 'es' ? 'Fondo quitado' : 'Background removed');
+              }}
             />
           )}
 
-          {activeTab === 'search' && (
+          {detailStack.length === 0 && activeTab === 'search' && (
             <SearchView
               lang={lang}
               query={searchQuery}
@@ -3989,10 +4371,7 @@ export default function App() {
               onOpenPlatformPicker={() => setActiveSheet('platform')}
               onPlayQueue={startPlaybackQueue}
               onStartRadio={(t) => void startTrackRadio(t)}
-              onOpenPlaylist={(pl) => {
-                setSelectedPlaylistId(pl.id);
-                setActiveSheet('playlistDetail');
-              }}
+              onOpenCollection={openCollectionDetail}
               onOpenContext={(t) => {
                 setContextTrack(t);
                 setActiveSheet('trackContext');
@@ -4000,7 +4379,7 @@ export default function App() {
             />
           )}
 
-          {activeTab === 'library' && (
+          {detailStack.length === 0 && activeTab === 'library' && (
             <LibraryView
               lang={lang}
               subtab={libSubtab}
@@ -4028,7 +4407,7 @@ export default function App() {
                 setLibSortAsc(next);
                 localStorage.setItem('melodic_lib_asc', next ? '1' : '0');
               }}
-              onGoSearch={() => setActiveTab('search')}
+              onGoSearch={() => switchMainTab('search')}
               onCreatePlaylist={() => setActiveSheet('playlistModal')}
               onOpenPlusSheet={() => setActiveSheet('libPlus')}
               onTriggerArtistsImport={() => artistImportRef.current?.click()}
@@ -4048,7 +4427,7 @@ export default function App() {
               onShuffleAllArtists={() => void handleShuffleAllArtists()}
               onOpenServices={() => setActiveSheet('services')}
               onPlayQueue={startPlaybackQueue}
-              onPlayArtist={(artistName, tracks) => void handlePlayLibraryArtist(artistName, tracks)}
+              onOpenCollection={openCollectionDetail}
               onRemoveImportedArtist={(artistId) => {
                 setImportedArtists((prev) => {
                   const next = prev.filter((a) => a.id !== artistId);
@@ -4060,10 +4439,6 @@ export default function App() {
                   return next;
                 });
               }}
-              onOpenPlaylist={(pl) => {
-                setSelectedPlaylistId(pl.id);
-                setActiveSheet('playlistDetail');
-              }}
               onOpenContext={(t) => {
                 setContextTrack(t);
                 setActiveSheet('trackContext');
@@ -4072,7 +4447,7 @@ export default function App() {
             />
           )}
 
-          {activeTab === 'streaming' && (
+          {detailStack.length === 0 && activeTab === 'streaming' && (
             <StreamingView
               lang={lang}
               accentColor={accentColor}
@@ -4099,13 +4474,14 @@ export default function App() {
             />
           )}
 
-          {activeTab === 'settings' && (
+          {detailStack.length === 0 && activeTab === 'settings' && (
             <SettingsView
               lang={lang}
               profile={profile}
               platform={platform}
               accentColor={accentColor}
-              customBg={customBg}
+              customBg={resolvedCustomBg}
+              homeHeroImage={resolvedHomeHero}
               miniStyle={miniStyle}
               playerLayout={playerLayout}
               playerBg={playerBg}
@@ -4221,9 +4597,23 @@ export default function App() {
               }}
               onSetAccentColor={setAccentColor}
               onSetCustomBg={(url) => {
-                setCustomBg(url);
-                localStorage.setItem('melodic_custom_bg', url);
+                const clean = url.trim();
+                if (!clean) {
+                  void clearCustomVisualBlob('app_bg');
+                  setCustomBg('');
+                  setResolvedCustomBg('');
+                  localStorage.removeItem('melodic_custom_bg');
+                } else {
+                  void clearCustomVisualBlob('app_bg');
+                  setCustomBg(clean);
+                  setResolvedCustomBg(clean);
+                  localStorage.setItem('melodic_custom_bg', clean);
+                }
               }}
+              onUploadCustomBg={(file) => void handleUploadCustomBg(file)}
+              onSetHomeHeroUrl={handleSetHomeHeroUrl}
+              onUploadHomeHero={(file) => void handleUploadHomeHero(file)}
+              onResetHomeHero={handleResetHomeHero}
               onOpenLanguage={() => setActiveSheet('language')}
               onOpenPlatformPicker={() => setActiveSheet('platform')}
               onOpenServices={() => setActiveSheet('services')}
@@ -4254,6 +4644,12 @@ export default function App() {
                 localStorage.clear();
                 void clearPlaylistsDb();
                 void clearLocalAudioTracks();
+                void clearCustomVisualBlob('home_hero');
+                void clearCustomVisualBlob('app_bg');
+                setCustomBg('');
+                setResolvedCustomBg('');
+                setHomeHero('');
+                setResolvedHomeHero('');
                 void clearOfflineDownloads().catch((error: unknown) => {
                   console.error('Offline downloads could not be cleared', error);
                 });
@@ -4319,11 +4715,11 @@ export default function App() {
             />
           </div>
 
-          {/* Mobile Translucent Bottom Nav Bar */}
+          {/* Mobile Translucent Bottom Nav Bar (transparent glass, no active bubble) */}
           <nav
             className={`${
               forcePhone ? '' : 'lg:hidden'
-            } pointer-events-auto w-full h-16 grid grid-cols-5 items-center px-2 bg-[#121216]/60 backdrop-blur-2xl border-t border-white/[0.08] shadow-[0_-8px_28px_rgba(0,0,0,0.45)] pb-safe`}
+            } pointer-events-auto w-full h-16 grid grid-cols-5 items-center px-2 bg-[#09090d]/22 backdrop-blur-xl border-t border-white/[0.06] shadow-[0_-4px_18px_rgba(0,0,0,0.2)] pb-safe`}
             aria-label="Mobile navigation"
           >
             {navItems.map((item) => {
@@ -4333,10 +4729,10 @@ export default function App() {
                 <button
                   key={item.id}
                   type="button"
-                  onClick={() => setActiveTab(item.id)}
+                  onClick={() => switchMainTab(item.id)}
                   aria-label={item.label}
-                  className={`min-h-[46px] px-1 flex flex-col items-center justify-center gap-0.5 rounded-2xl transition-colors ${
-                    active ? 'bg-white/[0.11] text-white' : 'text-zinc-300/80 hover:text-white'
+                  className={`min-h-[46px] px-1 flex flex-col items-center justify-center gap-0.5 transition-colors ${
+                    active ? 'text-white' : 'text-zinc-300/75 hover:text-white'
                   }`}
                   style={active ? { color: accentColor } : undefined}
                 >
@@ -4412,10 +4808,7 @@ export default function App() {
           if (currentTrack) handleDislikeAndRemoveTrack(currentTrack);
         }}
         onGoArtist={() => {
-          if (!currentTrack) return;
-          setFullPlayerOpen(false);
-          setActiveTab('search');
-          setSearchQuery(currentTrack.artist || '');
+          if (currentTrack?.artist) openArtistProfile(currentTrack.artist);
         }}
         onOpenEq={() => setActiveSheet('eq')}
         onOpenQueue={() => setActiveSheet('queue')}
@@ -4616,9 +5009,10 @@ export default function App() {
         onContextLike={toggleLike}
         onContextDownload={(t) => void handleSaveOfflineTrack(t)}
         onContextGoArtist={(t) => {
-          setFullPlayerOpen(false);
-          setActiveTab('search');
-          setSearchQuery(t.artist || '');
+          if (t.artist) openArtistProfile(t.artist);
+        }}
+        onContextGoAlbum={(t) => {
+          if (t.album) openAlbumProfile(t.album, t);
         }}
         onContextTaste={(t) => {
           void startTrackRadio(t);
