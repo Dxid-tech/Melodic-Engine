@@ -919,10 +919,11 @@ export const FullPlayerDrawer: React.FC<FullPlayerDrawerProps> = ({
               onClick={onToggleLike}
               className="min-w-[44px] min-h-[44px] flex items-center justify-center rounded-full text-zinc-300 hover:text-white hover:bg-white/10 transition-colors"
               aria-label={translate(lang, 'favorites')}
+              aria-pressed={isLiked}
             >
-              <Heart
+              <Radio
                 className="w-5 h-5"
-                style={isLiked ? { color: accentColor, fill: accentColor } : undefined}
+                style={isLiked ? { color: accentColor } : undefined}
               />
             </button>
 
@@ -938,7 +939,7 @@ export const FullPlayerDrawer: React.FC<FullPlayerDrawerProps> = ({
               title={es ? 'Desliza hacia arriba para abrir la cola' : 'Swipe up to open queue'}
             >
               <ChevronUp className="w-3.5 h-3.5 opacity-75" />
-              <ListMusic className="w-4 h-4" />
+              <Share2 className="w-4 h-4" />
               <span>{queueCount}</span>
             </button>
 
