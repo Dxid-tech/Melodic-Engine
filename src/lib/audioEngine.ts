@@ -788,17 +788,23 @@ class MelodicAudioEngine {
 
   public updateYtHostLayout() {
     if (typeof document === 'undefined') return;
+    document.documentElement.classList.toggle('melodic-yt-active', this.ytMode);
     const host = document.getElementById('melodic-yt-host');
     if (!host) return;
 
     host.style.display = this.ytMode ? 'block' : 'none';
   }
 
-  public setYtFullscreenVisible(_visible: boolean) {
-    this.updateYtHostLayout();
+  public setYtFullscreenVisible(visible: boolean) {
+    if (typeof document !== 'undefined') {
+      document.documentElement.classList.toggle('melodic-yt-expanded', visible);
+    }
   }
 
-  public setOverlayHidden(_hidden: boolean) {
+  public setOverlayHidden(hidden: boolean) {
+    if (typeof document !== 'undefined') {
+      document.documentElement.classList.toggle('melodic-yt-sheet-open', hidden);
+    }
     this.updateYtHostLayout();
   }
 

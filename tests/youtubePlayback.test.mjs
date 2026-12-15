@@ -13,10 +13,12 @@ class FakeAudio extends EventTarget {
 
 const elements = new Map();
 const calls = [];
+const classes = new Set();
 globalThis.Audio = FakeAudio;
 globalThis.localStorage = { getItem: () => null };
 globalThis.document = {
   hidden: false,
+  documentElement: { classList: { toggle(name, enabled) { enabled ? classes.add(name) : classes.delete(name); } } },
   addEventListener() {},
   getElementById: (id) => elements.get(id) || null,
   querySelector: () => null,
@@ -56,6 +58,11 @@ test('plays the selected video through the visible YouTube player', async () => 
   assert.equal(calls[0].controls, 1);
   assert.equal(audioEngine.ytMode, true);
   assert.equal(elements.get('melodic-yt-host').style.display, 'block');
+  assert.ok(classes.has('melodic-yt-active'));
+  audioEngine.setOverlayHidden(true);
+  assert.ok(classes.has('melodic-yt-sheet-open'));
+  assert.equal(elements.get('melodic-yt-host').style.display, 'block');
+  audioEngine.setOverlayHidden(false);
   audioEngine.pause();
 });
 
@@ -65,10 +72,22 @@ test('does not silently replace a preview or an unresolved track', async () => {
   await audioEngine.loadAndPlay('https://example.test/preview.m4a', { codec: 'AAC · Preview' });
   assert.equal(audioEngine.ytMode, false);
   assert.equal(elements.get('melodic-yt-host').style.display, 'none');
+  assert.ok(!classes.has('melodic-yt-active'));
   await audioEngine.loadAndPlay('resolve://artist%20title');
   assert.equal(errors.length, 2);
   assert.match(errors[0], /muestra/i);
   assert.match(errors[1], /YouTube/i);
+});
+
+test('switches the expanded player and sheet layout', () => {
+  audioEngine.setYtFullscreenVisible(true);
+  assert.ok(classes.has('melodic-yt-expanded'));
+  audioEngine.setOverlayHidden(true);
+  assert.ok(classes.has('melodic-yt-sheet-open'));
+  audioEngine.setOverlayHidden(false);
+  audioEngine.setYtFullscreenVisible(false);
+  assert.ok(!classes.has('melodic-yt-expanded'));
+  assert.ok(!classes.has('melodic-yt-sheet-open'));
 });
 
 test('continues to play a local audio file without the YouTube player', async () => {

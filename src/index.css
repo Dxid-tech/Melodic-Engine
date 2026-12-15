@@ -310,6 +310,25 @@ input[type="range"].melodic-range::-moz-range-thumb {
   border: 0 !important;
 }
 
+@media (orientation: portrait) {
+  .melodic-yt-expanded #melodic-yt-host {
+      top: max(84px, calc(env(safe-area-inset-top, 0px) + 70px));
+    left: 0;
+    right: auto;
+    width: 100vw;
+    height: max(200px, 56.25vw);
+  }
+  .melodic-yt-expanded.melodic-yt-active .melodic-full-player-footer {
+    max-height: calc(100dvh - max(84px, env(safe-area-inset-top, 0px) + 70px) - max(200px, 56.25vw));
+    overflow-y: auto;
+    touch-action: pan-y;
+  }
+}
+
+.melodic-yt-sheet-open #melodic-yt-host {
+  z-index: 55;
+}
+
 .melodic-reduce-effects,
 .melodic-reduce-effects * {
   backdrop-filter: none !important;

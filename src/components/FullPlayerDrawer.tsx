@@ -595,11 +595,11 @@ export const FullPlayerDrawer: React.FC<FullPlayerDrawerProps> = ({
     };
   }, []);
 
-  // Keep external embed engine hidden behind Melodic UI at all times
+  const hasTrack = !!track;
   useEffect(() => {
-    audioEngine.setYtFullscreenVisible(false);
-    audioEngine.setOverlayHidden(true);
-  }, [open, detailsOpen, overlayOpen, track?.id]);
+    audioEngine.setYtFullscreenVisible(open && hasTrack);
+    return () => audioEngine.setYtFullscreenVisible(false);
+  }, [open, hasTrack]);
 
   useEffect(() => {
     setCoverIdx(0);
@@ -622,6 +622,8 @@ export const FullPlayerDrawer: React.FC<FullPlayerDrawerProps> = ({
 
   const handleTouchStart = (e: React.TouchEvent<HTMLDivElement>) => {
     if (detailsOpen || overlayOpen || isDismissing || e.touches.length !== 1) return;
+    const footer = e.currentTarget.querySelector<HTMLElement>('.melodic-full-player-footer');
+    if (footer?.contains(e.target as Node) && footer.scrollHeight > footer.clientHeight) return;
     if (
       e.target instanceof HTMLElement &&
       e.target.closest('input, textarea, select, [data-no-swipe="true"]')
@@ -753,7 +755,7 @@ export const FullPlayerDrawer: React.FC<FullPlayerDrawerProps> = ({
 
   const hudLayer = (
     <div
-      className={`fixed inset-0 z-[56] flex flex-col justify-between overflow-hidden text-white select-none overscroll-none ${
+      className={`fixed inset-0 ${detailsOpen ? 'z-[101]' : 'z-[56]'} flex flex-col justify-between overflow-hidden text-white select-none overscroll-none ${
         detailsOpen ? 'touch-pan-y' : 'touch-none'
       }`}
       style={swipeTransformStyle}
@@ -814,7 +816,7 @@ export const FullPlayerDrawer: React.FC<FullPlayerDrawerProps> = ({
 
       {/* Bottom Scrim & Transport Controls */}
       <footer
-        className="relative z-20 px-5 sm:px-8 pb-5 pt-10 bg-gradient-to-t from-black via-black/85 to-transparent shrink-0"
+        className="melodic-full-player-footer relative z-20 px-5 sm:px-8 pb-5 pt-10 bg-gradient-to-t from-black via-black/85 to-transparent shrink-0"
         style={footerLiftStyle}
       >
         <div className="max-w-xl mx-auto space-y-4">
