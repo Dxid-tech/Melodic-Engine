@@ -9,12 +9,27 @@ android {
         targetSdkVersion rootProject.ext.targetSdkVersion
         versionCode 1
         versionName "2.0.1"
+        manifestPlaceholders = [
+            melodicAppLabel: "@string/app_name",
+            melodicActivityLabel: "@string/title_activity_main"
+        ]
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
             ignoreAssetsPattern '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
         }
     }
     buildTypes {
+        debug {
+            if (project.findProperty("melodicPreview") == "true") {
+                applicationIdSuffix ".preview"
+                versionCode 2
+                versionName "2.0.2-preview"
+                manifestPlaceholders = [
+                    melodicAppLabel: "Melodic Prueba",
+                    melodicActivityLabel: "Melodic Prueba"
+                ]
+            }
+        }
         release {
             minifyEnabled false
             proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
