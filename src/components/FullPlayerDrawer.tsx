@@ -3,7 +3,6 @@ import { createPortal } from 'react-dom';
 import {
   Ban,
   ChevronDown,
-  ChevronUp,
   Clock,
   Download,
   Heart,
@@ -929,18 +928,12 @@ export const FullPlayerDrawer: React.FC<FullPlayerDrawerProps> = ({
 
             <button
               type="button"
-              onClick={onOpenQueue}
-              className={`min-h-[44px] px-3.5 flex items-center justify-center gap-1.5 rounded-full transition-colors text-xs font-mono-tabular ${
-                isSwipingUp
-                  ? 'bg-white/20 text-white'
-                  : 'text-zinc-300 hover:text-white hover:bg-white/10'
-              }`}
-              aria-label={translate(lang, 'queue')}
-              title={es ? 'Desliza hacia arriba para abrir la cola' : 'Swipe up to open queue'}
+              onClick={onShare}
+              className="ml-auto mr-2 min-w-[44px] min-h-[44px] flex items-center justify-center rounded-full text-zinc-300 hover:text-white hover:bg-white/10 transition-colors"
+              aria-label={translate(lang, 'share')}
+              title={translate(lang, 'share')}
             >
-              <ChevronUp className="w-3.5 h-3.5 opacity-75" />
-              <Share2 className="w-4 h-4" />
-              <span>{queueCount}</span>
+              <Share2 className="w-5 h-5" />
             </button>
 
             <button
