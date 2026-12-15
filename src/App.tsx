@@ -25,6 +25,17 @@ import {
   scanAndroidDeviceAudio,
 } from './lib/androidBridge';
 import {
+  fetchArtworkClient,
+  fetchSimilarTracksClient,
+  fetchTextClient,
+  fetchYtOEmbedClient,
+  isBackendDown,
+  resolveTrackAudioClient,
+  safeApiFetchJson,
+  searchMusicDirectClient,
+  supportsDirectBrowserCors,
+} from './lib/directResolver';
+import {
   clearCustomVisualBlob,
   clearLocalAudioTracks,
   clearOfflineDownloads,
@@ -1064,14 +1075,15 @@ export default function App() {
       if (prefs.use_proxy && proxyHost) headers['x-proxy-host'] = proxyHost;
 
       let remoteTracks: Track[] = [];
-      try {
-        const res = await fetch(`/api/radio?${params.toString()}`, { headers });
-        if (res.ok) {
-          const data = (await res.json()) as { tracks?: Track[] };
-          remoteTracks = (data.tracks || []).filter((t) => !isTrackHidden(t, hiddenTrackIds));
-        }
-      } catch {
-        // Fallback to local similarity below
+      const radioData = await safeApiFetchJson<{ tracks?: Track[] }>(
+        `/api/radio?${params.toString()}`,
+        { headers, timeoutMs: 2800 }
+      );
+      if (radioData?.tracks?.length) {
+        remoteTracks = radioData.tracks.filter((t) => !isTrackHidden(t, hiddenTrackIds));
+      } else {
+        const directRadio = await fetchSimilarTracksClient(seed, excludeSet, round, limit);
+        remoteTracks = directRadio.filter((t) => !isTrackHidden(t, hiddenTrackIds));
       }
 
       const localCandidates = getLocalSimilarTracks(seed, excludeSet);
@@ -1578,21 +1590,34 @@ export default function App() {
             if (curr.title) fbParams.set('title', curr.title);
             if (curr.artist) fbParams.set('artist', curr.artist);
             if (curr.duration) fbParams.set('duration', String(Math.round(curr.duration)));
-            const res = await fetch(`/api/fallback-audio?${fbParams.toString()}`);
-            if (res.ok) {
-              const data = (await res.json()) as { url?: string | null };
-              if (data.url && currentTrackRef.current?.id === curr.id) {
-                void audioEngine.loadAndPlay(data.url, {
-                  title: curr.title,
-                  artist: curr.artist,
-                  cover: resolveTrackCover(curr),
-                  album: curr.album || curr.platform,
-                  codec: curr.codec,
-                  mime: curr.mime,
-                  duration: curr.duration,
-                });
-                return;
-              }
+            const apiFb = await safeApiFetchJson<{ url?: string | null }>(
+              `/api/fallback-audio?${fbParams.toString()}`,
+              { timeoutMs: 2400 }
+            );
+            let recoveredUrl = apiFb?.url || null;
+            let recoveredCodec = curr.codec;
+            if (!recoveredUrl) {
+              const directFb = await resolveTrackAudioClient({
+                videoId: curr.youtubeId || undefined,
+                title: curr.title,
+                artist: curr.artist,
+                durationHint: curr.duration,
+                allowPreviewFallback: true,
+              });
+              recoveredUrl = directFb?.url || null;
+              recoveredCodec = directFb?.codec || recoveredCodec;
+            }
+            if (recoveredUrl && currentTrackRef.current?.id === curr.id) {
+              void audioEngine.loadAndPlay(recoveredUrl, {
+                title: curr.title,
+                artist: curr.artist,
+                cover: resolveTrackCover(curr),
+                album: curr.album || curr.platform,
+                codec: recoveredCodec,
+                mime: curr.mime,
+                duration: curr.duration,
+              });
+              return;
             }
           } catch {
             // Fall through to standard error handling
@@ -1625,24 +1650,37 @@ export default function App() {
           if (track.title) fbParams.set('title', track.title);
           if (track.artist) fbParams.set('artist', track.artist);
           if (track.duration) fbParams.set('duration', String(Math.round(track.duration)));
-          const fbRes = await fetch(`/api/fallback-audio?${fbParams.toString()}`);
-          if (fbRes.ok) {
-            const fbData = (await fbRes.json()) as { url?: string | null };
-            if (fbData.url && currentTrackRef.current?.id === track.id) {
-              void audioEngine.loadAndPlay(fbData.url, {
-                title: track.title,
-                artist: track.artist,
-                cover: resolveTrackCover(track),
-                album: track.album || track.platform,
-                codec: track.codec,
-                mime: track.mime,
-                duration: track.duration,
-              });
-              return;
-            }
+          const fbData = await safeApiFetchJson<{ url?: string | null }>(
+            `/api/fallback-audio?${fbParams.toString()}`,
+            { timeoutMs: 2400 }
+          );
+          let fallbackUrl = fbData?.url || null;
+          let fallbackCodec = track.codec;
+          if (!fallbackUrl) {
+            const directFb = await resolveTrackAudioClient({
+              videoId: failedVideoId,
+              title: track.title,
+              artist: track.artist,
+              durationHint: track.duration,
+              allowPreviewFallback: true,
+            });
+            fallbackUrl = directFb?.url || null;
+            fallbackCodec = directFb?.codec || fallbackCodec;
+          }
+          if (fallbackUrl && currentTrackRef.current?.id === track.id) {
+            void audioEngine.loadAndPlay(fallbackUrl, {
+              title: track.title,
+              artist: track.artist,
+              cover: resolveTrackCover(track),
+              album: track.album || track.platform,
+              codec: fallbackCodec,
+              mime: track.mime,
+              duration: track.duration,
+            });
+            return;
           }
         } catch {
-          // Continue to YouTube alternate search fallback
+          // Continue to alternate search fallback
         }
       }
 
@@ -1650,24 +1688,37 @@ export default function App() {
         try {
           const suffix = retries === 1 ? 'audio' : 'lyrics';
           const q = `${track.title || ''} ${track.artist || ''} ${suffix}`.trim();
-          const res = await fetch(`/api/search?q=${encodeURIComponent(q)}&embedFallback=1`);
-          if (res.ok) {
-            const data = (await res.json()) as { tracks?: Track[] };
-            const alt = (data.tracks || []).find(
-              (cand) => cand?.youtubeId && !failedYtIdsRef.current.has(cand.youtubeId)
-            );
-            if (alt?.youtubeId && currentTrackRef.current?.id === track.id) {
-              void audioEngine.loadAndPlay(alt.youtubeId, {
-                title: track.title,
-                artist: track.artist,
-                cover: resolveTrackCover(track),
-                album: track.album || track.platform,
-                codec: track.codec,
-                mime: track.mime,
-                duration: track.duration,
-              });
-              return;
-            }
+          const data = await safeApiFetchJson<{ tracks?: Track[] }>(
+            `/api/search?q=${encodeURIComponent(q)}&embedFallback=1`,
+            { timeoutMs: 2500 }
+          );
+          const alt = (data?.tracks || []).find(
+            (cand) => cand?.youtubeId && !failedYtIdsRef.current.has(cand.youtubeId)
+          );
+          if (alt?.youtubeId && currentTrackRef.current?.id === track.id) {
+            void audioEngine.loadAndPlay(alt.youtubeId, {
+              title: track.title,
+              artist: track.artist,
+              cover: resolveTrackCover(track),
+              album: track.album || track.platform,
+              codec: track.codec,
+              mime: track.mime,
+              duration: track.duration,
+            });
+            return;
+          }
+          const directAlt = (await searchMusicDirectClient(`${track.title || ''} ${track.artist || ''}`.trim(), 5))[0];
+          if (directAlt?.src && currentTrackRef.current?.id === track.id) {
+            void audioEngine.loadAndPlay(directAlt.src, {
+              title: track.title,
+              artist: track.artist,
+              cover: resolveTrackCover(track),
+              album: track.album || track.platform,
+              codec: directAlt.codec || track.codec,
+              mime: directAlt.mime || track.mime,
+              duration: track.duration,
+            });
+            return;
           }
         } catch {
           // Ignore search fallback error
@@ -1781,16 +1832,21 @@ export default function App() {
         const headers: Record<string, string> = {};
         if (youtubeApiKey) headers['x-youtube-key'] = youtubeApiKey;
         if (prefs.use_proxy && proxyHost) headers['x-proxy-host'] = proxyHost;
-        const res = await fetch(`/api/search?q=${encodeURIComponent(q)}`, {
-          headers,
-          signal: controller?.signal,
-        });
+        const apiData = await safeApiFetchJson<{ tracks?: Track[] }>(
+          `/api/search?q=${encodeURIComponent(q)}`,
+          {
+            headers,
+            signal: controller?.signal,
+            timeoutMs: 2600,
+          }
+        );
         if (reqSeq !== searchRequestSeqRef.current) return;
-        if (res.ok) {
-          const data = (await res.json()) as { tracks?: Track[] };
+        let foundTracks = apiData?.tracks || [];
+        if (!foundTracks.length) {
+          foundTracks = await searchMusicDirectClient(q, 24, controller?.signal);
           if (reqSeq !== searchRequestSeqRef.current) return;
-          setRemoteSearchTracks(sanitizeSearchTracks(data?.tracks));
         }
+        setRemoteSearchTracks(sanitizeSearchTracks(foundTracks));
       } catch {
         // Ignore aborted or failed remote search; keep local matches clean
       } finally {
@@ -1996,15 +2052,17 @@ export default function App() {
     if (ytId) {
       let title = titleOpt?.trim() || `YouTube ${ytId}`;
       let artist = artistOpt?.trim() || 'YouTube';
-      try {
-        const res = await fetch(`/api/oembed?videoId=${encodeURIComponent(ytId)}`);
-        if (res.ok) {
-          const oe = (await res.json()) as { title?: string; author_name?: string };
-          if (!titleOpt && oe.title) title = oe.title;
-          if (!artistOpt && oe.author_name) artist = oe.author_name;
-        }
-      } catch {
-        // Ignore oembed error
+      const oe = await safeApiFetchJson<{ title?: string; author_name?: string }>(
+        `/api/oembed?videoId=${encodeURIComponent(ytId)}`,
+        { timeoutMs: 2200 }
+      );
+      if (oe) {
+        if (!titleOpt && oe.title) title = oe.title;
+        if (!artistOpt && oe.author_name) artist = oe.author_name;
+      } else {
+        const directOe = await fetchYtOEmbedClient(ytId);
+        if (!titleOpt && directOe.title) title = directOe.title;
+        if (!artistOpt && directOe.artist) artist = directOe.artist;
       }
       const track: Track = {
         id: `link_yt_${ytId}_${Date.now()}`,
@@ -2032,18 +2090,19 @@ export default function App() {
     // 4. M3U / M3U8 link
     if (/\.m3u8?(\?|$)/i.test(url) || /m3u/i.test(url)) {
       try {
-        const res = await fetch('/api/fetch-text', {
+        const apiJson = await safeApiFetchJson<{ text?: string }>('/api/fetch-text', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ url }),
+          timeoutMs: 3200,
         });
-        if (!res.ok) {
+        const text = apiJson?.text ?? (await fetchTextClient(url));
+        if (!text) {
           const msg = resolveLanguage(lang) === 'es' ? 'No se pudo cargar el M3U' : 'Could not load M3U';
           setImportLinkError(msg);
           showToast(msg);
           return;
         }
-        const { text } = (await res.json()) as { text: string };
         const tracks = parseM3uContent(text);
         if (tracks.length) {
           const playlistName = extractM3uPlaylistName(text) || derivePlaylistNameFromFile(url, 'M3U Import');
@@ -2064,17 +2123,18 @@ export default function App() {
     // 5. CSV link
     if (/\.csv(\?|$)/i.test(url)) {
       try {
-        const res = await fetch('/api/fetch-text', {
+        const apiJson = await safeApiFetchJson<{ text?: string }>('/api/fetch-text', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ url }),
+          timeoutMs: 3200,
         });
-        if (!res.ok) {
+        const text = apiJson?.text ?? (await fetchTextClient(url));
+        if (!text) {
           setImportLinkError('CSV error');
           showToast('CSV error');
           return;
         }
-        const { text } = (await res.json()) as { text: string };
         if (isArtistOnlyCsv(text)) {
           const count = importArtistsFromCsvText(text);
           if (count > 0) {
@@ -2141,10 +2201,14 @@ export default function App() {
         await Promise.allSettled(
           batch.map(async (artistName) => {
             try {
-              const res = await fetch(`/api/search?q=${encodeURIComponent(artistName)}`, { headers });
-              if (!res.ok) return;
-              const data = (await res.json()) as { tracks?: Track[] };
-              const found = (data.tracks || []).slice(0, 6).map((t) => ({
+              const data = await safeApiFetchJson<{ tracks?: Track[] }>(
+                `/api/search?q=${encodeURIComponent(artistName)}`,
+                { headers, timeoutMs: 2800 }
+              );
+              const rawFound = data?.tracks?.length
+                ? data.tracks
+                : await searchMusicDirectClient(artistName, 6);
+              const found = rawFound.slice(0, 6).map((t) => ({
                 ...t,
                 artist: t.artist && t.artist !== 'YouTube' ? t.artist : artistName,
               }));
@@ -2497,10 +2561,14 @@ export default function App() {
           batch.map(async (artistName) => {
             prewarmedArtistsRef.current.add(artistName.toLowerCase());
             try {
-              const res = await fetch(`/api/search?q=${encodeURIComponent(artistName)}`, { headers });
-              if (!res.ok) return;
-              const data = (await res.json()) as { tracks?: Track[] };
-              const tracks = (data.tracks || []).slice(0, 4).map((t) => ({
+              const data = await safeApiFetchJson<{ tracks?: Track[] }>(
+                `/api/search?q=${encodeURIComponent(artistName)}`,
+                { headers, timeoutMs: 2800 }
+              );
+              const rawTracks = data?.tracks?.length
+                ? data.tracks
+                : await searchMusicDirectClient(artistName, 4);
+              const tracks = rawTracks.slice(0, 4).map((t) => ({
                 ...t,
                 artist: t.artist && t.artist !== 'YouTube' ? t.artist : artistName,
               }));
@@ -2968,9 +3036,17 @@ export default function App() {
         if (track.artist) params.set('artist', track.artist);
         if (track.title) params.set('title', track.title);
         if (track.album && !isGenericAlbumLabel(track.album)) params.set('album', track.album);
-        const res = await fetch(`/api/artwork?${params.toString()}`);
-        if (!res.ok) return;
-        const data = (await res.json()) as { cover?: string | null; album?: string };
+        let data = await safeApiFetchJson<{ cover?: string | null; album?: string }>(
+          `/api/artwork?${params.toString()}`,
+          { timeoutMs: 2400 }
+        );
+        if (!data?.cover) {
+          data = await fetchArtworkClient(
+            track.artist || '',
+            track.title || '',
+            track.album && !isGenericAlbumLabel(track.album) ? track.album : undefined
+          );
+        }
         if (!data.cover) return;
 
         setResolvedArtworkMap((prev) => {
@@ -3487,9 +3563,13 @@ export default function App() {
                 if (tr.artist) params.set('artist', tr.artist);
                 if (tr.title) params.set('title', tr.title);
                 if (tr.album) params.set('album', tr.album);
-                const res = await fetch(`/api/artwork?${params.toString()}`);
-                if (!res.ok) return;
-                const data = (await res.json()) as { cover?: string | null };
+                let data = await safeApiFetchJson<{ cover?: string | null }>(
+                  `/api/artwork?${params.toString()}`,
+                  { timeoutMs: 2400 }
+                );
+                if (!data?.cover) {
+                  data = await fetchArtworkClient(tr.artist || '', tr.title || '', tr.album);
+                }
                 if (data.cover) {
                   patchTrackEverywhere(tr.id, { cover: data.cover });
                 }
@@ -4295,12 +4375,19 @@ export default function App() {
 
       try {
         const source = new URL(track.src, window.location.href);
-        const requestUrl =
-          /^https?:$/i.test(source.protocol) && source.origin !== window.location.origin
-            ? `/api/audio-proxy?url=${encodeURIComponent(source.href)}`
-            : track.src;
-        const response = await fetch(requestUrl);
-        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+        const isRemote = /^https?:$/i.test(source.protocol) && source.origin !== window.location.origin;
+        const preferDirect =
+          !isRemote || supportsDirectBrowserCors(source.href) || isBackendDown();
+        const primaryUrl = preferDirect
+          ? track.src
+          : `/api/audio-proxy?url=${encodeURIComponent(source.href)}`;
+        let response = await fetch(primaryUrl).catch(() => null);
+        if ((!response || !response.ok) && isRemote && !preferDirect) {
+          response = await fetch(track.src).catch(() => null);
+        }
+        if (!response || !response.ok) {
+          throw new Error(`HTTP ${response?.status || 'Network'}`);
+        }
 
         const declaredSize = Number(response.headers.get('content-length') || 0);
         const maxDownloadSize = 512 * 1024 * 1024;

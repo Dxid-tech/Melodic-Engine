@@ -3,12 +3,21 @@ import { extractYouTubeId } from './importers';
 import { isPersistentLocalUri, resolveLocalAudioBlobUrl } from './storage';
 import {
   ensureLocalProxyOrigin,
+  getCachedLocalProxyOrigin,
   isAndroidApkRuntime,
   onNativeMediaAction,
   requestNativeNotificationPermission,
   resolveBackendUrl,
   syncNativeBackgroundPlayback,
 } from './androidBridge';
+import {
+  isBackendDown,
+  markBackendDown,
+  resolveTrackAudioClient,
+  safeApiFetchJson,
+  searchMusicDirectClient,
+  supportsDirectBrowserCors,
+} from './directResolver';
 
 declare global {
   interface Window {
@@ -502,6 +511,10 @@ class MelodicAudioEngine {
     el.addEventListener('error', () => {
       if (this.ytMode || this.usingPlainAudio !== isPlain || !el.getAttribute('src')) return;
       const seqAtErr = this.activeLoadSeq;
+
+      if (!isPlain && el.src.includes('/api/audio-proxy')) {
+        markBackendDown();
+      }
 
       if (!isPlain && this.fallbackDirectUrl) {
         const directUrl = this.fallbackDirectUrl;
@@ -1078,9 +1091,24 @@ class MelodicAudioEngine {
   }
 
   private probeRemoteCodec(url: string, seq: number) {
-    fetch(`/api/audio-meta?url=${encodeURIComponent(url)}`)
-      .then((r) => (r.ok ? r.json() : null))
-      .then((info: { contentType?: string; bitrateKbps?: number; sampleRateHz?: number; contentLength?: number } | null) => {
+    if (/saavncdn\.com/i.test(url)) {
+      if (/_320\.mp4/i.test(url)) {
+        this.setCodec('AAC · 320 kbps');
+        return;
+      }
+      if (/_160\.mp4/i.test(url)) {
+        this.setCodec('AAC · 160 kbps');
+        return;
+      }
+    }
+    if (isBackendDown()) return;
+    void safeApiFetchJson<{
+      contentType?: string;
+      bitrateKbps?: number;
+      sampleRateHz?: number;
+      contentLength?: number;
+    }>(`/api/audio-meta?url=${encodeURIComponent(url)}`, { timeoutMs: 2500 })
+      .then((info) => {
         if (!info || seq !== this.activeLoadSeq || this.ytMode) return;
         this.remoteContentLength = info.contentLength || 0;
         const base = codecFromMimeOrUrl(info.contentType, url);
@@ -1139,6 +1167,14 @@ class MelodicAudioEngine {
       return;
     }
 
+    const canDirectCors = !isLocalOrSameOrigin && supportsDirectBrowserCors(src);
+    const hasLocalLoopback = isAndroidApkRuntime() && Boolean(getCachedLocalProxyOrigin());
+
+    if (!isLocalOrSameOrigin && !canDirectCors && !hasLocalLoopback && isBackendDown()) {
+      this.playOnPlainAudio(src);
+      return;
+    }
+
     this.usingPlainAudio = false;
     this.plainAudio.pause();
     this.audio.volume = this.volume * normGain * duckGain;
@@ -1147,6 +1183,11 @@ class MelodicAudioEngine {
       this.fallbackDirectUrl = src.startsWith('blob:') || isLoopbackUrl ? src : null;
       this.audio.crossOrigin = isLoopbackUrl ? 'anonymous' : null;
       this.audio.src = src;
+    } else if (canDirectCors) {
+      this.fallbackDirectUrl = src;
+      this.audio.crossOrigin = 'anonymous';
+      this.audio.src = src;
+      this.probeRemoteCodec(src, seq);
     } else {
       this.fallbackDirectUrl = src;
       this.audio.crossOrigin = 'anonymous';
@@ -1163,6 +1204,9 @@ class MelodicAudioEngine {
         this.onPlayStateChange?.(false);
         this.onYtAutoplayBlocked?.(true);
         return;
+      }
+      if (this.audio.src.includes('/api/audio-proxy')) {
+        markBackendDown();
       }
       if (this.fallbackDirectUrl) {
         const directUrl = this.fallbackDirectUrl;
@@ -1257,41 +1301,63 @@ class MelodicAudioEngine {
       }
     }
 
+    let resolvedCodec = meta?.codec;
+    let resolvedMime = meta?.mime;
+
     if (targetSrc.startsWith('resolve://')) {
       const q = decodeURIComponent(targetSrc.slice('resolve://'.length));
-      try {
-        const fbParams = new URLSearchParams();
-        if (meta?.title) fbParams.set('title', meta.title);
-        else fbParams.set('title', q);
-        if (meta?.artist) fbParams.set('artist', meta.artist);
-        if (meta?.duration) fbParams.set('duration', String(Math.round(meta.duration)));
-        const fbRes = await fetch(`/api/fallback-audio?${fbParams.toString()}`);
-        if (seq !== this.activeLoadSeq) return;
-        if (fbRes.ok) {
-          const fbData = (await fbRes.json()) as { url?: string | null };
-          if (fbData.url) {
-            targetSrc = fbData.url;
-          }
-        }
-      } catch {
-        if (seq !== this.activeLoadSeq) return;
+      const fbParams = new URLSearchParams();
+      if (meta?.title) fbParams.set('title', meta.title);
+      else fbParams.set('title', q);
+      if (meta?.artist) fbParams.set('artist', meta.artist);
+      if (meta?.duration) fbParams.set('duration', String(Math.round(meta.duration)));
+
+      const fbData = await safeApiFetchJson<{ url?: string | null }>(
+        `/api/fallback-audio?${fbParams.toString()}`,
+        { timeoutMs: 2400 }
+      );
+      if (seq !== this.activeLoadSeq) return;
+      if (fbData?.url) {
+        targetSrc = fbData.url;
       }
 
       if (targetSrc.startsWith('resolve://')) {
-        try {
-          const res = await fetch(`/api/search?q=${encodeURIComponent(q)}`);
-          if (seq !== this.activeLoadSeq) return;
-          if (res.ok) {
-            const data = (await res.json()) as { tracks?: Array<{ youtubeId?: string; src?: string }> };
-            const hit = data.tracks?.[0];
-            if (hit?.youtubeId || hit?.src) {
-              targetSrc = hit.youtubeId || hit.src || '';
-            }
-          }
-        } catch {
-          if (seq !== this.activeLoadSeq) return;
+        const directResolved = await resolveTrackAudioClient({
+          title: meta?.title || q,
+          artist: meta?.artist,
+          durationHint: meta?.duration,
+          allowPreviewFallback: true,
+        });
+        if (seq !== this.activeLoadSeq) return;
+        if (directResolved?.url) {
+          targetSrc = directResolved.url;
+          resolvedCodec = directResolved.codec;
         }
       }
+
+      if (targetSrc.startsWith('resolve://')) {
+        const searchData = await safeApiFetchJson<{ tracks?: Array<{ youtubeId?: string; src?: string }> }>(
+          `/api/search?q=${encodeURIComponent(q)}`,
+          { timeoutMs: 2600 }
+        );
+        if (seq !== this.activeLoadSeq) return;
+        const hit = searchData?.tracks?.[0];
+        if (hit?.youtubeId || hit?.src) {
+          targetSrc = hit.youtubeId || hit.src || '';
+        }
+      }
+
+      if (targetSrc.startsWith('resolve://')) {
+        const directTracks = await searchMusicDirectClient(q, 5);
+        if (seq !== this.activeLoadSeq) return;
+        const hit = directTracks[0];
+        if (hit?.src) {
+          targetSrc = hit.src;
+          resolvedCodec = hit.codec;
+          resolvedMime = hit.mime;
+        }
+      }
+
       if (targetSrc.startsWith('resolve://') || !targetSrc) {
         this.isPlaying = false;
         this.onPlayStateChange?.(false);
@@ -1306,42 +1372,46 @@ class MelodicAudioEngine {
       const useProxy = localStorage.getItem('melodic_use_proxy') === '1';
       // Always try direct audio stream first so playback runs in HTML5 Audio / background mode
       // with full 32-band EQ & frequency analyser; fall back to YouTube iframe if unavailable.
-      try {
-        const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
-        const ytTimeoutMs = isAndroidApkRuntime() ? 3200 : 2600;
-        const timer = controller ? window.setTimeout(() => controller.abort(), ytTimeoutMs) : null;
-        try {
-          const params = new URLSearchParams({ videoId: ytId });
-          if (meta?.title) params.set('title', meta.title);
-          if (meta?.artist) params.set('artist', meta.artist);
-          if (typeof meta?.duration === 'number' && meta.duration > 0) {
-            params.set('duration', String(Math.round(meta.duration)));
-          }
-          const res = await fetch(`/api/yt-audio?${params.toString()}`, {
-            headers: useProxy && proxyHost ? { 'x-proxy-host': proxyHost } : undefined,
-            signal: controller?.signal,
-          });
-          if (seq !== this.activeLoadSeq) return;
-          if (res.ok) {
-            const data = (await res.json()) as { url?: string | null };
-            if (data.url) {
-              this.fallbackYtIdOnStreamError = ytId;
-              this.playDirectAudioUrl(data.url, undefined, undefined, seq);
-              return;
-            }
-          }
-        } finally {
-          if (timer) window.clearTimeout(timer);
+      const params = new URLSearchParams({ videoId: ytId });
+      if (meta?.title) params.set('title', meta.title);
+      if (meta?.artist) params.set('artist', meta.artist);
+      if (typeof meta?.duration === 'number' && meta.duration > 0) {
+        params.set('duration', String(Math.round(meta.duration)));
+      }
+      const ytData = await safeApiFetchJson<{ url?: string | null }>(
+        `/api/yt-audio?${params.toString()}`,
+        {
+          headers: useProxy && proxyHost ? { 'x-proxy-host': proxyHost } : undefined,
+          timeoutMs: isAndroidApkRuntime() ? 3000 : 2200,
         }
-      } catch {
-        if (seq !== this.activeLoadSeq) return;
+      );
+      if (seq !== this.activeLoadSeq) return;
+      if (ytData?.url) {
+        this.fallbackYtIdOnStreamError = ytId;
+        this.playDirectAudioUrl(ytData.url, resolvedCodec, resolvedMime, seq);
+        return;
+      }
+
+      // Client-side direct resolution fallback when backend is down or unavailable
+      const directResolved = await resolveTrackAudioClient({
+        videoId: ytId,
+        title: meta?.title,
+        artist: meta?.artist,
+        durationHint: meta?.duration,
+        allowPreviewFallback: false,
+      });
+      if (seq !== this.activeLoadSeq) return;
+      if (directResolved?.url) {
+        this.fallbackYtIdOnStreamError = ytId;
+        this.playDirectAudioUrl(directResolved.url, directResolved.codec, undefined, seq);
+        return;
       }
 
       this.startYouTubeIframe(ytId);
       return;
     }
 
-    this.playDirectAudioUrl(targetSrc, meta?.codec, meta?.mime, seq);
+    this.playDirectAudioUrl(targetSrc, resolvedCodec, resolvedMime, seq);
   }
 
   public play() {

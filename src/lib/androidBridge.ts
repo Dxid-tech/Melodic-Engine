@@ -2,7 +2,7 @@ import { Capacitor, registerPlugin, type PluginListenerHandle } from '@capacitor
 import type { Track } from '../types';
 
 export const DEFAULT_APK_API_ORIGIN =
-  'https://ais-pre-r5iriitz3hg5ledo5fjz4a-1041445951080.europe-west2.run.app';
+  'https://ais-pre-5iiq3hy7meto7mln3q3zhw-1041445951080.europe-west2.run.app';
 
 const API_ORIGIN_KEY = 'melodic_api_origin';
 let bridgeInitialized = false;

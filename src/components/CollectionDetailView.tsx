@@ -18,6 +18,7 @@ import {
 } from 'lucide-react';
 import { CoverArt } from './CoverArt';
 import { formatTime, upgradeCoverUrl } from '../lib/importers';
+import { safeApiFetchJson, searchMusicDirectClient } from '../lib/directResolver';
 import { resolveLanguage, translate } from '../i18n';
 import type { ImportedArtist, Language, Playlist, Track } from '../types';
 
@@ -310,22 +311,26 @@ export const CollectionDetailView: React.FC<CollectionDetailViewProps> = ({
       const headers: Record<string, string> = {};
       if (youtubeApiKey) headers['x-youtube-key'] = youtubeApiKey;
       if (useProxy && proxyHost) headers['x-proxy-host'] = proxyHost;
-      const res = await fetch(`/api/search?q=${encodeURIComponent(target.title)}`, { headers });
-      if (res.ok) {
-        const data = (await res.json()) as { tracks?: Track[] };
-        const found = (data.tracks || []).slice(0, 24).map((t) => ({
-          ...t,
-          artist: t.artist && t.artist !== 'YouTube' ? t.artist : target.title,
-        }));
-        if (found.length > 0) {
-          setFetchedArtistTracks((prev) => {
-            const seen = new Set(prev.map((x) => x.id));
-            return [...prev, ...found.filter((x) => !seen.has(x.id))];
-          });
-          onCacheArtistTracks(target.title, found);
-        } else if (!silentIfEmpty) {
-          onToast(es ? `No se encontraron más canciones de ${target.title}` : `No more songs found for ${target.title}`);
-        }
+      const apiData = await safeApiFetchJson<{ tracks?: Track[] }>(
+        `/api/search?q=${encodeURIComponent(target.title)}`,
+        { headers, timeoutMs: 2800 }
+      );
+      let rawList = apiData?.tracks || [];
+      if (!rawList.length) {
+        rawList = await searchMusicDirectClient(target.title, 24);
+      }
+      const found = rawList.slice(0, 24).map((t) => ({
+        ...t,
+        artist: t.artist && t.artist !== 'YouTube' ? t.artist : target.title,
+      }));
+      if (found.length > 0) {
+        setFetchedArtistTracks((prev) => {
+          const seen = new Set(prev.map((x) => x.id));
+          return [...prev, ...found.filter((x) => !seen.has(x.id))];
+        });
+        onCacheArtistTracks(target.title, found);
+      } else if (!silentIfEmpty) {
+        onToast(es ? `No se encontraron más canciones de ${target.title}` : `No more songs found for ${target.title}`);
       }
     } catch {
       if (!silentIfEmpty) {
