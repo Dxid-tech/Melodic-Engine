@@ -211,6 +211,12 @@ async function searchYouTubeServer(
     return list;
   };
 
+const DESKTOP_BROWSER_HEADERS = {
+  'User-Agent':
+    'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
+  'Accept-Language': 'en-US,en;q=0.9,es;q=0.8',
+};
+
   const fetchInnerTubeTracks = async (): Promise<RemoteTrack[]> => {
     const body = JSON.stringify({
       context: { client: { clientName: 'WEB', clientVersion: '2.20241126.01.00', hl: 'en', gl: 'US' } },
@@ -220,46 +226,31 @@ async function searchYouTubeServer(
       'https://www.youtube.com/youtubei/v1/search?prettyPrint=false',
       {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { ...DESKTOP_BROWSER_HEADERS, 'Content-Type': 'application/json' },
         body,
       },
-      4500
+      3500
     );
     if (!res.ok) throw new Error(`InnerTube HTTP ${res.status}`);
     const data = (await res.json()) as unknown;
-    const list: RemoteTrack[] = [];
-    const seen = new Set<string>();
-    const walk = (node: unknown) => {
-      if (!node || typeof node !== 'object' || list.length >= 25) return;
-      if (Array.isArray(node)) {
-        node.forEach(walk);
-        return;
-      }
-      const obj = node as Record<string, unknown>;
-      const vr = obj.videoRenderer as Record<string, unknown> | undefined;
-      if (vr && typeof vr.videoId === 'string' && /^[\w-]{11}$/.test(vr.videoId) && !seen.has(vr.videoId)) {
-        seen.add(vr.videoId);
-        const titleObj = vr.title as { runs?: Array<{ text?: string }>; simpleText?: string } | undefined;
-        const ownerObj = vr.ownerText as { runs?: Array<{ text?: string }> } | undefined;
-        const lenObj = vr.lengthText as { simpleText?: string } | undefined;
-        list.push({
-          id: `yt_live_${vr.videoId}`,
-          title: titleObj?.runs?.map((r) => r.text || '').join('') || titleObj?.simpleText || `YouTube ${vr.videoId}`,
-          artist: ownerObj?.runs?.map((r) => r.text || '').join('') || 'YouTube',
-          album: 'YouTube',
-          platform: 'youtube',
-          cover: pickLargestYtThumb(vr.thumbnail, vr.videoId),
-          duration: parseDurationText(lenObj?.simpleText || ''),
-          youtubeId: vr.videoId,
-          src: vr.videoId,
-        });
-      }
-      for (const k of Object.keys(obj)) {
-        if (k !== 'videoRenderer') walk(obj[k]);
-      }
-    };
-    walk(data);
+    const list = extractTracksFromYtJson(data, 'yt_live', 'YouTube', 25);
     if (!list.length) throw new Error('Empty InnerTube results');
+    return list;
+  };
+
+  const fetchHtmlSearchTracks = async (): Promise<RemoteTrack[]> => {
+    const res = await fetchWithTimeout(
+      `https://www.youtube.com/results?search_query=${encodeURIComponent(query)}`,
+      { headers: DESKTOP_BROWSER_HEADERS },
+      3500
+    );
+    if (!res.ok) throw new Error(`YT HTML HTTP ${res.status}`);
+    const html = await res.text();
+    const match = html.match(/var\s+ytInitialData\s*=\s*(\{[\s\S]*?\});\s*<\/script>/);
+    if (!match?.[1]) throw new Error('No ytInitialData');
+    const parsed = JSON.parse(match[1]) as unknown;
+    const list = extractTracksFromYtJson(parsed, 'yt_live', 'YouTube', 25);
+    if (!list.length) throw new Error('Empty YT HTML results');
     return list;
   };
 
@@ -267,7 +258,11 @@ async function searchYouTubeServer(
     try {
       return await fetchInnerTubeTracks();
     } catch {
-      return results;
+      try {
+        return await fetchHtmlSearchTracks();
+      } catch {
+        return results;
+      }
     }
   }
 
@@ -279,7 +274,7 @@ async function searchYouTubeServer(
   ];
 
   try {
-    return await Promise.any([...hosts.map(fetchHostTracks), fetchInnerTubeTracks()]);
+    return await Promise.any([fetchInnerTubeTracks(), fetchHtmlSearchTracks(), ...hosts.map(fetchHostTracks)]);
   } catch {
     return results;
   }
@@ -358,11 +353,17 @@ function extractTracksFromYtJson(
     const vr = (obj.playlistVideoRenderer ||
       obj.playlistPanelVideoRenderer ||
       obj.gridVideoRenderer ||
-      obj.videoRenderer) as Record<string, unknown> | undefined;
+      obj.videoRenderer ||
+      obj.videoWithContextRenderer ||
+      obj.compactVideoRenderer) as Record<string, unknown> | undefined;
 
     if (vr && typeof vr.videoId === 'string' && /^[\w-]{11}$/.test(vr.videoId) && !seen.has(vr.videoId)) {
       seen.add(vr.videoId);
-      const title = readRuns(vr.title) || `Track ${vr.videoId}`;
+      const title =
+        readRuns(vr.title) ||
+        readRuns(vr.headline) ||
+        String((vr.title as { content?: string })?.content || '').trim() ||
+        `Track ${vr.videoId}`;
       const artist =
         readRuns(vr.shortBylineText) ||
         readRuns(vr.longBylineText) ||
@@ -382,6 +383,29 @@ function extractTracksFromYtJson(
         src: vr.videoId,
         cover: pickLargestYtThumb(vr.thumbnail, vr.videoId),
         duration: durSec,
+      });
+    }
+
+    const lvm = obj.lockupViewModel as Record<string, unknown> | undefined;
+    if (lvm && typeof lvm.contentId === 'string' && /^[\w-]{11}$/.test(lvm.contentId) && !seen.has(lvm.contentId)) {
+      const vid = lvm.contentId;
+      seen.add(vid);
+      const md = lvm.metadata as { lockupMetadataViewModel?: { title?: { content?: string }; metadata?: { contentMetadataViewModel?: { metadataRows?: Array<{ metadataParts?: Array<{ text?: { content?: string } }> }> } } } } | undefined;
+      const lm = md?.lockupMetadataViewModel;
+      const lTitle = String(lm?.title?.content || '').trim() || `Track ${vid}`;
+      const lArtist =
+        String(lm?.metadata?.contentMetadataViewModel?.metadataRows?.[0]?.metadataParts?.[0]?.text?.content || '').trim() ||
+        'YouTube';
+      tracks.push({
+        id: `${idPrefix}_${vid}`,
+        title: lTitle,
+        artist: lArtist,
+        album: fallbackAlbum,
+        platform: 'youtube',
+        youtubeId: vid,
+        src: vid,
+        cover: `https://i.ytimg.com/vi/${vid}/maxresdefault.jpg`,
+        duration: 0,
       });
     }
 
@@ -418,6 +442,9 @@ function extractTracksFromYtJson(
         k !== 'playlistPanelVideoRenderer' &&
         k !== 'gridVideoRenderer' &&
         k !== 'videoRenderer' &&
+        k !== 'videoWithContextRenderer' &&
+        k !== 'compactVideoRenderer' &&
+        k !== 'lockupViewModel' &&
         k !== 'musicResponsiveListItemRenderer'
       ) {
         walk(obj[k]);
@@ -1200,6 +1227,36 @@ async function startServer() {
     res.json({ tracks });
   });
 
+  let cachedVisitorData = '';
+  let visitorDataExpiresAt = 0;
+
+  const getYtVisitorData = async (): Promise<string> => {
+    if (cachedVisitorData && Date.now() < visitorDataExpiresAt) return cachedVisitorData;
+    try {
+      const resp = await fetchWithTimeout(
+        'https://www.youtube.com/youtubei/v1/visitor_id?prettyPrint=false',
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'User-Agent': 'com.google.android.apps.youtube.vr.oculus/1.56.21 (Linux; U; Android 12L) gzip' },
+          body: JSON.stringify({ context: { client: { clientName: 'ANDROID_VR', clientVersion: '1.56.21', hl: 'en', gl: 'US' } } }),
+        },
+        1200
+      );
+      if (resp.ok) {
+        const json = (await resp.json()) as { responseContext?: { visitorData?: string } };
+        const vd = String(json?.responseContext?.visitorData || '').trim();
+        if (vd) {
+          cachedVisitorData = vd;
+          visitorDataExpiresAt = Date.now() + 10 * 60_000;
+          return vd;
+        }
+      }
+    } catch {
+      // Ignore visitor id fetch failure
+    }
+    return '';
+  };
+
   app.get('/api/yt-audio', async (req, res) => {
     const videoId = String(req.query.videoId || '').trim();
     const customHost = String(req.headers['x-proxy-host'] || '').trim();
@@ -1208,6 +1265,75 @@ async function startServer() {
       return;
     }
 
+    const pickAudioFromFormats = (
+      formats?: Array<{ url?: string; mimeType?: string; type?: string; bitrate?: number; audioBitrate?: number }>
+    ): string | null => {
+      if (!Array.isArray(formats)) return null;
+      const audioOnly = formats.filter((f) => {
+        const mime = String(f?.mimeType || f?.type || '').toLowerCase();
+        return Boolean(f?.url && isSafeExternalUrl(f.url) && (!mime || mime.includes('audio')));
+      });
+      audioOnly.sort((a, b) => {
+        const aMime = String(a.mimeType || a.type || '').toLowerCase();
+        const bMime = String(b.mimeType || b.type || '').toLowerCase();
+        const aScore = (a.bitrate || a.audioBitrate || 0) + (aMime.includes('audio/mp4') ? 10000 : 0);
+        const bScore = (b.bitrate || b.audioBitrate || 0) + (bMime.includes('audio/mp4') ? 10000 : 0);
+        return bScore - aScore;
+      });
+      return audioOnly[0]?.url || null;
+    };
+
+    const visitorData = await getYtVisitorData();
+
+    const tryInnerTubeClient = async (client: {
+      name: string;
+      version: string;
+      ua: string;
+      clientId: string;
+      androidSdk?: number;
+    }): Promise<string> => {
+      const clientObj: Record<string, unknown> = {
+        clientName: client.name,
+        clientVersion: client.version,
+        hl: 'en',
+        gl: 'US',
+      };
+      if (client.androidSdk) clientObj.androidSdkVersion = client.androidSdk;
+      const headers: Record<string, string> = {
+        'Content-Type': 'application/json',
+        'User-Agent': client.ua,
+        'X-YouTube-Client-Name': client.clientId,
+        'X-YouTube-Client-Version': client.version,
+      };
+      if (visitorData) headers['X-Goog-Visitor-Id'] = visitorData;
+      const resp = await fetchWithTimeout(
+        'https://www.youtube.com/youtubei/v1/player?prettyPrint=false',
+        {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({
+            videoId,
+            context: { client: clientObj },
+            contentCheckOk: true,
+            racyCheckOk: true,
+          }),
+        },
+        1600
+      );
+      if (!resp.ok) throw new Error(`InnerTube HTTP ${resp.status}`);
+      const data = (await resp.json()) as {
+        streamingData?: {
+          adaptiveFormats?: Array<{ url?: string; mimeType?: string; bitrate?: number }>;
+          formats?: Array<{ url?: string; mimeType?: string; bitrate?: number }>;
+        };
+      };
+      const picked =
+        pickAudioFromFormats(data.streamingData?.adaptiveFormats) ||
+        pickAudioFromFormats(data.streamingData?.formats);
+      if (!picked) throw new Error('No InnerTube stream');
+      return picked;
+    };
+
     const hosts = [
       ...(customHost && isSafeExternalUrl(customHost) ? [customHost.replace(/\/+$/, '')] : []),
       'https://api.piped.private.coffee',
@@ -1215,29 +1341,41 @@ async function startServer() {
       'https://inv.nadeko.net',
     ];
 
+    const ytClients = [
+      {
+        name: 'ANDROID_VR',
+        version: '1.56.21',
+        ua: 'com.google.android.apps.youtube.vr.oculus/1.56.21 (Linux; U; Android 12L) gzip',
+        clientId: '28',
+        androidSdk: 32,
+      },
+      {
+        name: 'IOS',
+        version: '19.29.1',
+        ua: 'com.google.ios.youtube/19.29.1 (iPhone16,2; U; CPU iOS 17_5_1 like Mac OS X;)',
+        clientId: '5',
+      },
+    ];
+
     try {
-      const url = await Promise.any(
-        hosts.map(async (host) => {
+      const url = await Promise.any([
+        ...ytClients.map(tryInnerTubeClient),
+        ...hosts.map(async (host) => {
           const isInv = /inv|yewtu/i.test(host);
           const target = isInv ? `${host}/api/v1/videos/${videoId}` : `${host}/streams/${videoId}`;
-          const resp = await fetchWithTimeout(target, { headers: BROWSER_HEADERS }, 3500);
+          const resp = await fetchWithTimeout(target, { headers: BROWSER_HEADERS }, 1600);
           if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
           const data = (await resp.json()) as {
             audioStreams?: Array<{ url?: string; bitrate?: number }>;
             adaptiveFormats?: Array<{ url?: string; type?: string; mimeType?: string; bitrate?: number; audioBitrate?: number }>;
           };
-          let streams: Array<{ url?: string; bitrate?: number; audioBitrate?: number }> = data.audioStreams || [];
-          if (!streams.length && Array.isArray(data.adaptiveFormats)) {
-            streams = data.adaptiveFormats.filter((f) => String(f.type || f.mimeType || '').includes('audio'));
-          }
-          streams = streams
-            .slice()
-            .sort((a, b) => (b.bitrate || b.audioBitrate || 0) - (a.bitrate || a.audioBitrate || 0));
-          const best = streams.find((s) => s?.url && isSafeExternalUrl(s.url));
-          if (!best?.url) throw new Error('No audio stream');
-          return best.url;
-        })
-      );
+          const best =
+            pickAudioFromFormats(data.audioStreams) ||
+            pickAudioFromFormats(data.adaptiveFormats);
+          if (!best) throw new Error('No audio stream');
+          return best;
+        }),
+      ]);
       res.json({ url });
     } catch {
       res.json({ url: null });

@@ -95,7 +95,7 @@ function getTrackCodecBadge(track: Track): string {
   if (m.includes('wav') || /\.wav(\?|$)/i.test(s)) return 'WAV';
   if (track.youtubeId || track.platform === 'youtube') return 'YT';
   if (track.platform === 'radio') return 'LIVE';
-  return track.platform.toUpperCase().slice(0, 6);
+  return String(track.platform || 'LOCAL').toUpperCase().slice(0, 6);
 }
 
 export const LibraryView: React.FC<LibraryViewProps> = ({
@@ -150,7 +150,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
   const sortItems = <T,>(arr: T[], getName: (x: T) => string, getCount: (x: T) => number): T[] => {
     const copy = arr.slice();
     if (sortMode === 'alpha') {
-      copy.sort((a, b) => getName(a).localeCompare(getName(b)));
+      copy.sort((a, b) => String(getName(a) || '').localeCompare(String(getName(b) || '')));
     } else if (sortMode === 'count') {
       copy.sort((a, b) => getCount(b) - getCount(a));
     }
@@ -160,7 +160,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
 
   const albumsMap = new Map<string, Track[]>();
   allTracks.forEach((t) => {
-    const alb = (t.album || t.platform || 'Singles').trim();
+    const alb = String(t.album || t.platform || 'Singles').trim() || 'Singles';
     if (!albumsMap.has(alb)) albumsMap.set(alb, []);
     albumsMap.get(alb)!.push(t);
   });
@@ -168,7 +168,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
 
   const foldersMap = new Map<string, Track[]>();
   allTracks.forEach((t) => {
-    const fld = (t.folder || (t.platform === 'local' ? t.album || 'Local' : t.platform.toUpperCase())).trim();
+    const fld = String(t.folder || (t.platform === 'local' ? t.album || 'Local' : String(t.platform || 'LOCAL').toUpperCase())).trim() || 'Music';
     if (!foldersMap.has(fld)) foldersMap.set(fld, []);
     foldersMap.get(fld)!.push(t);
   });
@@ -176,7 +176,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
 
   const genresMap = new Map<string, Track[]>();
   allTracks.forEach((t) => {
-    const g = (t.genre || (t.platform === 'radio' ? 'Radio' : 'Electronic')).trim();
+    const g = String(t.genre || (t.platform === 'radio' ? 'Radio' : 'Electronic')).trim() || 'Electronic';
     if (!genresMap.has(g)) genresMap.set(g, []);
     genresMap.get(g)!.push(t);
   });
@@ -184,14 +184,14 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
 
   const artistsMap = new Map<string, ArtistEntry>();
   importedArtists.forEach((imp) => {
-    const key = imp.name.trim().toLowerCase();
+    const key = String(imp.name || '').trim().toLowerCase();
     if (!key) return;
     if (!artistsMap.has(key)) {
-      artistsMap.set(key, { name: imp.name.trim(), tracks: [], imported: imp });
+      artistsMap.set(key, { name: String(imp.name || '').trim(), tracks: [], imported: imp });
     }
   });
   allTracks.forEach((t) => {
-    const rawName = (t.artist || 'Unknown').trim();
+    const rawName = String(t.artist || 'Unknown').trim() || 'Unknown';
     const key = rawName.toLowerCase();
     if (!artistsMap.has(key)) {
       artistsMap.set(key, { name: rawName, tracks: [] });
@@ -204,9 +204,9 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
     (x) => x.tracks.length
   );
 
-  const sortedPlaylists = sortItems(playlists, (p) => p.name, (p) => p.tracks.length);
+  const sortedPlaylists = sortItems(playlists, (p) => String(p.name || ''), (p) => (p.tracks || []).length);
 
-  const sortedSongs = sortItems(allTracks, (t) => t.title, (t) => t.duration || 0);
+  const sortedSongs = sortItems(allTracks, (t) => String(t.title || ''), (t) => t.duration || 0);
   const favoriteTracks = sortedSongs.filter((t) => likedTrackIds.has(t.id));
 
   const sortLabel =

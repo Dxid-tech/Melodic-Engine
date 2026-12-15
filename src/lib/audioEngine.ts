@@ -500,7 +500,8 @@ class MelodicAudioEngine {
       }
     });
     el.addEventListener('error', () => {
-      if (this.ytMode || this.usingPlainAudio !== isPlain || !el.src) return;
+      if (this.ytMode || this.usingPlainAudio !== isPlain || !el.getAttribute('src')) return;
+      const seqAtErr = this.activeLoadSeq;
 
       if (!isPlain && this.fallbackDirectUrl) {
         const directUrl = this.fallbackDirectUrl;
@@ -516,8 +517,7 @@ class MelodicAudioEngine {
         return;
       }
 
-      if (el.src.startsWith('blob:') && this.localRecoverySeq !== this.activeLoadSeq && this.onLocalRecoveryNeeded) {
-        const seqAtErr = this.activeLoadSeq;
+      if (el.src.startsWith('blob:') && this.localRecoverySeq !== seqAtErr && this.onLocalRecoveryNeeded) {
         this.localRecoverySeq = seqAtErr;
         const failedSrc = el.src;
         void this.onLocalRecoveryNeeded(failedSrc).then((recoveredUrl) => {
@@ -533,6 +533,7 @@ class MelodicAudioEngine {
         return;
       }
 
+      if (seqAtErr !== this.activeLoadSeq) return;
       this.isPlaying = false;
       this.onPlayStateChange?.(false);
       if (el.src.startsWith('blob:')) {
@@ -823,7 +824,7 @@ class MelodicAudioEngine {
       } catch {
         this.onYtAutoplayBlocked?.(true);
       }
-    }, 1800);
+    }, 5000);
   }
 
   private mountYouTubePlayer(videoId?: string) {
@@ -883,7 +884,7 @@ class MelodicAudioEngine {
     } = {
       height: '100%',
       width: '100%',
-      host: isApkLocalhost ? 'https://www.youtube-nocookie.com' : 'https://www.youtube.com',
+      host: 'https://www.youtube.com',
       playerVars,
       events: {
         onReady: () => {
@@ -972,7 +973,11 @@ class MelodicAudioEngine {
       },
     };
     if (videoId) playerConfig.videoId = videoId;
-    this.ytPlayer = new window.YT.Player(host, playerConfig);
+    try {
+      this.ytPlayer = new window.YT.Player(host, playerConfig);
+    } catch {
+      this.ytPlayerCreating = false;
+    }
   }
 
   private ensureYouTubePlayer(videoId: string) {
@@ -1034,6 +1039,7 @@ class MelodicAudioEngine {
   private playOnPlainAudio(src: string, seekTime = 0) {
     this.usingPlainAudio = true;
     this.audio.pause();
+    this.plainAudio.removeAttribute('crossorigin');
     const normGain = localStorage.getItem('melodic_norm') === '1' ? 0.78 : 1.0;
     this.plainAudio.volume = this.volume * normGain;
     this.plainAudio.src = src;
@@ -1272,7 +1278,7 @@ class MelodicAudioEngine {
       // fall back immediately to YouTube iframe if unavailable or timed out.
       try {
         const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
-        const ytTimeoutMs = isAndroidApkRuntime() ? 5500 : 2600;
+        const ytTimeoutMs = isAndroidApkRuntime() ? 2600 : 1200;
         const timer = controller ? window.setTimeout(() => controller.abort(), ytTimeoutMs) : null;
         try {
           const res = await fetch(`/api/yt-audio?videoId=${encodeURIComponent(ytId)}`, {

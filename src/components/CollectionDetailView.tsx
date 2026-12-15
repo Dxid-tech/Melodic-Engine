@@ -358,13 +358,13 @@ export const CollectionDetailView: React.FC<CollectionDetailViewProps> = ({
   }, [resolved.tracks, target.kind]);
 
   const filteredTracks = useMemo(() => {
-    const q = filterText.trim().toLowerCase();
+    const q = String(filterText || '').trim().toLowerCase();
     if (!q) return resolved.tracks;
     return resolved.tracks.filter(
       (t) =>
-        t.title.toLowerCase().includes(q) ||
-        t.artist.toLowerCase().includes(q) ||
-        (t.album || '').toLowerCase().includes(q)
+        String(t?.title || '').toLowerCase().includes(q) ||
+        String(t?.artist || '').toLowerCase().includes(q) ||
+        String(t?.album || '').toLowerCase().includes(q)
     );
   }, [filterText, resolved.tracks]);
 

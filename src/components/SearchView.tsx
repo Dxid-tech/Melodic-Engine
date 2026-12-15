@@ -54,30 +54,36 @@ export const SearchView: React.FC<SearchViewProps> = ({
     { id: 'playlists', label: translate(lang, 'playlists') },
   ];
 
-  const qLower = query.trim().toLowerCase();
-  const matchedPlaylists = playlists.filter((p) => !qLower || p.name.toLowerCase().includes(qLower));
+  const qLower = String(query || '').trim().toLowerCase();
+  const safeTracks = Array.isArray(tracks) ? tracks : [];
+  const safePlaylists = Array.isArray(playlists) ? playlists : [];
+  const matchedPlaylists = safePlaylists.filter(
+    (p) => !qLower || String(p?.name || '').toLowerCase().includes(qLower)
+  );
 
   const groupedArtists = useMemo(() => {
     const map = new Map<string, { name: string; tracks: Track[] }>();
-    for (const t of tracks) {
-      const name = (t.artist || 'Unknown').trim();
+    for (const t of safeTracks) {
+      if (!t) continue;
+      const name = String(t.artist || 'Unknown').trim() || 'Unknown';
       const key = name.toLowerCase();
       if (!map.has(key)) map.set(key, { name, tracks: [] });
       map.get(key)!.tracks.push(t);
     }
     return Array.from(map.values());
-  }, [tracks]);
+  }, [safeTracks]);
 
   const groupedAlbums = useMemo(() => {
     const map = new Map<string, { name: string; artist: string; tracks: Track[] }>();
-    for (const t of tracks) {
-      const alb = (t.album || t.platform || 'Singles').trim();
+    for (const t of safeTracks) {
+      if (!t) continue;
+      const alb = String(t.album || t.platform || 'Singles').trim() || 'Singles';
       const key = alb.toLowerCase();
-      if (!map.has(key)) map.set(key, { name: alb, artist: t.artist || '', tracks: [] });
+      if (!map.has(key)) map.set(key, { name: alb, artist: String(t.artist || ''), tracks: [] });
       map.get(key)!.tracks.push(t);
     }
     return Array.from(map.values());
-  }, [tracks]);
+  }, [safeTracks]);
 
   return (
     <div className="space-y-6 pb-8">
@@ -92,7 +98,7 @@ export const SearchView: React.FC<SearchViewProps> = ({
           className="min-h-[40px] px-3.5 rounded-xl bg-zinc-900 border border-white/10 hover:border-white/20 text-xs font-semibold text-zinc-200 inline-flex items-center gap-2 self-start sm:self-auto whitespace-nowrap"
         >
           <Globe className="w-4 h-4" style={{ color: accentColor }} />
-          <span>{translate(lang, 'platform')}: {platform.toUpperCase()}</span>
+          <span>{translate(lang, 'platform')}: {String(platform || 'all').toUpperCase()}</span>
         </button>
       </div>
 
@@ -260,8 +266,8 @@ export const SearchView: React.FC<SearchViewProps> = ({
                     {track.title}
                   </p>
                   <p className="text-xs text-zinc-400 truncate mt-0.5">
-                    {track.artist}
-                    {showPlatformTag ? ` · ${track.platform.toUpperCase()}` : ''}
+                    {track.artist || 'Unknown'}
+                    {showPlatformTag ? ` · ${String(track.platform || 'youtube').toUpperCase()}` : ''}
                     {track.album ? ` · ${track.album}` : ''}
                   </p>
                 </div>

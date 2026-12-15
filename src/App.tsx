@@ -394,6 +394,8 @@ export default function App() {
   const offlineDownloadPendingRef = useRef<Set<string>>(new Set());
   const failedYtIdsRef = useRef<Set<string>>(new Set());
   const ytRetryCountRef = useRef<Record<string, number>>({});
+  const searchRequestSeqRef = useRef<number>(0);
+  const consecutivePlaybackFailuresRef = useRef<number>(0);
   const currentTrackRef = useRef<Track | null>(null);
   const queueRef = useRef<Track[]>([]);
   const shuffledQueueRef = useRef<Track[]>([]);
@@ -652,8 +654,12 @@ export default function App() {
 
         if (streamingSettings.autoScanLibrary) {
           void checkAndroidAudioPermission().then((granted) => {
-            if (active && granted) {
+            if (!active) return;
+            if (granted) {
               void syncAndroidDeviceAudioRef.current?.(false);
+            } else if (!localStorage.getItem('melodic_android_audio_prompted')) {
+              localStorage.setItem('melodic_android_audio_prompted', '1');
+              void syncAndroidDeviceAudioRef.current?.(true);
             }
           });
         }
@@ -994,6 +1000,7 @@ export default function App() {
   const startPlaybackQueue = useCallback(
     (tracks: Track[], startIndex = 0, keepStation = false) => {
       if (!tracks.length) return;
+      consecutivePlaybackFailuresRef.current = 0;
       if (!keepStation) setActiveStationLabel(null);
       const clamped = Math.max(0, Math.min(tracks.length - 1, startIndex));
       setQueue(tracks);
@@ -1015,9 +1022,9 @@ export default function App() {
       const scored: Array<{ track: Track; score: number }> = [];
 
       for (const t of allTracks) {
-        if (isTrackHidden(t, hiddenTrackIds)) continue;
+        if (!t || isTrackHidden(t, hiddenTrackIds)) continue;
         const yt = t.youtubeId || '';
-        const meta = `${t.title.toLowerCase()}::${t.artist.toLowerCase()}`;
+        const meta = `${String(t.title || '').toLowerCase()}::${String(t.artist || '').toLowerCase()}`;
         if (excludeKeys.has(t.id) || (yt && excludeKeys.has(yt)) || excludeKeys.has(meta)) continue;
 
         let score = 0;
@@ -1070,9 +1077,9 @@ export default function App() {
       const seen = new Set<string>(excludeSet);
       const merged: Track[] = [];
       for (const t of [...remoteTracks, ...localCandidates]) {
-        if (isTrackHidden(t, hiddenTrackIds)) continue;
+        if (!t || isTrackHidden(t, hiddenTrackIds)) continue;
         const ytKey = t.youtubeId || '';
-        const metaKey = `${t.title.toLowerCase()}::${t.artist.toLowerCase()}`;
+        const metaKey = `${String(t.title || '').toLowerCase()}::${String(t.artist || '').toLowerCase()}`;
         if (seen.has(t.id) || (ytKey && seen.has(ytKey)) || seen.has(metaKey)) continue;
         seen.add(t.id);
         if (ytKey) seen.add(ytKey);
@@ -1104,7 +1111,7 @@ export default function App() {
         const addKey = (t: Track) => {
           excludeSet.add(t.id);
           if (t.youtubeId) excludeSet.add(t.youtubeId);
-          excludeSet.add(`${t.title.toLowerCase()}::${t.artist.toLowerCase()}`);
+          excludeSet.add(`${String(t.title || '').toLowerCase()}::${String(t.artist || '').toLowerCase()}`);
         };
         addKey(seed);
         queueRef.current.forEach(addKey);
@@ -1118,7 +1125,7 @@ export default function App() {
         const markSeen = (t: Track) => {
           latestSeen.add(t.id);
           if (t.youtubeId) latestSeen.add(t.youtubeId);
-          latestSeen.add(`${t.title.toLowerCase()}::${t.artist.toLowerCase()}`);
+          latestSeen.add(`${String(t.title || '').toLowerCase()}::${String(t.artist || '').toLowerCase()}`);
         };
         queueRef.current.forEach(markSeen);
         shuffledQueueRef.current.forEach(markSeen);
@@ -1126,7 +1133,7 @@ export default function App() {
         const fresh = additions.filter((t) => {
           if (isTrackHidden(t, hiddenTrackIds)) return false;
           const yt = t.youtubeId || '';
-          const meta = `${t.title.toLowerCase()}::${t.artist.toLowerCase()}`;
+          const meta = `${String(t.title || '').toLowerCase()}::${String(t.artist || '').toLowerCase()}`;
           return !latestSeen.has(t.id) && !(yt && latestSeen.has(yt)) && !latestSeen.has(meta);
         });
         if (!fresh.length) return 0;
@@ -1332,7 +1339,7 @@ export default function App() {
       const seedExcludes = new Set<string>(hiddenTrackIds);
       seedExcludes.add(seedTrack.id);
       if (seedTrack.youtubeId) seedExcludes.add(seedTrack.youtubeId);
-      seedExcludes.add(`${seedTrack.title.toLowerCase()}::${seedTrack.artist.toLowerCase()}`);
+      seedExcludes.add(`${String(seedTrack.title || '').toLowerCase()}::${String(seedTrack.artist || '').toLowerCase()}`);
 
       const localRelated = getLocalSimilarTracks(seedTrack, seedExcludes);
       const initialQueue = [seedTrack, ...localRelated.slice(0, 14)];
@@ -1434,7 +1441,7 @@ export default function App() {
             activeList.forEach((t) => {
               excludeSet.add(t.id);
               if (t.youtubeId) excludeSet.add(t.youtubeId);
-              excludeSet.add(`${t.title.toLowerCase()}::${t.artist.toLowerCase()}`);
+              excludeSet.add(`${String(t.title || '').toLowerCase()}::${String(t.artist || '').toLowerCase()}`);
             });
             const instantLocal = getLocalSimilarTracks(seed, excludeSet).slice(0, 12);
             if (instantLocal.length) {
@@ -1495,7 +1502,12 @@ export default function App() {
 
   // Wire audioEngine callbacks
   useEffect(() => {
-    audioEngine.onPlayStateChange = (playing) => setIsPlaying(playing);
+    audioEngine.onPlayStateChange = (playing) => {
+      setIsPlaying(playing);
+      if (playing) {
+        consecutivePlaybackFailuresRef.current = 0;
+      }
+    };
     audioEngine.onYtAutoplayBlocked = (blocked) => setYtBlocked(blocked);
     audioEngine.onCodecChange = (codec) => setCurrentCodec(codec);
     audioEngine.onTimeUpdate = (t, d) => {
@@ -1511,8 +1523,14 @@ export default function App() {
       }
       playNextTrack(true);
     };
-    audioEngine.onNextTrackAction = () => playNextTrack(false);
-    audioEngine.onPrevTrackAction = () => playPrevTrack();
+    audioEngine.onNextTrackAction = () => {
+      consecutivePlaybackFailuresRef.current = 0;
+      playNextTrack(false);
+    };
+    audioEngine.onPrevTrackAction = () => {
+      consecutivePlaybackFailuresRef.current = 0;
+      playPrevTrack();
+    };
     audioEngine.onLocalRecoveryNeeded = async (failedSrc) => {
       if (isPersistentLocalUri(failedSrc)) {
         const directResolved = await resolveLocalAudioBlobUrl(failedSrc, { requestPermission: true });
@@ -1549,7 +1567,8 @@ export default function App() {
       if (curr?.platform === 'local' && activeList.length <= 1) {
         return;
       }
-      if (activeList.length > 1) {
+      consecutivePlaybackFailuresRef.current += 1;
+      if (activeList.length > 1 && consecutivePlaybackFailuresRef.current < 3) {
         window.setTimeout(() => playNextTrack(true), 1200);
       }
     };
@@ -1557,21 +1576,24 @@ export default function App() {
       failedYtIdsRef.current.add(failedVideoId);
       const track = currentTrackRef.current;
       if (!track || (!track.title && !track.artist)) {
-        if (activeList.length > 1) playNextTrack(true);
+        consecutivePlaybackFailuresRef.current += 1;
+        if (activeList.length > 1 && consecutivePlaybackFailuresRef.current < 3) {
+          playNextTrack(true);
+        }
         return;
       }
       const retries = (ytRetryCountRef.current[track.id] || 0) + 1;
       ytRetryCountRef.current[track.id] = retries;
 
-      if (retries <= 4) {
+      if (retries <= 2 && (typeof navigator === 'undefined' || navigator.onLine !== false)) {
         try {
-          const suffix = retries === 1 ? 'audio' : retries === 2 ? 'lyrics' : 'live';
-          const q = `${track.title} ${track.artist} ${suffix}`.trim();
+          const suffix = retries === 1 ? 'audio' : 'lyrics';
+          const q = `${track.title || ''} ${track.artist || ''} ${suffix}`.trim();
           const res = await fetch(`/api/search?q=${encodeURIComponent(q)}&embedFallback=1`);
           if (res.ok) {
             const data = (await res.json()) as { tracks?: Track[] };
             const alt = (data.tracks || []).find(
-              (cand) => cand.youtubeId && !failedYtIdsRef.current.has(cand.youtubeId)
+              (cand) => cand?.youtubeId && !failedYtIdsRef.current.has(cand.youtubeId)
             );
             if (alt?.youtubeId && currentTrackRef.current?.id === track.id) {
               audioEngine.loadAndPlay(alt.youtubeId, {
@@ -1589,8 +1611,18 @@ export default function App() {
           // Ignore search fallback error
         }
       }
-      showToast(resolveLanguage(lang) === 'es' ? 'Pista no disponible, saltando...' : 'Track unavailable, skipping...');
-      if (activeList.length > 1) {
+      consecutivePlaybackFailuresRef.current += 1;
+      const hasMoreToTry = activeList.length > 1 && consecutivePlaybackFailuresRef.current < 3;
+      showToast(
+        resolveLanguage(lang) === 'es'
+          ? hasMoreToTry
+            ? 'Pista no disponible, saltando...'
+            : 'No se pudo cargar la reproducción'
+          : hasMoreToTry
+          ? 'Track unavailable, skipping...'
+          : 'Playback could not be loaded'
+      );
+      if (hasMoreToTry) {
         window.setTimeout(() => playNextTrack(true), 900);
       }
     };
@@ -1634,9 +1666,9 @@ export default function App() {
     return null;
   }, [sleepEndOfTrack, sleepRemaining, lang]);
 
-  // Live Remote Search (debounced via server /api/search)
+  // Live Remote Search (debounced via server /api/search with AbortController + stale guard)
   useEffect(() => {
-    const q = searchQuery.trim();
+    const q = String(searchQuery || '').trim();
     const searchable =
       platform === 'youtube' ||
       platform === 'all' ||
@@ -1645,50 +1677,84 @@ export default function App() {
       platform === 'deezer' ||
       platform === 'soundcloud' ||
       platform === 'vk';
+
+    const reqSeq = ++searchRequestSeqRef.current;
+
     if (!q || !searchable) {
       setRemoteSearchTracks([]);
       setIsSearching(false);
       return;
     }
+
     setIsSearching(true);
+    const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+
+    const sanitizeSearchTracks = (raw: Track[] | undefined): Track[] => {
+      if (!Array.isArray(raw)) return [];
+      return raw
+        .filter((t): t is Track => Boolean(t && (t.id || t.youtubeId || t.src)))
+        .map((t, idx) => ({
+          ...t,
+          id: String(t.id || t.youtubeId || `sr_${reqSeq}_${idx}`),
+          title: String(t.title || 'Track'),
+          artist: String(t.artist || 'YouTube'),
+          album: String(t.album || 'YouTube'),
+          platform: t.platform || 'youtube',
+          duration: Number(t.duration) || 0,
+          src: String(t.src || t.youtubeId || ''),
+        }));
+    };
+
     const timer = window.setTimeout(async () => {
       try {
         const oauthToken = getYouTubeAccessToken();
         if (oauthToken && (platform === 'youtube' || platform === 'all')) {
           const authTracks = await searchYouTubeWithToken(q, oauthToken);
+          if (reqSeq !== searchRequestSeqRef.current) return;
           if (authTracks.length) {
-            setRemoteSearchTracks(authTracks);
+            setRemoteSearchTracks(sanitizeSearchTracks(authTracks));
             return;
           }
         }
         const headers: Record<string, string> = {};
         if (youtubeApiKey) headers['x-youtube-key'] = youtubeApiKey;
         if (prefs.use_proxy && proxyHost) headers['x-proxy-host'] = proxyHost;
-        const res = await fetch(`/api/search?q=${encodeURIComponent(q)}`, { headers });
+        const res = await fetch(`/api/search?q=${encodeURIComponent(q)}`, {
+          headers,
+          signal: controller?.signal,
+        });
+        if (reqSeq !== searchRequestSeqRef.current) return;
         if (res.ok) {
           const data = (await res.json()) as { tracks?: Track[] };
-          setRemoteSearchTracks(data.tracks || []);
+          if (reqSeq !== searchRequestSeqRef.current) return;
+          setRemoteSearchTracks(sanitizeSearchTracks(data?.tracks));
         }
       } catch {
-        // Fallback to local catalog only
+        // Ignore aborted or failed remote search; keep local matches clean
       } finally {
-        setIsSearching(false);
+        if (reqSeq === searchRequestSeqRef.current) {
+          setIsSearching(false);
+        }
       }
-    }, 380);
-    return () => window.clearTimeout(timer);
+    }, 320);
+
+    return () => {
+      window.clearTimeout(timer);
+      controller?.abort();
+    };
   }, [searchQuery, platform, youtubeApiKey, youtubeSignedIn, prefs.use_proxy, proxyHost]);
 
   const searchDisplayTracks = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
+    const q = String(searchQuery || '').trim().toLowerCase();
     const localFiltered = allTracks.filter((t) => {
-      const hit =
-        !q ||
-        t.title.toLowerCase().includes(q) ||
-        t.artist.toLowerCase().includes(q) ||
-        (t.album || '').toLowerCase().includes(q);
+      if (!t) return false;
+      const titleLower = String(t.title || '').toLowerCase();
+      const artistLower = String(t.artist || '').toLowerCase();
+      const albumLower = String(t.album || '').toLowerCase();
+      const hit = !q || titleLower.includes(q) || artistLower.includes(q) || albumLower.includes(q);
       if (!hit) return false;
-      if (searchChip === 'artists' && q) return t.artist.toLowerCase().includes(q);
-      if (searchChip === 'albums' && q) return (t.album || '').toLowerCase().includes(q);
+      if (searchChip === 'artists' && q) return artistLower.includes(q);
+      if (searchChip === 'albums' && q) return albumLower.includes(q);
       return true;
     });
 
@@ -1696,9 +1762,9 @@ export default function App() {
     const seen = new Set(base.map((t) => t.youtubeId || t.id));
     const merged = [...base];
     remoteSearchTracks.forEach((t) => {
-      if (isTrackHidden(t, hiddenTrackIds)) return;
+      if (!t || isTrackHidden(t, hiddenTrackIds)) return;
       const k = t.youtubeId || t.id;
-      if (!seen.has(k)) {
+      if (k && !seen.has(k)) {
         seen.add(k);
         merged.push(t);
       }

@@ -26,6 +26,12 @@ public final class MelodicNativeApi {
     private static final String MOBILE_UA =
         "Mozilla/5.0 (Linux; Android 14; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36";
 
+    private static final String DESKTOP_UA =
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36";
+
+    private static volatile String cachedVisitorData = "";
+    private static volatile long visitorDataExpiresAt = 0L;
+
     private static final String[] PIPED_INVIDIOUS_HOSTS = new String[] {
         "https://api.piped.private.coffee",
         "https://pipedapi.kavin.rocks",
@@ -163,7 +169,43 @@ public final class MelodicNativeApi {
         }
     }
 
+    private static String fetchVisitorData() {
+        long now = System.currentTimeMillis();
+        if (!cachedVisitorData.isEmpty() && now < visitorDataExpiresAt) {
+            return cachedVisitorData;
+        }
+        try {
+            JSONObject clientObj = new JSONObject();
+            clientObj.put("clientName", "ANDROID_VR");
+            clientObj.put("clientVersion", "1.56.21");
+            clientObj.put("hl", "en");
+            clientObj.put("gl", "US");
+            JSONObject ctx = new JSONObject();
+            ctx.put("client", clientObj);
+            JSONObject payload = new JSONObject();
+            payload.put("context", ctx);
+            Map<String, String> hdr = new HashMap<>();
+            hdr.put("Content-Type", "application/json");
+            hdr.put("User-Agent", "com.google.android.apps.youtube.vr.oculus/1.56.21 (Linux; U; Android 12L) gzip");
+            HttpResp resp = httpPost("https://www.youtube.com/youtubei/v1/visitor_id?prettyPrint=false", payload.toString(), hdr, 1500);
+            if (resp.status >= 200 && resp.status < 300 && resp.body != null) {
+                JSONObject json = new JSONObject(resp.body);
+                JSONObject rc = json.optJSONObject("responseContext");
+                if (rc != null) {
+                    String vd = trimOrEmpty(rc.optString("visitorData", ""));
+                    if (!vd.isEmpty()) {
+                        cachedVisitorData = vd;
+                        visitorDataExpiresAt = now + 600_000L;
+                        return vd;
+                    }
+                }
+            }
+        } catch (Exception ignored) {}
+        return "";
+    }
+
     private static String resolveYtAudioUrl(String videoId, String customHost) {
+        String visitorData = fetchVisitorData();
         // 1. Try InnerTube clients directly from the device's own IP
         String[][] clients = new String[][] {
             { "ANDROID_VR", "1.56.21", "com.google.android.apps.youtube.vr.oculus/1.56.21 (Linux; U; Android 12L) gzip", "28" },
@@ -193,7 +235,10 @@ public final class MelodicNativeApi {
                 hdr.put("User-Agent", c[2]);
                 hdr.put("X-YouTube-Client-Name", c[3]);
                 hdr.put("X-YouTube-Client-Version", c[1]);
-                HttpResp resp = httpPost("https://www.youtube.com/youtubei/v1/player?prettyPrint=false", payload.toString(), hdr, 4500);
+                if (!visitorData.isEmpty()) {
+                    hdr.put("X-Goog-Visitor-Id", visitorData);
+                }
+                HttpResp resp = httpPost("https://www.youtube.com/youtubei/v1/player?prettyPrint=false", payload.toString(), hdr, 2500);
                 if (resp.status >= 200 && resp.status < 300 && resp.body != null) {
                     JSONObject data = new JSONObject(resp.body);
                     JSONObject streamingData = data.optJSONObject("streamingData");
@@ -214,7 +259,7 @@ public final class MelodicNativeApi {
             try {
                 boolean isInv = host.toLowerCase(Locale.ROOT).contains("inv");
                 String target = isInv ? (host + "/api/v1/videos/" + videoId) : (host + "/streams/" + videoId);
-                HttpResp resp = httpGet(target, null, 4000);
+                HttpResp resp = httpGet(target, null, 2000);
                 if (resp.status < 200 || resp.status >= 300 || resp.body == null) continue;
                 JSONObject data = new JSONObject(resp.body);
                 JSONArray streams = data.optJSONArray("audioStreams");
@@ -286,7 +331,7 @@ public final class MelodicNativeApi {
             } catch (Exception ignored) {}
         }
 
-        // YouTube InnerTube web search
+        // YouTube InnerTube web search with desktop User-Agent
         try {
             JSONObject client = new JSONObject();
             client.put("clientName", "WEB");
@@ -300,12 +345,33 @@ public final class MelodicNativeApi {
             payload.put("query", query);
             Map<String, String> hdr = new HashMap<>();
             hdr.put("Content-Type", "application/json");
-            HttpResp resp = httpPost("https://www.youtube.com/youtubei/v1/search?prettyPrint=false", payload.toString(), hdr, 5500);
+            hdr.put("User-Agent", DESKTOP_UA);
+            hdr.put("Accept-Language", "en-US,en;q=0.9,es;q=0.8");
+            HttpResp resp = httpPost("https://www.youtube.com/youtubei/v1/search?prettyPrint=false", payload.toString(), hdr, 4500);
             if (resp.status >= 200 && resp.status < 300 && resp.body != null) {
                 JSONObject data = new JSONObject(resp.body);
                 Set<String> seen = new HashSet<>();
                 extractYtTracksRecursive(data, "yt_live", "YouTube", 25, seen, list);
                 if (list.length() > 0) return list;
+            }
+        } catch (Exception ignored) {}
+
+        // YouTube HTML ytInitialData search fallback
+        try {
+            Map<String, String> hdr = new HashMap<>();
+            hdr.put("User-Agent", DESKTOP_UA);
+            hdr.put("Accept-Language", "en-US,en;q=0.9,es;q=0.8");
+            HttpResp resp = httpGet("https://www.youtube.com/results?search_query=" + urlEncode(query), hdr, 4500);
+            if (resp.status >= 200 && resp.status < 300 && resp.body != null) {
+                Matcher m = Pattern
+                    .compile("var\\s+ytInitialData\\s*=\\s*(\\{[\\s\\S]*?\\});\\s*</script>")
+                    .matcher(resp.body);
+                if (m.find()) {
+                    JSONObject data = new JSONObject(m.group(1));
+                    Set<String> seen = new HashSet<>();
+                    extractYtTracksRecursive(data, "yt_live", "YouTube", 25, seen, list);
+                    if (list.length() > 0) return list;
+                }
             }
         } catch (Exception ignored) {}
 
@@ -656,7 +722,14 @@ public final class MelodicNativeApi {
         if (!(node instanceof JSONObject)) return;
         JSONObject obj = (JSONObject) node;
 
-        String[] keys = new String[] { "playlistVideoRenderer", "playlistPanelVideoRenderer", "gridVideoRenderer", "videoRenderer" };
+        String[] keys = new String[] {
+            "playlistVideoRenderer",
+            "playlistPanelVideoRenderer",
+            "gridVideoRenderer",
+            "videoRenderer",
+            "videoWithContextRenderer",
+            "compactVideoRenderer",
+        };
         for (String k : keys) {
             JSONObject vr = obj.optJSONObject(k);
             if (vr != null) {
@@ -664,6 +737,10 @@ public final class MelodicNativeApi {
                 if (vid.matches("^[\\w-]{11}$") && !seen.contains(vid)) {
                     seen.add(vid);
                     String title = readRuns(vr.opt("title"));
+                    if (title.isEmpty()) title = readRuns(vr.opt("headline"));
+                    if (title.isEmpty() && vr.optJSONObject("title") != null) {
+                        title = trimOrEmpty(vr.optJSONObject("title").optString("content", ""));
+                    }
                     if (title.isEmpty()) title = "Track " + vid;
                     String artist = readRuns(vr.opt("shortBylineText"));
                     if (artist.isEmpty()) artist = readRuns(vr.opt("longBylineText"));
@@ -687,6 +764,82 @@ public final class MelodicNativeApi {
             }
         }
 
+        JSONObject lvm = obj.optJSONObject("lockupViewModel");
+        if (lvm != null) {
+            String vid = lvm.optString("contentId", "");
+            if (vid.matches("^[\\w-]{11}$") && !seen.contains(vid)) {
+                seen.add(vid);
+                String lTitle = "";
+                String lArtist = "YouTube";
+                JSONObject md = lvm.optJSONObject("metadata");
+                JSONObject lm = md != null ? md.optJSONObject("lockupMetadataViewModel") : null;
+                if (lm != null) {
+                    JSONObject titleObj = lm.optJSONObject("title");
+                    if (titleObj != null) lTitle = trimOrEmpty(titleObj.optString("content", ""));
+                    JSONObject metaInner = lm.optJSONObject("metadata");
+                    JSONObject cm = metaInner != null ? metaInner.optJSONObject("contentMetadataViewModel") : null;
+                    JSONArray rows = cm != null ? cm.optJSONArray("metadataRows") : null;
+                    if (rows != null && rows.length() > 0 && rows.optJSONObject(0) != null) {
+                        JSONArray parts = rows.optJSONObject(0).optJSONArray("metadataParts");
+                        if (parts != null && parts.length() > 0 && parts.optJSONObject(0) != null) {
+                            JSONObject textObj = parts.optJSONObject(0).optJSONObject("text");
+                            if (textObj != null) {
+                                String candidate = trimOrEmpty(textObj.optString("content", ""));
+                                if (!candidate.isEmpty()) lArtist = candidate;
+                            }
+                        }
+                    }
+                }
+                if (lTitle.isEmpty()) lTitle = "Track " + vid;
+                JSONObject tr = new JSONObject();
+                tr.put("id", idPrefix + "_" + vid);
+                tr.put("title", lTitle);
+                tr.put("artist", lArtist);
+                tr.put("album", fallbackAlbum);
+                tr.put("platform", "youtube");
+                tr.put("youtubeId", vid);
+                tr.put("src", vid);
+                tr.put("cover", "https://i.ytimg.com/vi/" + vid + "/maxresdefault.jpg");
+                tr.put("duration", 0);
+                out.put(tr);
+            }
+        }
+
+        JSONObject mr = obj.optJSONObject("musicResponsiveListItemRenderer");
+        if (mr != null) {
+            JSONObject pid = mr.optJSONObject("playlistItemData");
+            String vid = pid != null ? pid.optString("videoId", "") : "";
+            if (vid.matches("^[\\w-]{11}$") && !seen.contains(vid)) {
+                seen.add(vid);
+                JSONArray flexCols = mr.optJSONArray("flexColumns");
+                String mTitle = "";
+                String mArtist = "YouTube Music";
+                if (flexCols != null && flexCols.length() > 0 && flexCols.optJSONObject(0) != null) {
+                    JSONObject f0 = flexCols.optJSONObject(0).optJSONObject("musicResponsiveListItemFlexColumnRenderer");
+                    if (f0 != null) mTitle = readRuns(f0.opt("text"));
+                }
+                if (flexCols != null && flexCols.length() > 1 && flexCols.optJSONObject(1) != null) {
+                    JSONObject f1 = flexCols.optJSONObject(1).optJSONObject("musicResponsiveListItemFlexColumnRenderer");
+                    if (f1 != null) {
+                        String aRaw = readRuns(f1.opt("text"));
+                        if (!aRaw.isEmpty()) mArtist = aRaw.split("•")[0].trim();
+                    }
+                }
+                if (mTitle.isEmpty()) mTitle = "Track " + vid;
+                JSONObject tr = new JSONObject();
+                tr.put("id", idPrefix + "_" + vid);
+                tr.put("title", mTitle);
+                tr.put("artist", mArtist.isEmpty() ? "YouTube Music" : mArtist);
+                tr.put("album", fallbackAlbum);
+                tr.put("platform", "youtube");
+                tr.put("youtubeId", vid);
+                tr.put("src", vid);
+                tr.put("cover", "https://i.ytimg.com/vi/" + vid + "/maxresdefault.jpg");
+                tr.put("duration", 0);
+                out.put(tr);
+            }
+        }
+
         Iterator<String> it = obj.keys();
         while (it.hasNext() && out.length() < maxItems) {
             String key = it.next();
@@ -694,7 +847,11 @@ public final class MelodicNativeApi {
                 "playlistVideoRenderer".equals(key) ||
                 "playlistPanelVideoRenderer".equals(key) ||
                 "gridVideoRenderer".equals(key) ||
-                "videoRenderer".equals(key)
+                "videoRenderer".equals(key) ||
+                "videoWithContextRenderer".equals(key) ||
+                "compactVideoRenderer".equals(key) ||
+                "lockupViewModel".equals(key) ||
+                "musicResponsiveListItemRenderer".equals(key)
             ) continue;
             extractYtTracksRecursive(obj.opt(key), idPrefix, fallbackAlbum, maxItems, seen, out);
         }

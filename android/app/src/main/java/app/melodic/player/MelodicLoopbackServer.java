@@ -269,6 +269,12 @@ public class MelodicLoopbackServer {
             extra.put("Accept-Ranges", "bytes");
             writeHeaders(out, 200, "OK", mimeType, totalLen > 0 ? totalLen : -1, extra);
             if (!headOnly) {
+                long baseOffset = closeableAfd.getStartOffset();
+                if (baseOffset > 0) {
+                    try {
+                        fis.getChannel().position(baseOffset);
+                    } catch (Exception ignored) {}
+                }
                 copyBounded(fis, out, totalLen > 0 ? totalLen : Long.MAX_VALUE);
             }
             out.flush();

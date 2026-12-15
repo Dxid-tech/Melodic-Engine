@@ -212,10 +212,7 @@ public class MelodicAudioPlugin extends Plugin {
                         MediaStore.Audio.Media.DATA
                     };
 
-                String selection =
-                    "(" + MediaStore.Audio.Media.IS_MUSIC + " != 0 OR " +
-                    MediaStore.Audio.Media.MIME_TYPE + " LIKE 'audio/%') AND " +
-                    MediaStore.Audio.Media.SIZE + " > 0";
+                String selection = MediaStore.Audio.Media.SIZE + " > 0";
 
                 String sortOrder = MediaStore.Audio.Media.DATE_ADDED + " DESC";
 
@@ -233,6 +230,7 @@ public class MelodicAudioPlugin extends Plugin {
                         int yearCol = cursor.getColumnIndex(MediaStore.Audio.Media.YEAR);
                         int relCol = hasRelativePath ? cursor.getColumnIndex(MediaStore.Audio.Media.RELATIVE_PATH) : -1;
                         int dataCol = cursor.getColumnIndex(MediaStore.Audio.Media.DATA);
+                        int isMusicCol = cursor.getColumnIndex(MediaStore.Audio.Media.IS_MUSIC);
 
                         while (cursor.moveToNext()) {
                             long id = cursor.getLong(idCol);
@@ -240,8 +238,14 @@ public class MelodicAudioPlugin extends Plugin {
                             long size = sizeCol >= 0 ? cursor.getLong(sizeCol) : 0L;
                             String fileName = nameCol >= 0 ? safeStr(cursor.getString(nameCol)) : "";
                             String mime = mimeCol >= 0 ? safeStr(cursor.getString(mimeCol)) : "audio/*";
+                            int isMusic = isMusicCol >= 0 ? cursor.getInt(isMusicCol) : 1;
 
-                            // Skip short UI/notification sounds < 4s unless filename clearly looks like music
+                            String lowerName = fileName.toLowerCase(java.util.Locale.ROOT);
+                            boolean hasAudioExt = lowerName.matches(".*\\.(mp3|flac|m4a|aac|ogg|opus|wav|wma|webm|alac|aiff|3gp|amr)$");
+                            boolean hasAudioMime = mime.toLowerCase(java.util.Locale.ROOT).startsWith("audio/") || "application/ogg".equalsIgnoreCase(mime);
+                            if (isMusic == 0 && !hasAudioExt && !hasAudioMime) continue;
+
+                            // Skip short UI/notification sounds < 4s unless filesize clearly looks like music
                             if (durMs > 0 && durMs < 4000 && size < 200000) continue;
 
                             String title = titleCol >= 0 ? safeStr(cursor.getString(titleCol)) : "";

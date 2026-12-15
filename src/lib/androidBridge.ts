@@ -174,6 +174,19 @@ export function resolveBackendUrl(path: string): string {
   return `${getAndroidApiOrigin()}${path}`;
 }
 
+export function hasConfiguredRemoteApiOrigin(): boolean {
+  if (hasCustomAndroidApiOrigin()) return true;
+  try {
+    const envOrigin =
+      typeof import.meta !== 'undefined' && import.meta.env?.VITE_API_ORIGIN
+        ? normalizeOriginUrl(String(import.meta.env.VITE_API_ORIGIN))
+        : '';
+    return Boolean(envOrigin && envOrigin !== DEFAULT_APK_API_ORIGIN);
+  } catch {
+    return false;
+  }
+}
+
 export async function resolveProxyAudioUrl(rawAudioUrl: string): Promise<string> {
   if (!isAndroidApkRuntime()) {
     return `/api/audio-proxy?url=${encodeURIComponent(rawAudioUrl)}`;
@@ -328,6 +341,9 @@ async function callNativeApiFallback(
   init?: RequestInit
 ): Promise<Response | null> {
   try {
+    if (init?.signal?.aborted) {
+      throw new DOMException('Aborted', 'AbortError');
+    }
     const method = (init?.method || 'GET').toUpperCase();
     const headers = normalizeHeadersRecord(init?.headers);
     const body = typeof init?.body === 'string' ? init.body : '';
@@ -337,11 +353,17 @@ async function callNativeApiFallback(
       headers,
       body,
     });
+    if (init?.signal?.aborted) {
+      throw new DOMException('Aborted', 'AbortError');
+    }
     return new Response(res.body || '{}', {
       status: res.status || 200,
       headers: { 'Content-Type': 'application/json' },
     });
-  } catch {
+  } catch (err) {
+    if ((err as { name?: string })?.name === 'AbortError') {
+      throw err;
+    }
     return null;
   }
 }
@@ -383,19 +405,21 @@ export function initAndroidBridge(): void {
       return nativeFetch(input, init);
     }
 
-    // Never route binary streaming proxy through JSON apiRequest
+    // Route binary streaming proxy through the local Android loopback server
     if (apiPath.startsWith('/api/audio-proxy')) {
+      const localOrigin = cachedLoopbackOrigin || (await ensureLocalProxyOrigin());
+      if (localOrigin && apiPath.startsWith('/api/audio-proxy?')) {
+        return nativeFetch(`${localOrigin}/proxy?${apiPath.slice('/api/audio-proxy?'.length)}`, init);
+      }
       return nativeFetch(resolveBackendUrl(apiPath), init);
     }
 
-    const useCustomServer = hasCustomAndroidApiOrigin();
-    const shouldTryRemote = useCustomServer || Date.now() >= remoteApiBackoffUntil;
-
-    if (shouldTryRemote) {
+    // Only attempt remote server when the user explicitly configured a custom backend URL
+    const useConfiguredRemote = hasConfiguredRemoteApiOrigin();
+    if (useConfiguredRemote && Date.now() >= remoteApiBackoffUntil) {
       const targetUrl = `${getAndroidApiOrigin()}${apiPath}`;
-      const timeoutMs = useCustomServer ? 4500 : 1800;
       const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
-      const timer = controller ? window.setTimeout(() => controller.abort(), timeoutMs) : null;
+      const timer = controller ? window.setTimeout(() => controller.abort(), 4500) : null;
       try {
         const mergedSignal = init?.signal || controller?.signal;
         const remoteResp = await nativeFetch(targetUrl, {
@@ -406,16 +430,12 @@ export function initAndroidBridge(): void {
         if (remoteResp.ok && contentType.toLowerCase().includes('application/json')) {
           return remoteResp;
         }
-        if (!useCustomServer) {
-          remoteApiBackoffUntil = Date.now() + 60_000;
-        }
+        remoteApiBackoffUntil = Date.now() + 30_000;
       } catch {
         if (init?.signal?.aborted) {
           throw new DOMException('Aborted', 'AbortError');
         }
-        if (!useCustomServer) {
-          remoteApiBackoffUntil = Date.now() + 60_000;
-        }
+        remoteApiBackoffUntil = Date.now() + 30_000;
       } finally {
         if (timer) window.clearTimeout(timer);
       }
@@ -424,6 +444,9 @@ export function initAndroidBridge(): void {
     const nativeResp = await callNativeApiFallback(apiPath, init);
     if (nativeResp) return nativeResp;
 
-    return nativeFetch(resolveBackendUrl(apiPath), init);
+    return new Response(JSON.stringify({ tracks: [], url: null, cover: null }), {
+      status: 200,
+      headers: { 'Content-Type': 'application/json' },
+    });
   };
 }
