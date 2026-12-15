@@ -6,7 +6,10 @@ export interface ExtractedAudioMetadata {
   genre?: string;
   coverDataUrl?: string;
   codec?: string;
+  duration?: number;
 }
+
+export type TagEncodingOption = 'UTF-8' | 'ISO-8859-1' | 'Windows-1252';
 
 function bytesToBase64(bytes: Uint8Array): string {
   let binary = '';
@@ -129,13 +132,22 @@ async function bytesToOptimizedCoverDataUrl(imgBytes: Uint8Array, rawMime = 'ima
   return `data:${mime};base64,${bytesToBase64(imgBytes)}`;
 }
 
-function decodeId3Text(bytes: Uint8Array): string {
+function decodeSingleByteText(payload: Uint8Array, tagEncoding: TagEncodingOption = 'UTF-8'): string {
+  const charset = tagEncoding === 'Windows-1252' ? 'windows-1252' : 'iso-8859-1';
+  try {
+    return new TextDecoder(charset).decode(payload).replace(/\0+/g, '').trim();
+  } catch {
+    return new TextDecoder('iso-8859-1').decode(payload).replace(/\0+/g, '').trim();
+  }
+}
+
+function decodeId3Text(bytes: Uint8Array, tagEncoding: TagEncodingOption = 'UTF-8'): string {
   if (!bytes.length) return '';
   const enc = bytes[0];
   const payload = bytes.subarray(1);
   try {
     if (enc === 0) {
-      return new TextDecoder('iso-8859-1').decode(payload).replace(/\0+/g, '').trim();
+      return decodeSingleByteText(payload, tagEncoding);
     }
     if (enc === 1) {
       const hasBomLE = payload.length >= 2 && payload[0] === 0xff && payload[1] === 0xfe;
@@ -164,7 +176,10 @@ function isLikelyFrameId(bytes: Uint8Array, pos: number, len: number): boolean {
   return true;
 }
 
-async function parseId3v2(rawBytes: Uint8Array): Promise<ExtractedAudioMetadata> {
+async function parseId3v2(
+  rawBytes: Uint8Array,
+  tagEncoding: TagEncodingOption = 'UTF-8'
+): Promise<ExtractedAudioMetadata> {
   const out: ExtractedAudioMetadata = {};
   if (rawBytes.length < 10) return out;
   if (rawBytes[0] !== 0x49 || rawBytes[1] !== 0x44 || rawBytes[2] !== 0x33) return out;
@@ -265,14 +280,14 @@ async function parseId3v2(rawBytes: Uint8Array): Promise<ExtractedAudioMetadata>
         frameData = frameData.subarray(4);
       }
 
-      if (frameId === 'TIT2' || frameId === 'TT2') out.title = decodeId3Text(frameData) || out.title;
-      else if (frameId === 'TPE1' || frameId === 'TP1') out.artist = decodeId3Text(frameData) || out.artist;
-      else if (frameId === 'TPE2' || frameId === 'TP2') albumArtist = decodeId3Text(frameData) || albumArtist;
-      else if (frameId === 'TALB' || frameId === 'TAL') out.album = decodeId3Text(frameData) || out.album;
+      if (frameId === 'TIT2' || frameId === 'TT2') out.title = decodeId3Text(frameData, tagEncoding) || out.title;
+      else if (frameId === 'TPE1' || frameId === 'TP1') out.artist = decodeId3Text(frameData, tagEncoding) || out.artist;
+      else if (frameId === 'TPE2' || frameId === 'TP2') albumArtist = decodeId3Text(frameData, tagEncoding) || albumArtist;
+      else if (frameId === 'TALB' || frameId === 'TAL') out.album = decodeId3Text(frameData, tagEncoding) || out.album;
       else if (frameId === 'TYER' || frameId === 'TDRC' || frameId === 'TYE') {
-        out.year = decodeId3Text(frameData).slice(0, 4) || out.year;
+        out.year = decodeId3Text(frameData, tagEncoding).slice(0, 4) || out.year;
       } else if (frameId === 'TCON' || frameId === 'TCO') {
-        out.genre = decodeId3Text(frameData) || out.genre;
+        out.genre = decodeId3Text(frameData, tagEncoding) || out.genre;
       } else if (frameId === 'APIC' || frameId === 'PIC') {
         const enc = frameData[0];
         let p = 1;
@@ -364,12 +379,24 @@ async function parseId3v2(rawBytes: Uint8Array): Promise<ExtractedAudioMetadata>
   return out;
 }
 
-function parseId3v1(bytes: Uint8Array): Partial<ExtractedAudioMetadata> {
+function parseId3v1(
+  bytes: Uint8Array,
+  tagEncoding: TagEncodingOption = 'UTF-8'
+): Partial<ExtractedAudioMetadata> {
   if (bytes.length < 128) return {};
   const offset = bytes.length - 128;
   if (bytes[offset] !== 0x54 || bytes[offset + 1] !== 0x41 || bytes[offset + 2] !== 0x47) return {};
-  const dec = (start: number, len: number) =>
-    new TextDecoder('iso-8859-1').decode(bytes.subarray(offset + start, offset + start + len)).replace(/\0+/g, '').trim();
+  const charset = tagEncoding === 'Windows-1252' ? 'windows-1252' : tagEncoding === 'ISO-8859-1' ? 'iso-8859-1' : 'utf-8';
+  const dec = (start: number, len: number) => {
+    const slice = bytes.subarray(offset + start, offset + start + len);
+    try {
+      const text = new TextDecoder(charset).decode(slice).replace(/\0+/g, '').trim();
+      if (text && !text.includes('\ufffd')) return text;
+    } catch {
+      // Fallback below
+    }
+    return new TextDecoder('windows-1252').decode(slice).replace(/\0+/g, '').trim();
+  };
   return {
     title: dec(3, 30) || undefined,
     artist: dec(33, 30) || undefined,
@@ -617,7 +644,11 @@ async function parseMp4FromFile(file: File, initialBytes: Uint8Array): Promise<E
   return fromHead;
 }
 
-function detectMp3FrameInfo(bytes: Uint8Array, startOffset = 0): string {
+function detectMp3FrameInfo(
+  bytes: Uint8Array,
+  startOffset = 0,
+  fileSize = 0
+): { codec: string; duration?: number } {
   const bitratesMpeg1L3 = [0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320, 0];
   const bitratesMpeg2L3 = [0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160, 0];
   const ratesMpeg1 = [44100, 48000, 32000];
@@ -638,37 +669,69 @@ function detectMp3FrameInfo(bytes: Uint8Array, startOffset = 0): string {
       const parts = ['MP3'];
       if (kbps) parts.push(`${kbps} kbps`);
       if (sr) parts.push(`${(sr / 1000).toFixed(sr % 1000 === 0 ? 0 : 1)} kHz`);
-      return parts.join(' · ');
+
+      let duration: number | undefined;
+      // Check Xing / Info VBR header inside first frame
+      const channelMode = (bytes[i + 3] >> 6) & 0x03;
+      const xingOffset =
+        i + 4 + (versionId === 3 ? (channelMode === 3 ? 17 : 32) : channelMode === 3 ? 9 : 17);
+      if (xingOffset + 12 <= bytes.length) {
+        const tag = String.fromCharCode(
+          bytes[xingOffset],
+          bytes[xingOffset + 1],
+          bytes[xingOffset + 2],
+          bytes[xingOffset + 3]
+        );
+        if ((tag === 'Xing' || tag === 'Info') && (bytes[xingOffset + 7] & 0x01) !== 0) {
+          const dv = new DataView(bytes.buffer, bytes.byteOffset + xingOffset + 8, 4);
+          const frames = dv.getUint32(0);
+          const samplesPerFrame = versionId === 3 ? 1152 : 576;
+          if (frames > 0 && sr > 0) {
+            duration = Math.round((frames * samplesPerFrame) / sr);
+          }
+        }
+      }
+      if (!duration && kbps > 0 && fileSize > startOffset) {
+        duration = Math.max(1, Math.round(((fileSize - startOffset) * 8) / (kbps * 1000)));
+      }
+      return { codec: parts.join(' · '), duration };
     }
   }
-  return 'MP3';
+  return { codec: 'MP3' };
 }
 
-function detectFlacStreamInfo(bytes: Uint8Array): string {
-  if (bytes.length < 26) return 'FLAC';
+function detectFlacStreamInfo(bytes: Uint8Array): { codec: string; duration?: number } {
+  if (bytes.length < 26) return { codec: 'FLAC' };
   const blockType = bytes[4] & 0x7f;
-  if (blockType !== 0) return 'FLAC';
+  if (blockType !== 0) return { codec: 'FLAC' };
   const sr = (bytes[18] << 12) | (bytes[19] << 4) | (bytes[20] >> 4);
   const bps = (((bytes[20] & 0x01) << 4) | (bytes[21] >> 4)) + 1;
+  const totalSamplesHi = bytes[21] & 0x0f;
+  const totalSamplesLo =
+    ((bytes[22] << 24) | (bytes[23] << 16) | (bytes[24] << 8) | bytes[25]) >>> 0;
+  const totalSamples = totalSamplesHi * 2 ** 32 + totalSamplesLo;
+  const duration = sr > 0 && totalSamples > 0 ? Math.round(totalSamples / sr) : undefined;
   const parts = ['FLAC'];
   if (bps >= 8 && bps <= 32) parts.push(`${bps}-bit`);
   if (sr >= 8000) parts.push(`${(sr / 1000).toFixed(sr % 1000 === 0 ? 0 : 1)} kHz`);
-  return parts.join(' · ');
+  return { codec: parts.join(' · '), duration };
 }
 
-function detectWavInfo(bytes: Uint8Array): string {
-  if (bytes.length < 36) return 'WAV';
+function detectWavInfo(bytes: Uint8Array, fileSize = 0): { codec: string; duration?: number } {
+  if (bytes.length < 36) return { codec: 'WAV' };
   const fmtPos = 12;
   if (String.fromCharCode(bytes[fmtPos], bytes[fmtPos + 1], bytes[fmtPos + 2], bytes[fmtPos + 3]) !== 'fmt ') {
-    return 'PCM · WAV';
+    return { codec: 'PCM · WAV' };
   }
   const view = new DataView(bytes.buffer, bytes.byteOffset + fmtPos, 24);
   const sr = view.getUint32(12, true);
+  const byteRate = view.getUint32(16, true);
   const bps = view.getUint16(22, true);
   const parts = ['PCM WAV'];
   if (bps >= 8 && bps <= 32) parts.push(`${bps}-bit`);
   if (sr >= 8000) parts.push(`${(sr / 1000).toFixed(sr % 1000 === 0 ? 0 : 1)} kHz`);
-  return parts.join(' · ');
+  const duration = byteRate > 0 && fileSize > 44 ? Math.round((fileSize - 44) / byteRate) : undefined;
+  return { codec: parts.join(' · '), duration };
 }
 
 function detectOggCodec(bytes: Uint8Array): string {
@@ -702,6 +765,27 @@ function fallbackCodecFromFile(file: File): string | undefined {
   return ext || undefined;
 }
 
+export async function probeAudioDuration(file: Blob): Promise<number> {
+  if (typeof document === 'undefined') return 0;
+  return new Promise<number>((resolve) => {
+    const url = URL.createObjectURL(file);
+    const el = document.createElement('audio');
+    el.preload = 'metadata';
+    const done = (dur: number) => {
+      window.clearTimeout(timer);
+      el.onloadedmetadata = null;
+      el.onerror = null;
+      el.src = '';
+      URL.revokeObjectURL(url);
+      resolve(Number.isFinite(dur) && dur > 0 ? Math.round(dur) : 0);
+    };
+    const timer = window.setTimeout(() => done(0), 2200);
+    el.onloadedmetadata = () => done(el.duration || 0);
+    el.onerror = () => done(0);
+    el.src = url;
+  });
+}
+
 export function parseTrackFromFilename(baseName: string): { artist?: string; title: string } {
   let clean = String(baseName || '').replace(/_/g, ' ').replace(/\s+/g, ' ').trim();
   // Remove leading track numbers like "01. ", "01 - ", "[01] "
@@ -715,7 +799,11 @@ export function parseTrackFromFilename(baseName: string): { artist?: string; tit
   return { title: clean || baseName };
 }
 
-export async function extractAudioMetadata(file: File): Promise<ExtractedAudioMetadata> {
+export async function extractAudioMetadata(
+  file: File,
+  options?: { encoding?: TagEncodingOption; probeDurationFallback?: boolean }
+): Promise<ExtractedAudioMetadata> {
+  const encoding: TagEncodingOption = options?.encoding || 'UTF-8';
   try {
     const initialSize = Math.min(file.size, 2 * 1024 * 1024);
     const buf = await file.slice(0, initialSize).arrayBuffer();
@@ -735,41 +823,58 @@ export async function extractAudioMetadata(file: File): Promise<ExtractedAudioMe
         const fullBuf = await file.slice(0, fullRead).arrayBuffer();
         bytes = new Uint8Array(fullBuf);
       }
-      const meta = await parseId3v2(bytes);
+      const meta = await parseId3v2(bytes, encoding);
       if ((!meta.title || !meta.artist || !meta.album) && file.size >= 128) {
         const tailBuf = await file.slice(file.size - 128, file.size).arrayBuffer();
-        const v1 = parseId3v1(new Uint8Array(tailBuf));
+        const v1 = parseId3v1(new Uint8Array(tailBuf), encoding);
         meta.title = meta.title || v1.title;
         meta.artist = meta.artist || v1.artist;
         meta.album = meta.album || v1.album;
         meta.year = meta.year || v1.year;
       }
-      meta.codec = detectMp3FrameInfo(bytes, Math.min(bytes.length, id3End));
+      const mp3Info = detectMp3FrameInfo(bytes, Math.min(bytes.length, id3End), file.size);
+      meta.codec = mp3Info.codec;
+      meta.duration = mp3Info.duration;
+      if (!meta.duration && options?.probeDurationFallback) {
+        meta.duration = await probeAudioDuration(file);
+      }
       return meta;
     }
 
     if (bytes[0] === 0xff && (bytes[1] & 0xe0) === 0xe0) {
-      const meta: ExtractedAudioMetadata = { codec: detectMp3FrameInfo(bytes, 0) };
+      const mp3Info = detectMp3FrameInfo(bytes, 0, file.size);
+      const meta: ExtractedAudioMetadata = { codec: mp3Info.codec, duration: mp3Info.duration };
       if (file.size >= 128) {
         const tailBuf = await file.slice(file.size - 128, file.size).arrayBuffer();
-        const v1 = parseId3v1(new Uint8Array(tailBuf));
+        const v1 = parseId3v1(new Uint8Array(tailBuf), encoding);
         meta.title = v1.title;
         meta.artist = v1.artist;
         meta.album = v1.album;
         meta.year = v1.year;
+      }
+      if (!meta.duration && options?.probeDurationFallback) {
+        meta.duration = await probeAudioDuration(file);
       }
       return meta;
     }
 
     if (bytes[0] === 0x66 && bytes[1] === 0x4c && bytes[2] === 0x61 && bytes[3] === 0x43) {
       const meta = await parseFlac(bytes);
-      meta.codec = detectFlacStreamInfo(bytes);
+      const flacInfo = detectFlacStreamInfo(bytes);
+      meta.codec = flacInfo.codec;
+      meta.duration = flacInfo.duration;
+      if (!meta.duration && options?.probeDurationFallback) {
+        meta.duration = await probeAudioDuration(file);
+      }
       return meta;
     }
 
     if (bytes[4] === 0x66 && bytes[5] === 0x74 && bytes[6] === 0x79 && bytes[7] === 0x70) {
       const meta = await parseMp4FromFile(file, bytes);
       meta.codec = detectMp4Codec(bytes);
+      if (options?.probeDurationFallback) {
+        meta.duration = await probeAudioDuration(file);
+      }
       return meta;
     }
 
@@ -781,18 +886,27 @@ export async function extractAudioMetadata(file: File): Promise<ExtractedAudioMe
       bytes[8] === 0x57 &&
       bytes[9] === 0x41
     ) {
-      return { codec: detectWavInfo(bytes) };
+      const wavInfo = detectWavInfo(bytes, file.size);
+      return {
+        codec: wavInfo.codec,
+        duration: wavInfo.duration || (options?.probeDurationFallback ? await probeAudioDuration(file) : undefined),
+      };
     }
 
     if (bytes[0] === 0x4f && bytes[1] === 0x67 && bytes[2] === 0x67 && bytes[3] === 0x53) {
       const meta = await parseOgg(bytes);
       meta.codec = detectOggCodec(bytes);
+      if (options?.probeDurationFallback) {
+        meta.duration = await probeAudioDuration(file);
+      }
       return meta;
     }
 
-    return { codec: fallbackCodecFromFile(file) };
+    const dur = options?.probeDurationFallback ? await probeAudioDuration(file) : undefined;
+    return { codec: fallbackCodecFromFile(file), duration: dur };
   } catch {
-    return { codec: fallbackCodecFromFile(file) };
+    const dur = options?.probeDurationFallback ? await probeAudioDuration(file).catch(() => 0) : undefined;
+    return { codec: fallbackCodecFromFile(file), duration: dur };
   }
 }
 

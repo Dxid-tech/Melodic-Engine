@@ -1,5 +1,7 @@
 import type { EqPresetId } from '../types';
 import { extractYouTubeId } from './importers';
+import { isPersistentLocalUri, resolveLocalAudioBlobUrl } from './storage';
+import { resolveBackendUrl } from './androidBridge';
 
 declare global {
   interface Window {
@@ -44,18 +46,98 @@ interface YTPlayerInstance {
   destroy?: () => void;
 }
 
-export const EQ_FREQUENCIES = [60, 230, 910, 3600, 14000] as const;
+export const EQ_FREQUENCIES = [
+  20, 25, 31.5, 40, 50, 63, 80, 100,
+  125, 160, 200, 250, 315, 400, 500, 630,
+  800, 1000, 1250, 1600, 2000, 2500, 3150, 4000,
+  5000, 6300, 8000, 10000, 12500, 16000, 18000, 20000,
+] as const;
+
+export function formatEqFreqLabel(freq: number): string {
+  if (freq >= 1000) {
+    return `${Number((freq / 1000).toFixed(2))}k`;
+  }
+  return String(freq);
+}
 
 export const EQ_PRESETS: Record<EqPresetId, number[]> = {
-  flat: [0, 0, 0, 0, 0],
-  bass: [6, 4, 1, 0, -2],
-  pop: [-1, 2, 4, 2, -1],
-  rock: [5, 3, -1, 3, 5],
-  electronic: [5, 3, 0, 2, 4],
-  vocal: [-2, 0, 5, 3, 0],
-  jazz: [3, 2, 0, 2, 3],
-  custom: [0, 0, 0, 0, 0],
+  flat: [
+    0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0,
+  ],
+  bass: [
+    6.5, 6.5, 6, 5.5, 5, 4.5, 4, 3.5,
+    2.5, 1.5, 1, 0.5, 0, -0.5, -1, -1,
+    -0.5, 0, 0, 0, 0, 0, 0, -0.5,
+    -0.5, -1, -1, -1.5, -1.5, -2, -2, -2,
+  ],
+  pop: [
+    -1.5, -1, -0.5, 0, 0.5, 1.5, 2, 2.5,
+    2, 1.5, 0.5, 0, 0, 0.5, 1.5, 2.5,
+    3, 3.5, 4, 3.5, 3, 2.5, 2, 1.5,
+    1.5, 2, 2, 1.5, 1, 0, -0.5, -1,
+  ],
+  rock: [
+    4.5, 5, 5, 4.5, 4, 3.5, 3, 2.5,
+    1.5, 0.5, 0, -0.5, -1.5, -1.5, -1.5, -1,
+    -0.5, 0, 0.5, 1.5, 2.5, 3, 3.5, 4,
+    4.5, 4.5, 4, 3.5, 3, 2.5, 2, 1.5,
+  ],
+  electronic: [
+    6, 6.5, 6.5, 6, 5, 4, 3, 2,
+    1, 0, -0.5, -1, -1, -1, -0.5, 0,
+    0, 0.5, 1, 1.5, 2, 2.5, 3, 3.5,
+    4, 4.5, 4.5, 4, 3.5, 3, 2.5, 2,
+  ],
+  vocal: [
+    -3.5, -3, -2.5, -2, -1.5, -1, -0.5, 0,
+    0.5, 1, 1.5, 2, 2.5, 3, 3.5, 4,
+    4.5, 5, 5.5, 5, 4.5, 3.5, 2.5, 1.5,
+    0.5, -0.5, -1, -1, -0.5, 0, 0, -0.5,
+  ],
+  jazz: [
+    2, 2.5, 3, 3, 2.5, 2.5, 2, 2,
+    1.5, 1, 0.5, 0.5, 0.5, 1, 1.5, 1.5,
+    1, 0.5, 0.5, 1, 1.5, 2, 2.5, 3,
+    3, 3, 2.5, 2, 1.5, 1, 0.5, 0.5,
+  ],
+  custom: [
+    0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0,
+  ],
 };
+
+function normalizeEqGains(raw: unknown, fallbackPreset: EqPresetId): number[] {
+  const len = EQ_FREQUENCIES.length;
+  if (Array.isArray(raw) && raw.length === len) {
+    return raw.map((v) => {
+      const n = Number(v);
+      return Number.isFinite(n) ? Math.max(-12, Math.min(12, Math.round(n * 2) / 2)) : 0;
+    });
+  }
+  if (Array.isArray(raw) && raw.length === 5) {
+    const oldFreqs = [60, 230, 910, 3600, 14000].map((f) => Math.log10(f));
+    const oldVals = raw.map((v) => (Number.isFinite(Number(v)) ? Math.max(-12, Math.min(12, Number(v))) : 0));
+    return EQ_FREQUENCIES.map((freq) => {
+      const lf = Math.log10(freq);
+      if (lf <= oldFreqs[0]) return Math.round(oldVals[0] * 2) / 2;
+      if (lf >= oldFreqs[oldFreqs.length - 1]) return Math.round(oldVals[oldVals.length - 1] * 2) / 2;
+      for (let i = 0; i < oldFreqs.length - 1; i++) {
+        if (lf >= oldFreqs[i] && lf <= oldFreqs[i + 1]) {
+          const t = (lf - oldFreqs[i]) / (oldFreqs[i + 1] - oldFreqs[i]);
+          const val = oldVals[i] + (oldVals[i + 1] - oldVals[i]) * t;
+          return Math.round(val * 2) / 2;
+        }
+      }
+      return 0;
+    });
+  }
+  return [...EQ_PRESETS[fallbackPreset]];
+}
 
 function codecFromMimeOrUrl(mime?: string, src?: string): string {
   const m = String(mime || '').toLowerCase();
@@ -90,9 +172,18 @@ class MelodicAudioEngine {
   private sourceNode: MediaElementAudioSourceNode | null = null;
   private preampNode: GainNode | null = null;
   private filters: BiquadFilterNode[] = [];
+  private splitterNode: ChannelSplitterNode | null = null;
+  private mergerNode: ChannelMergerNode | null = null;
+  private soxFilterNode: BiquadFilterNode | null = null;
+  private limiterNode: DynamicsCompressorNode | null = null;
   private analyser: AnalyserNode | null = null;
   private freqBuffer: Uint8Array | null = null;
   private webAudioFailed = false;
+  private monoPlayback = false;
+  private stereoSwap = false;
+  private soxCutoffRatio = 57;
+  private preferredDriver: 'webaudio' | 'html5' | 'direct' = 'webaudio';
+  private focusDucked = false;
 
   private ytPlayer: YTPlayerInstance | null = null;
   private ytReady = false;
@@ -107,6 +198,7 @@ class MelodicAudioEngine {
   private volume = 0.9;
   private mediaSessionEnabled = true;
   private activeLoadSeq = 0;
+  private localRecoverySeq = -1;
   private fallbackYtIdOnStreamError: string | null = null;
   private remoteContentLength = 0;
 
@@ -116,6 +208,7 @@ class MelodicAudioEngine {
   public onNextTrackAction?: () => void;
   public onPrevTrackAction?: () => void;
   public onError?: (msg: string) => void;
+  public onLocalRecoveryNeeded?: (failedSrc: string) => Promise<string | null>;
   public onYtError?: (videoId: string, code: number) => void;
   public onYtModeChange?: (ytActive: boolean) => void;
   public onYtAutoplayBlocked?: (blocked: boolean) => void;
@@ -138,10 +231,9 @@ class MelodicAudioEngine {
     this.preampDb = parseFloat(localStorage.getItem('melodic_eq_preamp') || '0') || 0;
     try {
       const savedGains = JSON.parse(localStorage.getItem('melodic_eq_gains') || 'null');
-      this.customGains =
-        Array.isArray(savedGains) && savedGains.length === 5 ? savedGains : [...EQ_PRESETS[this.currentPreset]];
+      this.customGains = normalizeEqGains(savedGains, this.currentPreset);
     } catch {
-      this.customGains = [0, 0, 0, 0, 0];
+      this.customGains = [...EQ_PRESETS[this.currentPreset]];
     }
 
     this.bindHtmlAudioEvents();
@@ -260,10 +352,27 @@ class MelodicAudioEngine {
         return;
       }
 
+      if (el.src.startsWith('blob:') && this.localRecoverySeq !== this.activeLoadSeq && this.onLocalRecoveryNeeded) {
+        const seqAtErr = this.activeLoadSeq;
+        this.localRecoverySeq = seqAtErr;
+        const failedSrc = el.src;
+        void this.onLocalRecoveryNeeded(failedSrc).then((recoveredUrl) => {
+          if (seqAtErr !== this.activeLoadSeq) return;
+          if (recoveredUrl) {
+            this.playDirectAudioUrl(recoveredUrl, this.currentCodec || undefined, undefined, seqAtErr);
+          } else {
+            this.isPlaying = false;
+            this.onPlayStateChange?.(false);
+            this.onError?.('Archivo local expirado o inaccesible; usa Recuperar en Biblioteca');
+          }
+        });
+        return;
+      }
+
       this.isPlaying = false;
       this.onPlayStateChange?.(false);
       if (el.src.startsWith('blob:')) {
-        this.onError?.('Archivo local expirado; vuelve a importarlo');
+        this.onError?.('Archivo local expirado; usa Recuperar en Biblioteca');
       } else {
         this.onError?.('Audio stream could not be loaded');
       }
@@ -317,12 +426,28 @@ class MelodicAudioEngine {
 
       this.filters = EQ_FREQUENCIES.map((freq, idx) => {
         const f = this.audioCtx!.createBiquadFilter();
+        const isEdge = idx === 0 || idx === EQ_FREQUENCIES.length - 1;
         f.type = idx === 0 ? 'lowshelf' : idx === EQ_FREQUENCIES.length - 1 ? 'highshelf' : 'peaking';
         f.frequency.value = freq;
-        f.Q.value = 1.1;
+        // 1/3-octave constant-Q (~4.318) prevents adjacent band summing peaks on 32-band DSP
+        f.Q.value = isEdge ? 0.707 : 4.32;
         f.gain.value = this.eqEnabled ? this.customGains[idx] || 0 : 0;
         return f;
       });
+
+      this.splitterNode = this.audioCtx.createChannelSplitter(2);
+      this.mergerNode = this.audioCtx.createChannelMerger(2);
+
+      this.soxFilterNode = this.audioCtx.createBiquadFilter();
+      this.soxFilterNode.type = 'lowpass';
+      this.soxFilterNode.Q.value = 0.707;
+
+      this.limiterNode = this.audioCtx.createDynamicsCompressor();
+      this.limiterNode.threshold.value = -0.5;
+      this.limiterNode.knee.value = 1.5;
+      this.limiterNode.ratio.value = 16;
+      this.limiterNode.attack.value = 0.002;
+      this.limiterNode.release.value = 0.08;
 
       this.analyser = this.audioCtx.createAnalyser();
       this.analyser.fftSize = 128;
@@ -336,10 +461,90 @@ class MelodicAudioEngine {
         prev.connect(f);
         prev = f;
       }
-      prev.connect(this.analyser);
+      prev.connect(this.splitterNode);
+      this.applyChannelRouting();
+      this.mergerNode.connect(this.soxFilterNode);
+      this.soxFilterNode.connect(this.limiterNode);
+      this.limiterNode.connect(this.analyser);
       this.analyser.connect(this.audioCtx.destination);
+      this.applySoxFilter();
     } catch {
       this.webAudioFailed = true;
+    }
+  }
+
+  private applyChannelRouting() {
+    if (!this.splitterNode || !this.mergerNode) return;
+    try {
+      this.splitterNode.disconnect();
+    } catch {
+      // Ignore if not yet connected
+    }
+    if (this.monoPlayback) {
+      // Downmix L+R into both output channels
+      this.splitterNode.connect(this.mergerNode, 0, 0);
+      this.splitterNode.connect(this.mergerNode, 1, 0);
+      this.splitterNode.connect(this.mergerNode, 0, 1);
+      this.splitterNode.connect(this.mergerNode, 1, 1);
+    } else if (this.stereoSwap) {
+      this.splitterNode.connect(this.mergerNode, 0, 1);
+      this.splitterNode.connect(this.mergerNode, 1, 0);
+    } else {
+      this.splitterNode.connect(this.mergerNode, 0, 0);
+      this.splitterNode.connect(this.mergerNode, 1, 1);
+    }
+  }
+
+  private applySoxFilter() {
+    if (!this.soxFilterNode || !this.audioCtx) return;
+    const nyquist = (this.audioCtx.sampleRate || 48000) * 0.5;
+    // Map SoX cutoff ratio (1-100%) to transparent anti-aliasing transition above 16 kHz unless dialed low
+    const ratio = Math.max(1, Math.min(100, this.soxCutoffRatio));
+    const cutoffHz = Math.min(nyquist - 200, Math.max(12000, nyquist * (0.72 + 0.27 * (ratio / 100))));
+    this.soxFilterNode.frequency.value = cutoffHz;
+  }
+
+  public setDspOptions(opts: {
+    monoPlayback?: boolean;
+    stereoSwap?: boolean;
+    soxCutoffRatio?: number;
+    audioDriver?: 'webaudio' | 'html5' | 'direct';
+  }) {
+    let routingChanged = false;
+    if (typeof opts.monoPlayback === 'boolean' && opts.monoPlayback !== this.monoPlayback) {
+      this.monoPlayback = opts.monoPlayback;
+      routingChanged = true;
+    }
+    if (typeof opts.stereoSwap === 'boolean' && opts.stereoSwap !== this.stereoSwap) {
+      this.stereoSwap = opts.stereoSwap;
+      routingChanged = true;
+    }
+    if (typeof opts.soxCutoffRatio === 'number') {
+      this.soxCutoffRatio = opts.soxCutoffRatio;
+      this.applySoxFilter();
+    }
+    if (opts.audioDriver) {
+      this.preferredDriver = opts.audioDriver;
+    }
+    if (routingChanged) {
+      this.applyChannelRouting();
+    }
+  }
+
+  public setAudioFocusDuck(ducked: boolean) {
+    this.focusDucked = ducked;
+    this.setVolume(this.volume);
+  }
+
+  public async detectOutputDevices(): Promise<Array<{ deviceId: string; label: string }>> {
+    if (typeof navigator === 'undefined' || !navigator.mediaDevices?.enumerateDevices) return [];
+    try {
+      const devices = await navigator.mediaDevices.enumerateDevices();
+      return devices
+        .filter((d) => d.kind === 'audiooutput')
+        .map((d) => ({ deviceId: d.deviceId, label: d.label || 'System Output' }));
+    } catch {
+      return [];
     }
   }
 
@@ -692,18 +897,25 @@ class MelodicAudioEngine {
       (typeof window !== 'undefined' && src.startsWith(window.location.origin));
 
     const normGain = localStorage.getItem('melodic_norm') === '1' ? 0.78 : 1.0;
+    const duckGain = this.focusDucked ? 0.35 : 1.0;
+
+    if (this.preferredDriver === 'html5' && isLocalOrSameOrigin) {
+      this.playOnPlainAudio(src);
+      return;
+    }
+
     this.usingPlainAudio = false;
     this.plainAudio.pause();
-    this.audio.volume = this.volume * normGain;
+    this.audio.volume = this.volume * normGain * duckGain;
 
     if (isLocalOrSameOrigin) {
-      this.fallbackDirectUrl = null;
+      this.fallbackDirectUrl = src.startsWith('blob:') ? src : null;
       this.audio.crossOrigin = null;
       this.audio.src = src;
     } else {
       this.fallbackDirectUrl = src;
       this.audio.crossOrigin = 'anonymous';
-      this.audio.src = `/api/audio-proxy?url=${encodeURIComponent(src)}`;
+      this.audio.src = resolveBackendUrl(`/api/audio-proxy?url=${encodeURIComponent(src)}`);
       this.probeRemoteCodec(src, seq);
     }
 
@@ -736,7 +948,15 @@ class MelodicAudioEngine {
 
   public async loadAndPlay(
     srcOrId: string,
-    meta?: { title?: string; artist?: string; cover?: string; album?: string; codec?: string; mime?: string }
+    meta?: {
+      title?: string;
+      artist?: string;
+      cover?: string;
+      album?: string;
+      codec?: string;
+      mime?: string;
+      storageUri?: string;
+    }
   ) {
     const seq = ++this.activeLoadSeq;
     this.fallbackYtIdOnStreamError = null;
@@ -757,6 +977,38 @@ class MelodicAudioEngine {
     }
 
     let targetSrc = srcOrId;
+
+    // Resolve persistent local URIs (localdb://, offline://, fshandle://)
+    const persistentCandidate = isPersistentLocalUri(targetSrc)
+      ? targetSrc
+      : targetSrc.startsWith('blob:') && isPersistentLocalUri(meta?.storageUri)
+      ? meta!.storageUri!
+      : null;
+
+    if (persistentCandidate) {
+      const resolvedUrl = await resolveLocalAudioBlobUrl(persistentCandidate, { requestPermission: true });
+      if (seq !== this.activeLoadSeq) return;
+      if (resolvedUrl) {
+        targetSrc = resolvedUrl;
+      } else if (this.onLocalRecoveryNeeded) {
+        const recovered = await this.onLocalRecoveryNeeded(persistentCandidate);
+        if (seq !== this.activeLoadSeq) return;
+        if (recovered) {
+          targetSrc = recovered;
+        } else {
+          this.isPlaying = false;
+          this.onPlayStateChange?.(false);
+          this.onError?.('Archivo local no disponible; vuelve a vincular la carpeta');
+          return;
+        }
+      } else {
+        this.isPlaying = false;
+        this.onPlayStateChange?.(false);
+        this.onError?.('Archivo local no disponible; vuelve a vincular la carpeta');
+        return;
+      }
+    }
+
     if (targetSrc.startsWith('resolve://')) {
       const q = decodeURIComponent(targetSrc.slice('resolve://'.length));
       try {
@@ -898,8 +1150,9 @@ class MelodicAudioEngine {
   public setVolume(v: number) {
     this.volume = Math.max(0, Math.min(1, v));
     const normGain = localStorage.getItem('melodic_norm') === '1' ? 0.78 : 1.0;
-    this.audio.volume = this.volume * normGain;
-    this.plainAudio.volume = this.volume * normGain;
+    const duckGain = this.focusDucked ? 0.35 : 1.0;
+    this.audio.volume = this.volume * normGain * duckGain;
+    this.plainAudio.volume = this.volume * normGain * duckGain;
     try {
       this.ytPlayer?.setVolume(Math.round(this.volume * 100));
     } catch {
@@ -911,11 +1164,19 @@ class MelodicAudioEngine {
     return this.volume;
   }
 
+  private applyFilterGain(filter: BiquadFilterNode, targetDb: number) {
+    if (this.audioCtx) {
+      filter.gain.setTargetAtTime(targetDb, this.audioCtx.currentTime, 0.015);
+    } else {
+      filter.gain.value = targetDb;
+    }
+  }
+
   public setEqEnabled(enabled: boolean) {
     this.eqEnabled = enabled;
     localStorage.setItem('melodic_eq_enabled', enabled ? '1' : '0');
     this.filters.forEach((f, idx) => {
-      f.gain.value = enabled ? this.customGains[idx] || 0 : 0;
+      this.applyFilterGain(f, enabled ? this.customGains[idx] || 0 : 0);
     });
   }
 
@@ -927,25 +1188,45 @@ class MelodicAudioEngine {
     localStorage.setItem('melodic_eq_preset', preset);
     localStorage.setItem('melodic_eq_gains', JSON.stringify(this.customGains));
     this.filters.forEach((f, idx) => {
-      f.gain.value = this.eqEnabled ? this.customGains[idx] || 0 : 0;
+      this.applyFilterGain(f, this.eqEnabled ? this.customGains[idx] || 0 : 0);
     });
   }
 
   public setBandGain(bandIndex: number, db: number) {
-    this.customGains[bandIndex] = db;
+    if (bandIndex < 0 || bandIndex >= EQ_FREQUENCIES.length) return;
+    const clamped = Math.max(-12, Math.min(12, Math.round(db * 2) / 2));
+    this.customGains[bandIndex] = clamped;
     this.currentPreset = 'custom';
     localStorage.setItem('melodic_eq_preset', 'custom');
     localStorage.setItem('melodic_eq_gains', JSON.stringify(this.customGains));
     if (this.filters[bandIndex]) {
-      this.filters[bandIndex].gain.value = this.eqEnabled ? db : 0;
+      this.applyFilterGain(this.filters[bandIndex], this.eqEnabled ? clamped : 0);
     }
   }
 
+  public setAllBandGains(gains: unknown, markCustom = true) {
+    this.customGains = normalizeEqGains(gains, this.currentPreset);
+    if (markCustom) {
+      this.currentPreset = 'custom';
+      localStorage.setItem('melodic_eq_preset', 'custom');
+    }
+    localStorage.setItem('melodic_eq_gains', JSON.stringify(this.customGains));
+    this.filters.forEach((f, idx) => {
+      this.applyFilterGain(f, this.eqEnabled ? this.customGains[idx] || 0 : 0);
+    });
+  }
+
   public setPreampDb(db: number) {
-    this.preampDb = db;
-    localStorage.setItem('melodic_eq_preamp', String(db));
+    const clamped = Math.max(-12, Math.min(12, Math.round(db * 2) / 2));
+    this.preampDb = clamped;
+    localStorage.setItem('melodic_eq_preamp', String(clamped));
     if (this.preampNode) {
-      this.preampNode.gain.value = Math.pow(10, db / 20);
+      const targetGain = Math.pow(10, clamped / 20);
+      if (this.audioCtx) {
+        this.preampNode.gain.setTargetAtTime(targetGain, this.audioCtx.currentTime, 0.015);
+      } else {
+        this.preampNode.gain.value = targetGain;
+      }
     }
   }
 

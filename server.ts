@@ -828,20 +828,31 @@ async function fetchSpotifyPublicPlaylistServer(
 }
 
 async function fetchSongRadioServer(
-  seed: { videoId?: string; title?: string; artist?: string },
-  opts?: { apiKey?: string; customHost?: string }
+  seed: { videoId?: string; title?: string; artist?: string; genre?: string },
+  opts?: { apiKey?: string; customHost?: string; limit?: number; exclude?: string[]; round?: number }
 ): Promise<RemoteTrack[]> {
+  const limit = Math.max(12, Math.min(48, opts?.limit ?? 36));
+  const round = Math.max(0, opts?.round ?? 0);
   const seen = new Set<string>();
   if (seed.videoId) seen.add(seed.videoId);
+  if (opts?.exclude) {
+    for (const id of opts.exclude) {
+      if (id) seen.add(id);
+    }
+  }
   const collected: RemoteTrack[] = [];
 
   const pushUnique = (list: RemoteTrack[]) => {
     for (const t of list) {
-      const key = t.youtubeId || `${t.title.toLowerCase()}::${t.artist.toLowerCase()}`;
-      if (seen.has(key)) continue;
-      seen.add(key);
+      const ytKey = t.youtubeId || '';
+      const fullKey = t.id || '';
+      const metaKey = `${t.title.toLowerCase()}::${t.artist.toLowerCase()}`;
+      if ((ytKey && seen.has(ytKey)) || (fullKey && seen.has(fullKey)) || seen.has(metaKey)) continue;
+      if (ytKey) seen.add(ytKey);
+      if (fullKey) seen.add(fullKey);
+      seen.add(metaKey);
       collected.push(t);
-      if (collected.length >= 24) break;
+      if (collected.length >= limit) break;
     }
   };
 
@@ -862,22 +873,38 @@ async function fetchSongRadioServer(
       );
       if (nextRes.ok) {
         const json = (await nextRes.json()) as unknown;
-        pushUnique(extractTracksFromYtJson(json, `radio_${seed.videoId}`, `${seed.title || 'Radio'} Mix`, 24));
+        pushUnique(extractTracksFromYtJson(json, `radio_${seed.videoId}`, `${seed.title || 'Radio'} Mix`, 50));
       }
     } catch {
       // Continue to search fallback
     }
   }
 
-  if (collected.length < 10 && (seed.artist || seed.title)) {
-    const q1 = [seed.artist, seed.title, 'mix'].filter(Boolean).join(' ').trim();
-    const q2 = seed.artist ? `${seed.artist} songs` : `${seed.title} music`;
-    const [r1, r2] = await Promise.all([
-      searchYouTubeServer(q1, opts?.apiKey, opts?.customHost),
-      searchYouTubeServer(q2, opts?.apiKey, opts?.customHost),
-    ]);
-    pushUnique(r1);
-    if (collected.length < 24) pushUnique(r2);
+  if (collected.length < limit && (seed.artist || seed.title || seed.genre)) {
+    const cleanArtist = (seed.artist || '').split(',')[0].trim();
+    const roundModifiers = [
+      ['similar songs', 'radio mix', 'playlist'],
+      ['essential tracks', 'like', 'top mix'],
+      ['deep cuts', 'vibes mix', 'sessions'],
+      ['discover mix', 'afterhours playlist', 'radio'],
+    ];
+    const mods = roundModifiers[round % roundModifiers.length];
+
+    const queries = [
+      [cleanArtist, seed.title, mods[0]].filter(Boolean).join(' ').trim(),
+      cleanArtist ? `${cleanArtist} ${mods[1]}`.trim() : `${seed.title || ''} ${mods[1]}`.trim(),
+      seed.genre
+        ? `${seed.genre} ${cleanArtist || seed.title || ''} ${mods[2]}`.trim()
+        : [cleanArtist || seed.title, mods[2]].filter(Boolean).join(' ').trim(),
+    ].filter((q, idx, arr) => q.length > 0 && arr.indexOf(q) === idx);
+
+    const results = await Promise.all(
+      queries.map((q) => searchYouTubeServer(q, opts?.apiKey, opts?.customHost).catch(() => [] as RemoteTrack[]))
+    );
+    for (const batch of results) {
+      pushUnique(batch);
+      if (collected.length >= limit) break;
+    }
   }
 
   return collected;
@@ -973,9 +1000,25 @@ async function startServer() {
     const videoId = String(req.query.videoId || '').trim() || undefined;
     const title = String(req.query.title || '').trim() || undefined;
     const artist = String(req.query.artist || '').trim() || undefined;
+    const genre = String(req.query.genre || '').trim() || undefined;
+    const limitRaw = Number(req.query.limit || 36);
+    const limit = Number.isFinite(limitRaw) ? limitRaw : 36;
+    const roundRaw = Number(req.query.round || 0);
+    const round = Number.isFinite(roundRaw) ? roundRaw : 0;
+    const excludeRaw = String(req.query.exclude || '').trim();
+    const exclude = excludeRaw
+      ? excludeRaw
+          .split(',')
+          .map((s) => s.trim())
+          .filter(Boolean)
+          .slice(0, 200)
+      : [];
     const apiKey = String(req.headers['x-youtube-key'] || '').trim() || undefined;
     const customHost = String(req.headers['x-proxy-host'] || '').trim() || undefined;
-    const tracks = await fetchSongRadioServer({ videoId, title, artist }, { apiKey, customHost });
+    const tracks = await fetchSongRadioServer(
+      { videoId, title, artist, genre },
+      { apiKey, customHost, limit, exclude, round }
+    );
     res.json({ tracks });
   });
 

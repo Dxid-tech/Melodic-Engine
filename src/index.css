@@ -38,6 +38,10 @@
   .pt-safe-top {
     padding-top: max(1.25rem, calc(env(safe-area-inset-top, 0px) + 0.75rem));
   }
+
+  .pb-safe {
+    padding-bottom: max(0.35rem, env(safe-area-inset-bottom, 0px));
+  }
 }
 
 .melodic-app-shell {
@@ -298,3 +302,24 @@ input[type="range"].melodic-range::-moz-range-thumb {
   display: block !important;
   border: 0 !important;
 }
+
+.melodic-reduce-effects,
+.melodic-reduce-effects * {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+
+.melodic-reduce-effects .animate-canvas-drift,
+.melodic-reduce-effects .animate-vinyl {
+  animation: none !important;
+}
+
+.melodic-reduce-effects .settings-hero,
+.melodic-reduce-effects .settings-hero-mark,
+.melodic-reduce-effects .settings-profile-card,
+.melodic-reduce-effects .settings-toggle[aria-pressed="true"],
+.melodic-reduce-effects div.rounded-2xl[class*="bg-zinc-900"] {
+  box-shadow: none !important;
+  background-image: none !important;
+}
+

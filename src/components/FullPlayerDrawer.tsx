@@ -1,16 +1,19 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
+  Ban,
   ChevronDown,
   Clock,
   Download,
   Heart,
+  Infinity as InfinityIcon,
   ListMusic,
   ListPlus,
   MoreVertical,
   Pause,
   Pencil,
   Play,
+  Plus,
   Radio,
   Repeat,
   Repeat1,
@@ -26,7 +29,7 @@ import {
 import { CoverArt } from './CoverArt';
 import { audioEngine } from '../lib/audioEngine';
 import { extractYouTubeId, formatTime, getYouTubeCoverCandidates, resolveTrackCover, upgradeCoverUrl } from '../lib/importers';
-import { translate } from '../i18n';
+import { resolveLanguage, translate } from '../i18n';
 import type { Language, PlayerBackground, RepeatMode, Track } from '../types';
 
 interface FullPlayerDrawerProps {
@@ -37,6 +40,8 @@ interface FullPlayerDrawerProps {
   isLiked: boolean;
   isShuffle: boolean;
   repeatMode: RepeatMode;
+  infinityQueue: boolean;
+  infinityLoading?: boolean;
   currentTime: number;
   duration: number;
   volume: number;
@@ -58,8 +63,11 @@ interface FullPlayerDrawerProps {
   onVolumeChange: (vol: number) => void;
   onToggleShuffle: () => void;
   onToggleRepeat: () => void;
+  onToggleInfinityQueue: () => void;
   onToggleLike: () => void;
   onStartRadio: () => void;
+  onLoadMoreSimilar: () => void;
+  onDislikeCurrent: () => void;
   onGoArtist: () => void;
   onOpenEq: () => void;
   onOpenQueue: () => void;
@@ -255,6 +263,8 @@ export const FullPlayerDrawer: React.FC<FullPlayerDrawerProps> = ({
   isLiked,
   isShuffle,
   repeatMode,
+  infinityQueue,
+  infinityLoading = false,
   currentTime,
   duration,
   volume,
@@ -276,8 +286,11 @@ export const FullPlayerDrawer: React.FC<FullPlayerDrawerProps> = ({
   onVolumeChange,
   onToggleShuffle,
   onToggleRepeat,
+  onToggleInfinityQueue,
   onToggleLike,
   onStartRadio,
+  onLoadMoreSimilar,
+  onDislikeCurrent,
   onGoArtist,
   onOpenEq,
   onOpenQueue,
@@ -290,13 +303,45 @@ export const FullPlayerDrawer: React.FC<FullPlayerDrawerProps> = ({
   const [detailsOpen, setDetailsOpen] = useState(false);
   const [coverIdx, setCoverIdx] = useState(0);
   const [coverFailed, setCoverFailed] = useState(false);
+  const [dragOffsetY, setDragOffsetY] = useState(0);
+  const [isSwipingDown, setIsSwipingDown] = useState(false);
+  const [isDismissing, setIsDismissing] = useState(false);
 
-  const es = lang === 'es';
+  const swipeStateRef = useRef<{
+    active: boolean;
+    startX: number;
+    startY: number;
+    startTime: number;
+    direction: 'none' | 'vertical' | 'horizontal';
+  }>({ active: false, startX: 0, startY: 0, startTime: 0, direction: 'none' });
+  const closeAnimTimerRef = useRef<number | null>(null);
+
+  const es = resolveLanguage(lang) === 'es';
   const ytIdForTrack = track ? track.youtubeId || extractYouTubeId(track.src || '') : null;
 
   useEffect(() => {
     setDetailsOpen(false);
   }, [open, track?.id]);
+
+  useEffect(() => {
+    if (!open) {
+      if (closeAnimTimerRef.current) {
+        window.clearTimeout(closeAnimTimerRef.current);
+        closeAnimTimerRef.current = null;
+      }
+      setDragOffsetY(0);
+      setIsSwipingDown(false);
+      setIsDismissing(false);
+      swipeStateRef.current.active = false;
+      swipeStateRef.current.direction = 'none';
+    }
+  }, [open]);
+
+  useEffect(() => {
+    return () => {
+      if (closeAnimTimerRef.current) window.clearTimeout(closeAnimTimerRef.current);
+    };
+  }, []);
 
   // Keep external embed engine hidden behind Melodic UI at all times
   useEffect(() => {
@@ -310,7 +355,7 @@ export const FullPlayerDrawer: React.FC<FullPlayerDrawerProps> = ({
   }, [track?.id, track?.cover, track?.youtubeId, track?.src]);
 
   useEffect(() => {
-    if (!open) return;
+    if (!open || overlayOpen) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         if (detailsOpen) setDetailsOpen(false);
@@ -319,9 +364,84 @@ export const FullPlayerDrawer: React.FC<FullPlayerDrawerProps> = ({
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [open, detailsOpen, onClose]);
+  }, [open, overlayOpen, detailsOpen, onClose]);
 
   if (!open || !track) return null;
+
+  const handleTouchStart = (e: React.TouchEvent<HTMLDivElement>) => {
+    if (detailsOpen || overlayOpen || isDismissing || e.touches.length !== 1) return;
+    if (
+      e.target instanceof HTMLElement &&
+      e.target.closest('input, textarea, select, [data-no-swipe="true"]')
+    ) {
+      return;
+    }
+    const t = e.touches[0];
+    swipeStateRef.current = {
+      active: true,
+      startX: t.clientX,
+      startY: t.clientY,
+      startTime: Date.now(),
+      direction: 'none',
+    };
+  };
+
+  const handleTouchMove = (e: React.TouchEvent<HTMLDivElement>) => {
+    const st = swipeStateRef.current;
+    if (!st.active || e.touches.length !== 1) return;
+    const dx = e.touches[0].clientX - st.startX;
+    const dy = e.touches[0].clientY - st.startY;
+
+    if (st.direction === 'none') {
+      if (Math.abs(dx) < 8 && Math.abs(dy) < 8) return;
+      if (dy > 8 && Math.abs(dy) > Math.abs(dx) * 1.15) {
+        st.direction = 'vertical';
+        setIsSwipingDown(true);
+      } else {
+        st.direction = 'horizontal';
+        st.active = false;
+        return;
+      }
+    }
+
+    if (st.direction === 'vertical') {
+      setDragOffsetY(Math.max(0, dy));
+    }
+  };
+
+  const handleTouchEnd = () => {
+    const st = swipeStateRef.current;
+    if (!st.active) return;
+    const wasVertical = st.direction === 'vertical';
+    st.active = false;
+    st.direction = 'none';
+    setIsSwipingDown(false);
+    if (!wasVertical) return;
+
+    const elapsed = Math.max(16, Date.now() - st.startTime);
+    const velocity = dragOffsetY / elapsed;
+    if (dragOffsetY > 92 || (dragOffsetY > 32 && velocity > 0.45)) {
+      setIsDismissing(true);
+      const targetY = typeof window !== 'undefined' ? Math.max(window.innerHeight, 720) : 800;
+      setDragOffsetY(targetY);
+      closeAnimTimerRef.current = window.setTimeout(() => {
+        closeAnimTimerRef.current = null;
+        onClose();
+      }, 150);
+    } else {
+      setDragOffsetY(0);
+    }
+  };
+
+  const swipeTransformStyle: React.CSSProperties = {
+    transform: dragOffsetY > 0 ? `translate3d(0, ${dragOffsetY}px, 0)` : undefined,
+    opacity: dragOffsetY > 0 ? Math.max(0.35, 1 - dragOffsetY / 520) : 1,
+    transition: isSwipingDown
+      ? 'none'
+      : isDismissing
+      ? 'transform 150ms ease-out, opacity 150ms ease-out'
+      : 'transform 220ms cubic-bezier(0.22, 1, 0.36, 1), opacity 220ms ease',
+  };
 
   const displayCodec = codecLabel || resolveFallbackCodec(track);
 
@@ -346,7 +466,12 @@ export const FullPlayerDrawer: React.FC<FullPlayerDrawerProps> = ({
 
   const hudLayer = (
     <div
-      className="fixed inset-0 z-[56] flex flex-col justify-between overflow-hidden text-white select-none"
+      className="fixed inset-0 z-[56] flex flex-col justify-between overflow-hidden text-white select-none overscroll-none touch-pan-x"
+      style={swipeTransformStyle}
+      onTouchStart={handleTouchStart}
+      onTouchMove={handleTouchMove}
+      onTouchEnd={handleTouchEnd}
+      onTouchCancel={handleTouchEnd}
       role="dialog"
       aria-modal="true"
       aria-label={es ? 'Reproductor de audio Melodic' : 'Melodic audio player'}
@@ -360,25 +485,39 @@ export const FullPlayerDrawer: React.FC<FullPlayerDrawerProps> = ({
       />
 
       {/* Top Scrim & Controls */}
-      <header className="relative z-20 flex items-center justify-between px-4 pt-safe-top pb-8 bg-gradient-to-b from-black/80 via-black/35 to-transparent shrink-0">
-        <button
-          type="button"
-          onClick={onClose}
-          className="min-w-[44px] min-h-[44px] flex items-center justify-center rounded-full bg-black/45 backdrop-blur-md text-white hover:bg-black/70 transition-colors"
-          aria-label={translate(lang, 'close')}
-        >
-          <ChevronDown className="w-6 h-6" />
-        </button>
+      <header className="relative z-20 flex flex-col px-4 pt-safe-top pb-8 bg-gradient-to-b from-black/80 via-black/35 to-transparent shrink-0">
+        <div className="w-10 h-1 rounded-full bg-white/30 mx-auto mt-1.5 mb-2" aria-hidden="true" />
+        <div className="flex items-center justify-between">
+          <button
+            type="button"
+            onClick={onClose}
+            className="min-w-[44px] min-h-[44px] flex items-center justify-center rounded-full bg-black/45 backdrop-blur-md text-white hover:bg-black/70 transition-colors"
+            aria-label={translate(lang, 'close')}
+          >
+            <ChevronDown className="w-6 h-6" />
+          </button>
 
-        <div className="min-w-0 px-3 text-center">
-          <p className="text-[11px] font-medium tracking-wider text-zinc-200/95 truncate">
-            {activeStationLabel
-              ? `${translate(lang, 'stationActive')} · ${activeStationLabel}`
-              : track.album || (track.platform === 'youtube' ? 'MELODIC' : track.platform.toUpperCase())}
-          </p>
+          <div className="min-w-0 px-3 text-center">
+            <p className="text-[11px] font-medium tracking-wider text-zinc-200/95 truncate">
+              {activeStationLabel
+                ? `${translate(lang, 'stationActive')} · ${activeStationLabel}`
+                : track.album || (track.platform === 'youtube' ? 'MELODIC' : track.platform.toUpperCase())}
+            </p>
+          </div>
+
+          <button
+            type="button"
+            onClick={onToggleInfinityQueue}
+            className={`min-w-[44px] min-h-[44px] flex items-center justify-center rounded-full backdrop-blur-md transition-colors ${
+              infinityQueue ? 'bg-white/15' : 'bg-black/45 text-zinc-400 hover:text-white'
+            }`}
+            style={infinityQueue ? { color: accentColor } : undefined}
+            aria-label={es ? 'Cola infinita' : 'Infinity queue'}
+            title={es ? 'Cola infinita' : 'Infinity queue'}
+          >
+            <InfinityIcon className="w-5 h-5" />
+          </button>
         </div>
-
-        <div className="w-11" />
       </header>
 
       {/* Open Center Zone: Full-bleed animated Melodic cover & reactive canvas */}
@@ -588,30 +727,66 @@ export const FullPlayerDrawer: React.FC<FullPlayerDrawerProps> = ({
               </div>
             </div>
 
-            {/* Primary Station CTA: Start Radio with this Song */}
-            <button
-              type="button"
-              disabled={stationLoading}
-              onClick={() => {
-                onStartRadio();
-                setDetailsOpen(false);
-              }}
-              className="w-full min-h-[48px] px-4 rounded-2xl font-semibold text-sm text-zinc-950 flex items-center justify-center gap-2.5 shadow-lg transition-transform active:scale-[0.98] disabled:opacity-60"
-              style={{ backgroundColor: accentColor }}
-            >
-              <Radio className={`w-4 h-4 ${stationLoading ? 'animate-spin' : ''}`} />
-              <span>
-                {stationLoading
-                  ? es
-                    ? 'Creando emisora...'
-                    : 'Starting station...'
-                  : activeStationLabel
-                  ? es
-                    ? `Reiniciar emisora · ${track.title}`
-                    : `Restart station · ${track.title}`
-                  : translate(lang, 'startRadio')}
-              </span>
-            </button>
+            {/* Primary Station CTA: Start Radio + Load More Similar + Infinity Toggle */}
+            <div className="space-y-2">
+              <button
+                type="button"
+                disabled={stationLoading}
+                onClick={() => {
+                  onStartRadio();
+                  setDetailsOpen(false);
+                }}
+                className="w-full min-h-[48px] px-4 rounded-2xl font-semibold text-sm text-zinc-950 flex items-center justify-center gap-2.5 shadow-lg transition-transform active:scale-[0.98] disabled:opacity-60"
+                style={{ backgroundColor: accentColor }}
+              >
+                <Radio className={`w-4 h-4 ${stationLoading ? 'animate-spin' : ''}`} />
+                <span>
+                  {stationLoading
+                    ? es
+                      ? 'Creando emisora...'
+                      : 'Starting station...'
+                    : activeStationLabel
+                    ? es
+                      ? `Reiniciar emisora · ${track.title}`
+                      : `Restart station · ${track.title}`
+                    : translate(lang, 'startRadio')}
+                </span>
+              </button>
+
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  disabled={infinityLoading || stationLoading}
+                  onClick={onLoadMoreSimilar}
+                  className="min-h-[44px] px-3 rounded-2xl bg-white/[0.08] hover:bg-white/[0.14] border border-white/10 text-xs font-semibold text-white flex items-center justify-center gap-2 transition-colors disabled:opacity-50"
+                >
+                  <Plus className={`w-4 h-4 ${infinityLoading ? 'animate-spin' : ''}`} />
+                  <span className="truncate">
+                    {infinityLoading
+                      ? es
+                        ? 'Cargando...'
+                        : 'Loading...'
+                      : es
+                      ? 'Más música similar'
+                      : 'Load more similar'}
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={onToggleInfinityQueue}
+                  className={`min-h-[44px] px-3 rounded-2xl border text-xs font-semibold flex items-center justify-center gap-2 transition-colors ${
+                    infinityQueue
+                      ? 'bg-white/15 border-white/25 text-white'
+                      : 'bg-white/[0.05] border-white/10 text-zinc-400 hover:text-white'
+                  }`}
+                  style={infinityQueue ? { borderColor: `${accentColor}88`, color: accentColor } : undefined}
+                >
+                  <InfinityIcon className="w-4 h-4" />
+                  <span className="truncate">{es ? 'Cola infinita' : 'Infinity queue'}</span>
+                </button>
+              </div>
+            </div>
 
             {/* Volume Control */}
             <div className="flex items-center gap-3 px-1">
@@ -749,6 +924,20 @@ export const FullPlayerDrawer: React.FC<FullPlayerDrawerProps> = ({
                   {es ? 'Artista' : 'Artist'}
                 </span>
               </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setDetailsOpen(false);
+                  onDislikeCurrent();
+                }}
+                className="col-span-3 min-h-[48px] px-3 rounded-2xl bg-rose-500/10 hover:bg-rose-500/20 border border-rose-500/20 flex items-center justify-center gap-2 text-center transition-colors"
+              >
+                <Ban className="w-4 h-4 text-rose-400" />
+                <span className="text-xs font-semibold text-rose-300">
+                  {es ? 'No me gusta · Retirar canción' : 'Not interested · Remove song'}
+                </span>
+              </button>
             </div>
           </div>
         </div>
@@ -759,7 +948,7 @@ export const FullPlayerDrawer: React.FC<FullPlayerDrawerProps> = ({
   return (
     <>
       {/* Full-Bleed Backdrop Layer (z-50) */}
-      <div className="fixed inset-0 z-50 overflow-hidden bg-black">
+      <div className="fixed inset-0 z-50 overflow-hidden bg-black" style={swipeTransformStyle}>
         {!coverFailed ? (
           <img
             src={coverUrl}

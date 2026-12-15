@@ -1,4 +1,5 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   Ban,
   Clock,
@@ -7,6 +8,7 @@ import {
   FolderOpen,
   Heart,
   ImagePlus,
+  Infinity as InfinityIcon,
   Link2,
   ListEnd,
   ListPlus,
@@ -15,6 +17,7 @@ import {
   Plus,
   Radio,
   RefreshCw,
+  RotateCcw,
   Share2,
   Trash2,
   User,
@@ -23,10 +26,10 @@ import {
   X,
 } from 'lucide-react';
 import { CoverArt } from './CoverArt';
-import { EQ_FREQUENCIES, EQ_PRESETS } from '../lib/audioEngine';
+import { EQ_FREQUENCIES, EQ_PRESETS, formatEqFreqLabel } from '../lib/audioEngine';
 import { fileToCoverDataUrl } from '../lib/audioMetadata';
 import { formatTime } from '../lib/importers';
-import { translate } from '../i18n';
+import { resolveLanguage, translate } from '../i18n';
 import type {
   EqPresetId,
   Language,
@@ -56,15 +59,25 @@ export type ActiveSheet =
 interface SheetShellProps {
   open: boolean;
   title: string;
+  maxWidthClass?: string;
   onClose: () => void;
   children: React.ReactNode;
 }
 
-const SheetShell: React.FC<SheetShellProps> = ({ open, title, onClose, children }) => {
+const SheetShell: React.FC<SheetShellProps> = ({
+  open,
+  title,
+  maxWidthClass = 'sm:max-w-lg',
+  onClose,
+  children,
+}) => {
   useEffect(() => {
     if (!open) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
+      if (e.key === 'Escape') {
+        e.stopPropagation();
+        onClose();
+      }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
@@ -72,14 +85,14 @@ const SheetShell: React.FC<SheetShellProps> = ({ open, title, onClose, children 
 
   if (!open) return null;
 
-  return (
-    <div className="fixed inset-0 z-[65] flex items-end sm:items-center justify-center p-0 sm:p-4">
-      <div className="absolute inset-0 bg-black/70 backdrop-blur-sm" onClick={onClose} aria-hidden="true" />
+  const content = (
+    <div className="fixed inset-0 z-[70] flex items-end sm:items-center justify-center p-0 sm:p-4">
+      <div className="absolute inset-0 bg-black/75 backdrop-blur-sm" onClick={onClose} aria-hidden="true" />
       <div
         role="dialog"
         aria-modal="true"
         aria-label={title}
-        className="relative z-10 w-full sm:max-w-lg max-h-[85vh] flex flex-col rounded-t-3xl sm:rounded-2xl bg-zinc-950 border border-white/15 shadow-2xl overflow-hidden"
+        className={`relative z-10 w-full ${maxWidthClass} max-h-[88vh] flex flex-col rounded-t-3xl sm:rounded-2xl bg-zinc-950 border border-white/15 shadow-2xl overflow-hidden`}
       >
         <div className="sm:hidden w-10 h-1 bg-zinc-700 rounded-full mx-auto mt-3 shrink-0" />
         <div className="flex items-center justify-between px-5 py-4 border-b border-white/10 shrink-0">
@@ -97,6 +110,410 @@ const SheetShell: React.FC<SheetShellProps> = ({ open, title, onClose, children 
       </div>
     </div>
   );
+
+  return typeof document !== 'undefined' ? createPortal(content, document.body) : content;
+};
+
+interface VerticalEqFaderProps {
+  freq: number;
+  value: number;
+  enabled: boolean;
+  accentColor: string;
+  active: boolean;
+  onFocusBand: () => void;
+  onBlurBand: () => void;
+  onChange: (db: number) => void;
+}
+
+const VerticalEqFader: React.FC<VerticalEqFaderProps> = ({
+  freq,
+  value,
+  enabled,
+  accentColor,
+  active,
+  onFocusBand,
+  onBlurBand,
+  onChange,
+}) => {
+  const railRef = useRef<HTMLDivElement | null>(null);
+  const draggingRef = useRef(false);
+
+  const updateFromClientY = (clientY: number) => {
+    const rail = railRef.current;
+    if (!rail) return;
+    const rect = rail.getBoundingClientRect();
+    if (rect.height <= 0) return;
+    const ratio = 1 - Math.max(0, Math.min(1, (clientY - rect.top) / rect.height));
+    const rawDb = -12 + ratio * 24;
+    const snapped = Math.max(-12, Math.min(12, Math.round(rawDb * 2) / 2));
+    onChange(snapped);
+  };
+
+  const pct = ((value + 12) / 24) * 100;
+  const fillBottom = value >= 0 ? 50 : pct;
+  const fillHeight = Math.abs(pct - 50);
+  const label = formatEqFreqLabel(freq);
+
+  return (
+    <div className="w-9 sm:w-10 shrink-0 flex flex-col items-center gap-1.5 select-none">
+      <span
+        className={`text-[10px] font-mono-tabular leading-none ${
+          active ? 'text-white font-semibold' : value !== 0 && enabled ? 'text-zinc-200' : 'text-zinc-500'
+        }`}
+      >
+        {value > 0 ? `+${value}` : value}
+      </span>
+
+      <div
+        ref={railRef}
+        role="slider"
+        tabIndex={0}
+        aria-label={`${label} Hz`}
+        aria-valuemin={-12}
+        aria-valuemax={12}
+        aria-valuenow={value}
+        onDoubleClick={() => onChange(0)}
+        onPointerDown={(e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          draggingRef.current = true;
+          e.currentTarget.setPointerCapture(e.pointerId);
+          onFocusBand();
+          updateFromClientY(e.clientY);
+        }}
+        onPointerMove={(e) => {
+          if (!draggingRef.current) return;
+          updateFromClientY(e.clientY);
+        }}
+        onPointerUp={(e) => {
+          if (draggingRef.current) {
+            draggingRef.current = false;
+            try {
+              e.currentTarget.releasePointerCapture(e.pointerId);
+            } catch {
+              // Ignore
+            }
+            onBlurBand();
+          }
+        }}
+        onPointerCancel={() => {
+          draggingRef.current = false;
+          onBlurBand();
+        }}
+        onKeyDown={(e) => {
+          if (e.key === 'ArrowUp' || e.key === 'ArrowRight') {
+            e.preventDefault();
+            onChange(Math.min(12, value + 0.5));
+          } else if (e.key === 'ArrowDown' || e.key === 'ArrowLeft') {
+            e.preventDefault();
+            onChange(Math.max(-12, value - 0.5));
+          } else if (e.key === 'PageUp') {
+            e.preventDefault();
+            onChange(Math.min(12, value + 2));
+          } else if (e.key === 'PageDown') {
+            e.preventDefault();
+            onChange(Math.max(-12, value - 2));
+          } else if (e.key === 'Home') {
+            e.preventDefault();
+            onChange(0);
+          }
+        }}
+        className="relative h-40 w-8 flex items-center justify-center cursor-ns-resize touch-none focus:outline-none"
+      >
+        {/* Rail track */}
+        <div className="relative w-1.5 h-full rounded-full bg-zinc-800/90 overflow-hidden">
+          {/* Center 0 dB line */}
+          <div className="absolute inset-x-0 top-1/2 h-px bg-white/30" />
+          {/* Bipolar gain fill */}
+          <div
+            className="absolute inset-x-0 rounded-full transition-[opacity] duration-150"
+            style={{
+              bottom: `${fillBottom}%`,
+              height: `${fillHeight}%`,
+              backgroundColor: enabled ? accentColor : '#71717a',
+              opacity: enabled ? 0.9 : 0.45,
+            }}
+          />
+        </div>
+
+        {/* Thumb */}
+        <div
+          className={`absolute left-1/2 -translate-x-1/2 translate-y-1/2 w-4 h-3 rounded-full border shadow-md transition-transform ${
+            active ? 'scale-115 border-white' : 'border-white/75'
+          }`}
+          style={{
+            bottom: `${pct}%`,
+            backgroundColor: enabled ? (value !== 0 || active ? accentColor : '#f4f4f5') : '#52525b',
+          }}
+        />
+      </div>
+
+      <span className="text-[10px] font-mono-tabular text-zinc-400 leading-none">{label}</span>
+    </div>
+  );
+};
+
+interface Equalizer32PanelProps {
+  es: boolean;
+  accentColor: string;
+  eqEnabled: boolean;
+  eqPreset: EqPresetId;
+  eqGains: number[];
+  eqPreamp: number;
+  onToggleEqEnabled: (on: boolean) => void;
+  onSelectEqPreset: (p: EqPresetId) => void;
+  onChangeEqBand: (idx: number, val: number) => void;
+  onChangeEqPreamp: (db: number) => void;
+}
+
+const Equalizer32Panel: React.FC<Equalizer32PanelProps> = ({
+  es,
+  accentColor,
+  eqEnabled,
+  eqPreset,
+  eqGains,
+  eqPreamp,
+  onToggleEqEnabled,
+  onSelectEqPreset,
+  onChangeEqBand,
+  onChangeEqPreamp,
+}) => {
+  const bankRef = useRef<HTMLDivElement | null>(null);
+  const [activeBandIdx, setActiveBandIdx] = useState<number | null>(null);
+
+  const normalizedGains = EQ_FREQUENCIES.map((_, i) => {
+    const v = Number(eqGains[i]);
+    return Number.isFinite(v) ? Math.max(-12, Math.min(12, v)) : 0;
+  });
+
+  // Build smooth SVG response path across 32 bands
+  const svgW = 640;
+  const svgH = 92;
+  const padX = 10;
+  const padY = 10;
+  const plotW = svgW - padX * 2;
+  const plotH = svgH - padY * 2;
+
+  const points = normalizedGains.map((g, idx) => {
+    const effectiveGain = eqEnabled ? g : 0;
+    const x = padX + (idx / (EQ_FREQUENCIES.length - 1)) * plotW;
+    const y = padY + ((12 - effectiveGain) / 24) * plotH;
+    return { x, y };
+  });
+
+  const linePath = points
+    .map((pt, i) => {
+      if (i === 0) return `M ${pt.x.toFixed(1)} ${pt.y.toFixed(1)}`;
+      const prev = points[i - 1];
+      const cx = ((prev.x + pt.x) / 2).toFixed(1);
+      return `C ${cx} ${prev.y.toFixed(1)}, ${cx} ${pt.y.toFixed(1)}, ${pt.x.toFixed(1)} ${pt.y.toFixed(1)}`;
+    })
+    .join(' ');
+
+  const midY = padY + plotH / 2;
+  const areaPath = `${linePath} L ${points[points.length - 1].x.toFixed(1)} ${midY.toFixed(1)} L ${points[0].x.toFixed(1)} ${midY.toFixed(1)} Z`;
+
+  const scrollToBand = (bandIndex: number) => {
+    const bank = bankRef.current;
+    if (!bank) return;
+    const targetLeft = Math.max(0, bandIndex * 40 - bank.clientWidth * 0.25);
+    bank.scrollTo({ left: targetLeft, behavior: 'smooth' });
+  };
+
+  return (
+    <div className="space-y-4">
+      {/* Header Row */}
+      <div className="flex items-center justify-between gap-3">
+        <div className="min-w-0">
+          <p className="text-sm font-semibold text-white">
+            {es ? 'Ecualizador DSP de 32 bandas' : '32-Band DSP Equalizer'}
+          </p>
+          <p className="text-[11px] font-mono-tabular text-zinc-400">
+            20 Hz – 20 kHz · 1/3 Octave · Constant-Q
+          </p>
+        </div>
+        <div className="flex items-center gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={() => {
+              onSelectEqPreset('flat');
+              onChangeEqPreamp(0);
+            }}
+            className="h-9 px-3 rounded-full bg-zinc-900 hover:bg-zinc-800 border border-white/10 text-xs font-semibold text-zinc-300 inline-flex items-center gap-1.5"
+            title={es ? 'Restablecer a plano' : 'Reset to flat'}
+          >
+            <RotateCcw className="w-3.5 h-3.5" />
+            <span>{es ? 'Plano' : 'Reset'}</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => onToggleEqEnabled(!eqEnabled)}
+            className={`px-4 h-9 rounded-full text-xs font-bold transition-colors ${
+              eqEnabled ? 'text-zinc-950' : 'bg-zinc-800 text-zinc-400'
+            }`}
+            style={eqEnabled ? { backgroundColor: accentColor } : undefined}
+          >
+            {eqEnabled ? 'ON' : 'OFF'}
+          </button>
+        </div>
+      </div>
+
+      {/* Presets */}
+      <div className="flex flex-wrap gap-1.5">
+        {(Object.keys(EQ_PRESETS) as EqPresetId[]).map((p) => (
+          <button
+            key={p}
+            type="button"
+            onClick={() => onSelectEqPreset(p)}
+            className={`min-h-[32px] px-3 rounded-lg text-xs font-semibold capitalize transition-colors ${
+              eqPreset === p ? 'text-zinc-950' : 'bg-zinc-900 text-zinc-300 border border-white/10 hover:bg-zinc-800'
+            }`}
+            style={eqPreset === p ? { backgroundColor: accentColor } : undefined}
+          >
+            {p}
+          </button>
+        ))}
+      </div>
+
+      {/* Live 32-Band Frequency Response Curve */}
+      <div className="rounded-xl bg-zinc-900/80 border border-white/10 p-3 space-y-1.5">
+        <div className="flex items-center justify-between text-[11px] font-mono-tabular text-zinc-400 px-0.5">
+          <span>+12 dB / 0 dB / -12 dB</span>
+          {activeBandIdx !== null ? (
+            <span className="font-semibold text-white">
+              {formatEqFreqLabel(EQ_FREQUENCIES[activeBandIdx])} Hz ·{' '}
+              {normalizedGains[activeBandIdx] > 0
+                ? `+${normalizedGains[activeBandIdx]}`
+                : normalizedGains[activeBandIdx]}{' '}
+              dB
+            </span>
+          ) : (
+            <span>Preamp {eqPreamp > 0 ? `+${eqPreamp}` : eqPreamp} dB</span>
+          )}
+        </div>
+        <svg
+          viewBox={`0 0 ${svgW} ${svgH}`}
+          className="w-full h-20 overflow-visible"
+          aria-hidden="true"
+        >
+          <defs>
+            <linearGradient id="eqCurveGrad" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0%" stopColor={eqEnabled ? accentColor : '#71717a'} stopOpacity="0.32" />
+              <stop offset="100%" stopColor={eqEnabled ? accentColor : '#71717a'} stopOpacity="0.02" />
+            </linearGradient>
+          </defs>
+          <line x1={padX} y1={padY} x2={svgW - padX} y2={padY} stroke="rgba(255,255,255,0.08)" strokeWidth="1" />
+          <line
+            x1={padX}
+            y1={midY}
+            x2={svgW - padX}
+            y2={midY}
+            stroke="rgba(255,255,255,0.18)"
+            strokeDasharray="4 4"
+            strokeWidth="1"
+          />
+          <line
+            x1={padX}
+            y1={svgH - padY}
+            x2={svgW - padX}
+            y2={svgH - padY}
+            stroke="rgba(255,255,255,0.08)"
+            strokeWidth="1"
+          />
+          <path d={areaPath} fill="url(#eqCurveGrad)" />
+          <path
+            d={linePath}
+            fill="none"
+            stroke={eqEnabled ? accentColor : '#71717a'}
+            strokeWidth="2.2"
+            strokeLinecap="round"
+          />
+          {activeBandIdx !== null && points[activeBandIdx] && (
+            <circle
+              cx={points[activeBandIdx].x}
+              cy={points[activeBandIdx].y}
+              r="4.5"
+              fill={accentColor}
+              stroke="#ffffff"
+              strokeWidth="1.5"
+            />
+          )}
+        </svg>
+      </div>
+
+      {/* Preamp */}
+      <div className="space-y-1.5 rounded-xl bg-zinc-900/70 border border-white/10 px-4 py-3">
+        <div className="flex justify-between text-xs">
+          <button
+            type="button"
+            onDoubleClick={() => onChangeEqPreamp(0)}
+            className="text-zinc-400 hover:text-zinc-200"
+            title={es ? 'Doble clic para restablecer' : 'Double click to reset'}
+          >
+            {es ? 'Preamplificador' : 'Preamp'}
+          </button>
+          <span className="font-mono-tabular text-white">{eqPreamp > 0 ? `+${eqPreamp}` : eqPreamp} dB</span>
+        </div>
+        <input
+          type="range"
+          min={-12}
+          max={12}
+          step={0.5}
+          value={eqPreamp}
+          onChange={(e) => onChangeEqPreamp(parseFloat(e.target.value))}
+          className="melodic-range w-full"
+          aria-label="Preamp"
+        />
+      </div>
+
+      {/* Zone Quick-Jump Pills for easy mobile navigation across 32 bands */}
+      <div className="flex items-center justify-between gap-2 flex-wrap">
+        <div className="flex items-center gap-1.5 overflow-x-auto">
+          {[
+            ['Sub (20–80)', 0],
+            ['Bass (100–250)', 7],
+            ['Mid (315–1.6k)', 12],
+            ['Pres (2k–6.3k)', 20],
+            ['Air (8k–20k)', 26],
+          ].map(([label, idx]) => (
+            <button
+              key={String(label)}
+              type="button"
+              onClick={() => scrollToBand(Number(idx))}
+              className="px-2.5 py-1 rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-white/10 text-[10px] font-mono-tabular text-zinc-300 whitespace-nowrap"
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+        <span className="text-[10px] text-zinc-500">
+          {es ? 'Doble toque en banda = 0 dB' : 'Double-tap band = 0 dB'}
+        </span>
+      </div>
+
+      {/* 32-Band Interactive Fader Bank */}
+      <div
+        ref={bankRef}
+        className="rounded-xl bg-zinc-900/70 border border-white/10 px-3 py-3.5 overflow-x-auto"
+      >
+        <div className="flex items-center gap-1 w-max min-w-full justify-between">
+          {EQ_FREQUENCIES.map((freq, idx) => (
+            <VerticalEqFader
+              key={freq}
+              freq={freq}
+              value={normalizedGains[idx] ?? 0}
+              enabled={eqEnabled}
+              accentColor={accentColor}
+              active={activeBandIdx === idx}
+              onFocusBand={() => setActiveBandIdx(idx)}
+              onBlurBand={() => setActiveBandIdx((prev) => (prev === idx ? null : prev))}
+              onChange={(db) => onChangeEqBand(idx, db)}
+            />
+          ))}
+        </div>
+      </div>
+    </div>
+  );
 };
 
 interface SheetsAndModalsProps {
@@ -111,6 +528,8 @@ interface SheetsAndModalsProps {
   currentTrack: Track | null;
   queue: Track[];
   currentIndex: number;
+  infinityQueue: boolean;
+  infinityLoading?: boolean;
   likedTrackIds: Set<string>;
   connectedServices: string[];
   youtubeAccount: YouTubeAccount | null;
@@ -131,10 +550,15 @@ interface SheetsAndModalsProps {
   onDeletePlaylist: (playlistId: string) => void;
   onPlayQueue: (tracks: Track[], idx: number) => void;
   onJumpToQueueIndex: (idx: number) => void;
+  onRemoveFromQueueIndex: (idx: number) => void;
+  onToggleInfinityQueue: () => void;
+  onLoadMoreSimilar: () => void;
   onTriggerFileImport: () => void;
   onTriggerArtistsImport: () => void;
   onTriggerAudioImport: () => void;
   onTriggerAudioFolderImport: () => void;
+  onTriggerRecoverLocal?: () => void;
+  brokenLocalCount?: number;
   onComposeQuickMix: () => void;
   importLinkError: string | null;
   onImportLink: (url: string, title?: string, artist?: string) => Promise<void>;
@@ -174,6 +598,8 @@ export const SheetsAndModals: React.FC<SheetsAndModalsProps> = ({
   currentTrack,
   queue,
   currentIndex,
+  infinityQueue,
+  infinityLoading = false,
   likedTrackIds,
   connectedServices,
   youtubeAccount,
@@ -194,10 +620,15 @@ export const SheetsAndModals: React.FC<SheetsAndModalsProps> = ({
   onDeletePlaylist,
   onPlayQueue,
   onJumpToQueueIndex,
+  onRemoveFromQueueIndex,
+  onToggleInfinityQueue,
+  onLoadMoreSimilar,
   onTriggerFileImport,
   onTriggerArtistsImport,
   onTriggerAudioImport,
   onTriggerAudioFolderImport,
+  onTriggerRecoverLocal,
+  brokenLocalCount = 0,
   onComposeQuickMix,
   importLinkError,
   onImportLink,
@@ -224,7 +655,7 @@ export const SheetsAndModals: React.FC<SheetsAndModalsProps> = ({
   onContextAddToPlaylist,
   onSaveTrackEdits,
 }) => {
-  const es = lang === 'es';
+  const es = resolveLanguage(lang) === 'es';
   const [plName, setPlName] = useState('');
   const [plDesc, setPlDesc] = useState('');
   const [linkUrl, setLinkUrl] = useState('');
@@ -335,7 +766,12 @@ export const SheetsAndModals: React.FC<SheetsAndModalsProps> = ({
   );
 
   return (
-    <SheetShell open={!!activeSheet} title={sheetTitle} onClose={onClose}>
+    <SheetShell
+      open={!!activeSheet}
+      title={sheetTitle}
+      maxWidthClass={activeSheet === 'eq' ? 'sm:max-w-3xl' : 'sm:max-w-lg'}
+      onClose={onClose}
+    >
       {activeSheet === 'libPlus' && (
         <div className="space-y-1">
           <ActionButton
@@ -369,8 +805,8 @@ export const SheetsAndModals: React.FC<SheetsAndModalsProps> = ({
           />
           <ActionButton
             icon={FolderOpen}
-            label={translate(lang, 'sheetFolder')}
-            sub="MP3, M4A, FLAC, OGG, WAV + JPG/PNG"
+            label={es ? 'Elegir MP3s / audios locales' : 'Pick MP3 / local audio files'}
+            sub="MP3, FLAC, M4A, AAC, OGG, WAV + JPG/PNG"
             onClick={() => {
               onClose();
               onTriggerAudioImport();
@@ -378,13 +814,40 @@ export const SheetsAndModals: React.FC<SheetsAndModalsProps> = ({
           />
           <ActionButton
             icon={FolderOpen}
-            label={es ? 'Carpeta de música y carátulas' : 'Music folder & covers'}
-            sub={es ? 'Carga toda una carpeta de MP3s y portadas' : 'Load an entire folder of MP3s & cover art'}
+            label={es ? 'Carpeta estilo Poweramp' : 'Poweramp-style Music Folder'}
+            sub={
+              es
+                ? 'Escaneo recursivo de subcarpetas, tags y portadas'
+                : 'Recursive folder scan with tags & album art'
+            }
             onClick={() => {
               onClose();
               onTriggerAudioFolderImport();
             }}
           />
+          {onTriggerRecoverLocal && (
+            <ActionButton
+              icon={RefreshCw}
+              label={
+                brokenLocalCount
+                  ? es
+                    ? `Recuperar audios locales (${brokenLocalCount})`
+                    : `Recover local playback (${brokenLocalCount})`
+                  : es
+                  ? 'Recuperar / re-vincular audio local'
+                  : 'Recover / re-link local audio'
+              }
+              sub={
+                es
+                  ? 'Restaura MP3s y playlists del almacenamiento interno'
+                  : 'Restore local MP3s & playlist links from internal storage'
+              }
+              onClick={() => {
+                onClose();
+                onTriggerRecoverLocal();
+              }}
+            />
+          )}
           <ActionButton
             icon={Wand2}
             label={translate(lang, 'sheetCompose')}
@@ -607,37 +1070,101 @@ export const SheetsAndModals: React.FC<SheetsAndModalsProps> = ({
       )}
 
       {activeSheet === 'queue' && (
-        <div className="space-y-2">
+        <div className="space-y-3">
+          {/* Infinity Queue + Load More Similar Controls */}
+          <div className="flex flex-wrap items-center justify-between gap-2 pb-1 border-b border-white/10">
+            <button
+              type="button"
+              onClick={onToggleInfinityQueue}
+              className={`h-9 px-3 rounded-xl border text-xs font-semibold inline-flex items-center gap-2 transition-colors ${
+                infinityQueue
+                  ? 'bg-white/15 border-white/25 text-white'
+                  : 'bg-zinc-900 border-white/10 text-zinc-400 hover:text-white'
+              }`}
+              style={infinityQueue ? { borderColor: `${accentColor}88`, color: accentColor } : undefined}
+            >
+              <InfinityIcon className="w-4 h-4" />
+              <span>{es ? 'Cola infinita' : 'Infinity queue'}</span>
+            </button>
+
+            <button
+              type="button"
+              disabled={infinityLoading || !currentTrack}
+              onClick={onLoadMoreSimilar}
+              className="h-9 px-3 rounded-xl bg-zinc-900 hover:bg-zinc-800 border border-white/10 text-xs font-semibold text-zinc-100 inline-flex items-center gap-1.5 disabled:opacity-45"
+            >
+              <Plus className={`w-3.5 h-3.5 ${infinityLoading ? 'animate-spin' : ''}`} />
+              <span>
+                {infinityLoading
+                  ? es
+                    ? 'Cargando...'
+                    : 'Loading...'
+                  : es
+                  ? 'Más similares'
+                  : 'More similar'}
+              </span>
+            </button>
+          </div>
+
           {queue.length === 0 ? (
             <p className="py-10 text-center text-sm text-zinc-500">{translate(lang, 'queue')}</p>
           ) : (
-            <>
+            <div className="space-y-1">
               {queue.slice(0, visibleQueueCount).map((tr, i) => {
                 const active = i === currentIndex;
                 return (
-                  <button
+                  <div
                     key={`${tr.id}_${i}`}
-                    type="button"
-                    onClick={() => {
-                      onJumpToQueueIndex(i);
-                      onClose();
-                    }}
-                    className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-left transition-colors ${
+                    className={`w-full flex items-center gap-2 px-2.5 py-2 rounded-xl transition-colors ${
                       active ? 'bg-white/10' : 'hover:bg-white/[0.04]'
                     }`}
                   >
-                    <span className="w-5 text-xs font-mono-tabular text-zinc-500 text-center">{i + 1}</span>
-                    <CoverArt track={tr} alt={tr.title} className="w-10 h-10" rounded="rounded-lg" />
-                    <div className="min-w-0 flex-1">
-                      <p className="text-sm font-semibold truncate" style={active ? { color: accentColor } : undefined}>
-                        {tr.title}
-                      </p>
-                      <p className="text-xs text-zinc-400 truncate">{tr.artist}</p>
-                    </div>
-                    <span className="text-xs font-mono-tabular text-zinc-500">
-                      {tr.duration > 0 ? formatTime(tr.duration) : 'LIVE'}
-                    </span>
-                  </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onJumpToQueueIndex(i);
+                        onClose();
+                      }}
+                      className="min-w-0 flex-1 flex items-center gap-3 text-left"
+                    >
+                      <span className="w-5 text-xs font-mono-tabular text-zinc-500 text-center shrink-0">
+                        {i + 1}
+                      </span>
+                      <CoverArt track={tr} alt={tr.title} className="w-10 h-10 shrink-0" rounded="rounded-lg" />
+                      <div className="min-w-0 flex-1">
+                        <p
+                          className="text-sm font-semibold truncate"
+                          style={active ? { color: accentColor } : undefined}
+                        >
+                          {tr.title}
+                        </p>
+                        <p className="text-xs text-zinc-400 truncate">{tr.artist}</p>
+                      </div>
+                      <span className="text-xs font-mono-tabular text-zinc-500 shrink-0">
+                        {tr.duration > 0 ? formatTime(tr.duration) : 'LIVE'}
+                      </span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => onContextNotInterested(tr)}
+                      className="min-w-[34px] min-h-[34px] rounded-lg flex items-center justify-center text-zinc-400 hover:text-rose-400 hover:bg-rose-500/10 transition-colors shrink-0"
+                      aria-label={translate(lang, 'notInterested')}
+                      title={translate(lang, 'notInterested')}
+                    >
+                      <Ban className="w-4 h-4" />
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => onRemoveFromQueueIndex(i)}
+                      className="min-w-[34px] min-h-[34px] rounded-lg flex items-center justify-center text-zinc-400 hover:text-white hover:bg-white/10 transition-colors shrink-0"
+                      aria-label={translate(lang, 'remove')}
+                      title={translate(lang, 'remove')}
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
+                  </div>
                 );
               })}
               {queue.length > visibleQueueCount && (
@@ -651,7 +1178,7 @@ export const SheetsAndModals: React.FC<SheetsAndModalsProps> = ({
                     : `Show more (${queue.length - visibleQueueCount} remaining)`}
                 </button>
               )}
-            </>
+            </div>
           )}
         </div>
       )}
@@ -705,80 +1232,18 @@ export const SheetsAndModals: React.FC<SheetsAndModalsProps> = ({
       )}
 
       {activeSheet === 'eq' && (
-        <div className="space-y-5">
-          <div className="flex items-center justify-between">
-            <span className="text-sm font-semibold text-white">5-Band Equalizer</span>
-            <button
-              type="button"
-              onClick={() => onToggleEqEnabled(!eqEnabled)}
-              className={`px-4 h-9 rounded-full text-xs font-bold transition-colors ${
-                eqEnabled ? 'text-zinc-950' : 'bg-zinc-800 text-zinc-400'
-              }`}
-              style={eqEnabled ? { backgroundColor: accentColor } : undefined}
-            >
-              {eqEnabled ? 'ON' : 'OFF'}
-            </button>
-          </div>
-
-          <div className="flex flex-wrap gap-1.5">
-            {(Object.keys(EQ_PRESETS) as EqPresetId[]).map((p) => (
-              <button
-                key={p}
-                type="button"
-                onClick={() => onSelectEqPreset(p)}
-                className={`min-h-[34px] px-3 rounded-lg text-xs font-semibold capitalize ${
-                  eqPreset === p ? 'text-zinc-950' : 'bg-zinc-900 text-zinc-300 border border-white/10'
-                }`}
-                style={eqPreset === p ? { backgroundColor: accentColor } : undefined}
-              >
-                {p}
-              </button>
-            ))}
-          </div>
-
-          <div className="space-y-2 rounded-xl bg-zinc-900/70 border border-white/10 p-4">
-            <div className="flex justify-between text-xs">
-              <span className="text-zinc-400">Preamp</span>
-              <span className="font-mono-tabular text-white">{eqPreamp > 0 ? `+${eqPreamp}` : eqPreamp} dB</span>
-            </div>
-            <input
-              type="range"
-              min={-12}
-              max={12}
-              step={0.5}
-              value={eqPreamp}
-              onChange={(e) => onChangeEqPreamp(parseFloat(e.target.value))}
-              className="melodic-range w-full"
-            />
-          </div>
-
-          <div className="grid grid-cols-5 gap-2 rounded-xl bg-zinc-900/70 border border-white/10 p-4">
-            {EQ_FREQUENCIES.map((freq, idx) => {
-              const label = freq >= 1000 ? `${freq / 1000}k` : `${freq}`;
-              const val = eqGains[idx] || 0;
-              return (
-                <div key={freq} className="flex flex-col items-center gap-2">
-                  <span className="text-[11px] font-mono-tabular text-zinc-300">
-                    {val > 0 ? `+${val}` : val}
-                  </span>
-                  <div className="h-36 flex items-center justify-center">
-                    <input
-                      type="range"
-                      min={-12}
-                      max={12}
-                      step={0.5}
-                      value={val}
-                      onChange={(e) => onChangeEqBand(idx, parseFloat(e.target.value))}
-                      className="melodic-range w-32 -rotate-90"
-                      aria-label={`${label} Hz band`}
-                    />
-                  </div>
-                  <span className="text-[11px] font-mono-tabular text-zinc-400">{label}</span>
-                </div>
-              );
-            })}
-          </div>
-        </div>
+        <Equalizer32Panel
+          es={es}
+          accentColor={accentColor}
+          eqEnabled={eqEnabled}
+          eqPreset={eqPreset}
+          eqGains={eqGains}
+          eqPreamp={eqPreamp}
+          onToggleEqEnabled={onToggleEqEnabled}
+          onSelectEqPreset={onSelectEqPreset}
+          onChangeEqBand={onChangeEqBand}
+          onChangeEqPreamp={onChangeEqPreamp}
+        />
       )}
 
       {activeSheet === 'platform' && (
@@ -817,6 +1282,7 @@ export const SheetsAndModals: React.FC<SheetsAndModalsProps> = ({
       {activeSheet === 'language' && (
         <div className="divide-y divide-white/5 rounded-xl bg-zinc-900/70 border border-white/10 overflow-hidden">
           {[
+            ['system', `🌐 ${translate(lang, 'systemDefault')}`],
             ['es', '🇪🇸 Español'],
             ['en', '🇺🇸 English'],
           ].map(([code, label]) => (
@@ -1130,6 +1596,15 @@ export const SheetsAndModals: React.FC<SheetsAndModalsProps> = ({
             icon={Clock}
             label={translate(lang, 'sleep')}
             onClick={() => onOpenSheet('timer')}
+          />
+          <ActionButton
+            icon={Ban}
+            label={translate(lang, 'notInterested')}
+            danger
+            onClick={() => {
+              onContextNotInterested(currentTrack);
+              onClose();
+            }}
           />
         </div>
       )}

@@ -80,3 +80,16 @@ export const SettingsHexIcon: React.FC<NavIconProps> = ({ active, className = 'w
     />
   </svg>
 );
+
+export const StreamingCloudIcon: React.FC<NavIconProps> = ({ active, className = 'w-6 h-6' }) => (
+  <svg viewBox="0 0 24 24" fill="none" className={className} aria-hidden="true">
+    <path
+      d="M7.4 18.5H17.2C19.3 18.5 21 16.84 21 14.8C21 12.92 19.55 11.37 17.69 11.14C17.07 8.18 14.43 6 11.3 6C7.77 6 4.9 8.83 4.8 12.34C3.48 12.91 2.6 14.22 2.6 15.72C2.6 17.26 3.85 18.5 5.4 18.5H7.4Z"
+      fill={active ? 'currentColor' : 'none'}
+      stroke="currentColor"
+      strokeWidth="1.8"
+      strokeLinejoin="round"
+    />
+  </svg>
+);
+

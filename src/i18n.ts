@@ -1,4 +1,12 @@
-import type { Language } from './types';
+import type { Language, ResolvedLanguage } from './types';
+
+export function resolveLanguage(lang: Language): ResolvedLanguage {
+  if (lang === 'es' || lang === 'en') return lang;
+  if (typeof navigator !== 'undefined' && navigator.language?.toLowerCase().startsWith('es')) {
+    return 'es';
+  }
+  return 'en';
+}
 
 export const i18n = {
   es: {
@@ -10,6 +18,10 @@ export const i18n = {
     tasteByTrack: 'Taste by track',
     recent: 'Recientes',
     all: 'Todo',
+    allSongs: 'Todas',
+    folders: 'Carpetas',
+    genres: 'Géneros',
+    explorer: 'Explorador',
     playlists: 'Playlists',
     albums: 'Álbumes',
     artists: 'Artistas',
@@ -17,6 +29,7 @@ export const i18n = {
     search: 'Buscar',
     findMusic: 'Buscar música',
     library: 'Biblioteca',
+    streaming: 'Streaming',
     settings: 'Ajustes',
     edit: 'Editar',
     profile: 'Perfil',
@@ -32,6 +45,7 @@ export const i18n = {
     cache: 'Caché',
     proxy: 'Proxy',
     language: 'Idioma',
+    systemDefault: 'Predeterminado del sistema',
     interface: 'Interfaz',
     view: 'Vista',
     miniplayer: 'Miniplayer',
@@ -100,6 +114,13 @@ export const i18n = {
     minutes: 'min',
     close: 'Cerrar',
     remove: 'Quitar',
+    shuffle: 'Aleatorio',
+    recentlyAdded: 'Añadido recientemente',
+    recentlyPlayed: 'Reproducido recientemente',
+    mostPlayed: 'Más reproducido',
+    seeAll: 'Ver todo',
+    local: 'Local',
+    network: 'Red',
   },
   en: {
     appName: 'Melodic',
@@ -110,6 +131,10 @@ export const i18n = {
     tasteByTrack: 'Taste by track',
     recent: 'Recent',
     all: 'All',
+    allSongs: 'All Songs',
+    folders: 'Folders',
+    genres: 'Genres',
+    explorer: 'Explorer',
     playlists: 'Playlists',
     albums: 'Albums',
     artists: 'Artists',
@@ -117,6 +142,7 @@ export const i18n = {
     search: 'Search',
     findMusic: 'Find music',
     library: 'Library',
+    streaming: 'Streaming',
     settings: 'Settings',
     edit: 'Edit',
     profile: 'Profile',
@@ -132,6 +158,7 @@ export const i18n = {
     cache: 'Cache',
     proxy: 'Proxy',
     language: 'Language',
+    systemDefault: 'System default',
     interface: 'Interface',
     view: 'View',
     miniplayer: 'Miniplayer',
@@ -200,11 +227,19 @@ export const i18n = {
     minutes: 'min',
     close: 'Close',
     remove: 'Remove',
+    shuffle: 'Shuffle',
+    recentlyAdded: 'Recently Added',
+    recentlyPlayed: 'Recently Played',
+    mostPlayed: 'Most Played',
+    seeAll: 'See All',
+    local: 'Local',
+    network: 'Network',
   },
 } as const;
 
 export type I18nKey = keyof typeof i18n.en;
 
 export function translate(lang: Language, key: I18nKey): string {
-  return i18n[lang]?.[key] || i18n.en[key] || key;
+  const resolved = resolveLanguage(lang);
+  return i18n[resolved]?.[key] || i18n.en[key] || key;
 }

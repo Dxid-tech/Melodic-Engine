@@ -1,5 +1,6 @@
-export type Language = 'es' | 'en';
-export type NavTab = 'home' | 'search' | 'library' | 'settings';
+export type Language = 'system' | 'es' | 'en';
+export type ResolvedLanguage = 'es' | 'en';
+export type NavTab = 'home' | 'library' | 'search' | 'streaming' | 'settings';
 export type PlatformId =
   | 'youtube'
   | 'soundcloud'
@@ -9,7 +10,16 @@ export type PlatformId =
   | 'vk'
   | 'radio'
   | 'all';
-export type LibrarySubtab = 'all' | 'playlists' | 'albums' | 'artists';
+export type LibrarySubtab =
+  | 'all'
+  | 'songs'
+  | 'folders'
+  | 'albums'
+  | 'artists'
+  | 'genres'
+  | 'favorites'
+  | 'playlists'
+  | 'explorer';
 export type SearchChip = 'all' | 'tracks' | 'albums' | 'artists' | 'playlists';
 export type SortMode = 'recent' | 'alpha' | 'count';
 export type RepeatMode = 'off' | 'all' | 'one';
@@ -18,21 +28,100 @@ export type PlayerLayout = 'standard' | 'vinyl' | 'big';
 export type PlayerBackground = 'none' | 'tint' | 'unified' | 'cover' | 'color';
 export type RestoreMode = 'nothing' | 'track';
 export type EqPresetId = 'flat' | 'bass' | 'pop' | 'rock' | 'electronic' | 'vocal' | 'jazz' | 'custom';
+export type HomeSourceFilter = 'all' | 'local' | 'network';
+
+export interface AudioEngineSettings {
+  audioDriver: 'webaudio' | 'html5' | 'direct';
+  fixed16Bit: boolean;
+  usbDacExclusive: boolean;
+  usbSampleRate: '44.1 kHz' | '48 kHz' | '88.2 kHz' | '96 kHz' | '176.4 kHz' | '192 kHz' | '384 kHz';
+  usbBitDepth: '16-bit' | '24-bit' | '32-bit';
+  usbPacketSize: '32 packets/URB' | '64 packets/URB' | '128 packets/URB' | '256 packets/URB';
+  dsdMode: 'PCM Conversion' | 'DoP (DSD over PCM)' | 'Native DSD';
+  btExclusive: boolean;
+  btDeviceName: string;
+  btSampleRate: '44100 Hz' | '48000 Hz' | '88200 Hz' | '96000 Hz';
+  btBitDepth: '16-bit' | '24-bit' | '32-bit';
+  btCodec: 'SBC' | 'AAC' | 'aptX' | 'aptX HD' | 'LDAC' | 'LHDC';
+  soxQuality: 'Quick' | 'Low' | 'Medium' | 'High' | 'Very High (slowest)';
+  soxPhase: 'Minimum Phase' | 'Intermediate Phase' | 'Linear Phase';
+  soxDithering: 'None' | 'Rectangular' | 'Triangular' | 'Triangular (High-Pass)' | 'Shibata';
+  soxCutoffRatio: number;
+  monoPlayback: boolean;
+  stereoSwap: boolean;
+  process64Bit: boolean;
+  extendedFlags: boolean;
+  playNextFolder: boolean;
+  audioFocus: 'duck' | 'pause' | 'ignore';
+  browserCaptureRate: '44.1 kHz' | '48 kHz';
+}
+
+export interface DisplaySettings {
+  uiScale: number;
+  disableTabletLayout: boolean;
+  usePreviousUi: boolean;
+  reduceEffects: boolean;
+  showNetworkAlbumArt: boolean;
+}
+
+export interface CloudStorageEntry {
+  id: string;
+  provider: 'google_drive' | 'onedrive';
+  accountLabel: string;
+  connectedAt: number;
+}
+
+export interface NetworkStorageEntry {
+  id: string;
+  protocol: 'SMB' | 'FTP' | 'SFTP' | 'WebDAV';
+  name: string;
+  host: string;
+  username?: string;
+  path?: string;
+  addedAt: number;
+}
+
+export interface RegisteredFolder {
+  id: string;
+  name: string;
+  source: string;
+  addedAt: number;
+  lastScannedAt?: number;
+  trackCount?: number;
+  mode?: 'handle' | 'indexeddb';
+  needsPermission?: boolean;
+}
+
+export interface StreamingSettings {
+  cloudStorages: CloudStorageEntry[];
+  networkStorages: NetworkStorageEntry[];
+  dlnaMediaServer: boolean;
+  dlnaUpnpRenderer: boolean;
+  networkIndexingFolders: string[];
+  autoScanLibrary: boolean;
+  tagEncoding: 'UTF-8' | 'ISO-8859-1' | 'Windows-1252';
+}
 
 export interface Track {
   id: string;
   title: string;
   artist: string;
   album?: string;
+  folder?: string;
   platform: 'youtube' | 'soundcloud' | 'spotify' | 'deezer' | 'vk' | 'yandex' | 'radio' | 'local';
   cover?: string;
   duration: number;
   youtubeId?: string | null;
   src: string;
+  storageUri?: string;
+  relativePath?: string;
+  fileName?: string;
+  fileSize?: number;
   year?: string;
   genre?: string;
   mime?: string;
   codec?: string;
+  addedAt?: number;
 }
 
 export interface Playlist {
@@ -80,4 +169,7 @@ export type SettingsSubpageKey =
   | 'player'
   | 'miniplayer'
   | 'customization'
-  | 'import_menu';
+  | 'import_menu'
+  | 'network_folders'
+  | 'other_library'
+  | 'app_info';

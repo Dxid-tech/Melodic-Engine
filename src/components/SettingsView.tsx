@@ -1,30 +1,64 @@
 import React, { useState } from 'react';
 import {
   Activity,
+  AudioLines,
+  BatteryCharging,
   Bell,
+  Bluetooth,
+  Brush,
   ChevronLeft,
   ChevronRight,
+  Cloud,
+  CloudUpload,
+  Cpu,
   Database,
   Disc,
   Download,
+  Eraser,
   Eye,
   FileUp,
+  Folder,
+  Gauge,
   Gem,
   Globe,
   HardDrive,
+  Headphones,
   Heart,
+  History,
+  Image as ImageIcon,
+  Info,
   Layers,
   Palette,
   PlaySquare,
   Radio,
+  RefreshCw,
+  RotateCcw,
+  Scissors,
+  Search,
+  Shuffle,
   Sliders,
   SlidersHorizontal,
+  Smartphone,
   Sparkles,
+  Speaker,
   Trash2,
+  Usb,
   User,
+  Volume2,
+  Waves,
+  X,
+  ZoomIn,
 } from 'lucide-react';
-import { translate } from '../i18n';
+import { resolveLanguage, translate } from '../i18n';
+import {
+  DEFAULT_APK_API_ORIGIN,
+  getAndroidApiOrigin,
+  isAndroidApkRuntime,
+  setAndroidApiOrigin,
+} from '../lib/androidBridge';
 import type {
+  AudioEngineSettings,
+  DisplaySettings,
   Language,
   MiniPlayerStyle,
   PlatformId,
@@ -32,8 +66,22 @@ import type {
   PlayerLayout,
   RestoreMode,
   SettingsSubpageKey,
+  StreamingSettings,
   UserProfile,
 } from '../types';
+
+interface OptionItem<T extends string> {
+  value: T;
+  label: string;
+  desc?: string;
+}
+
+interface PickerState {
+  title: string;
+  value: string;
+  options: Array<OptionItem<string>>;
+  onSelect: (val: string) => void;
+}
 
 interface SettingsViewProps {
   lang: Language;
@@ -50,9 +98,15 @@ interface SettingsViewProps {
   insertPos: 'start' | 'end';
   continueQueue: boolean;
   proxyHost: string;
-  stats: { plays: number; liked: number; playlists: number; downloads: number; catalog: number; recent: number };
+  stats: { plays: number; liked: number; playlists: number; downloads: number; catalog: number; recent: number; hidden?: number };
   prefs: Record<string, boolean>;
   tasteGenres: string[];
+  audioSettings: AudioEngineSettings;
+  displaySettings: DisplaySettings;
+  streamingSettings: StreamingSettings;
+  onUpdateAudioSettings: (patch: Partial<AudioEngineSettings>) => void;
+  onUpdateDisplaySettings: (patch: Partial<DisplaySettings>) => void;
+  onUpdateStreamingSettings: (patch: Partial<StreamingSettings>) => void;
   onTogglePref: (key: string) => void;
   onUpdateProfile: (p: UserProfile) => void;
   onToggleTasteGenre: (g: string) => void;
@@ -72,10 +126,20 @@ interface SettingsViewProps {
   onOpenServices: () => void;
   onOpenEq: () => void;
   onClearHistory: () => void;
+  onRestoreHidden?: () => void;
   onClearCache: () => void;
   onFactoryReset: () => void;
+  onResetSelectedDefaults: (categories: {
+    audio: boolean;
+    display: boolean;
+    playback: boolean;
+    library: boolean;
+  }) => void;
+  onRescanLibrary: () => void;
+  onCleanupLibrary: () => void;
   onSignOutAll: () => void;
   onExportData: () => void;
+  onTriggerRestoreBackup: () => void;
   onTriggerFileImport: () => void;
   onOpenLinkImport: () => void;
   onTriggerAudioImport: () => void;
@@ -101,6 +165,12 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   stats,
   prefs,
   tasteGenres,
+  audioSettings,
+  displaySettings,
+  streamingSettings,
+  onUpdateAudioSettings,
+  onUpdateDisplaySettings,
+  onUpdateStreamingSettings,
   onTogglePref,
   onUpdateProfile,
   onToggleTasteGenre,
@@ -120,10 +190,15 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   onOpenServices,
   onOpenEq,
   onClearHistory,
+  onRestoreHidden,
   onClearCache,
   onFactoryReset,
+  onResetSelectedDefaults,
+  onRescanLibrary,
+  onCleanupLibrary,
   onSignOutAll,
   onExportData,
+  onTriggerRestoreBackup,
   onTriggerFileImport,
   onOpenLinkImport,
   onTriggerAudioImport,
@@ -135,10 +210,21 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [draftHandle, setDraftHandle] = useState(profile.handle);
   const [draftTags, setDraftTags] = useState(profile.tags);
   const [draftProxy, setDraftProxy] = useState(proxyHost);
+  const [draftApiOrigin, setDraftApiOrigin] = useState(() => getAndroidApiOrigin());
   const [draftBg, setDraftBg] = useState(customBg);
+  const [newNetFolder, setNewNetFolder] = useState('');
   const [resetTapAt, setResetTapAt] = useState(0);
+  const [picker, setPicker] = useState<PickerState | null>(null);
+  const apkRuntime = isAndroidApkRuntime();
+  const [resetDialogOpen, setResetDialogOpen] = useState(false);
+  const [resetCats, setResetCats] = useState({
+    audio: true,
+    display: true,
+    playback: true,
+    library: false,
+  });
 
-  const es = lang === 'es';
+  const es = resolveLanguage(lang) === 'es';
 
   const getStorageKb = () => {
     let total = 0;
@@ -151,11 +237,24 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     return (total / 1024).toFixed(1);
   };
 
-  const Toggle = ({ active, label, onClick }: { active: boolean; label: string; onClick: () => void }) => (
+  const Toggle = ({
+    active,
+    label,
+    disabled = false,
+    onClick,
+  }: {
+    active: boolean;
+    label: string;
+    disabled?: boolean;
+    onClick: () => void;
+  }) => (
     <button
       type="button"
+      disabled={disabled}
       onClick={onClick}
-      className={`settings-toggle w-11 h-6 rounded-full transition-colors p-0.5 shrink-0 ${active ? '' : 'bg-zinc-700'}`}
+      className={`settings-toggle w-11 h-6 rounded-full transition-colors p-0.5 shrink-0 ${
+        active ? '' : 'bg-zinc-700'
+      } ${disabled ? 'opacity-40 cursor-not-allowed' : ''}`}
       style={active ? { backgroundColor: accentColor } : undefined}
       aria-pressed={active}
       role="switch"
@@ -180,6 +279,42 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     setSubpage(k);
   };
 
+  const openPicker = (
+    title: string,
+    value: string,
+    options: Array<OptionItem<string>>,
+    onSelect: (v: string) => void
+  ) => {
+    setPicker({ title, value, options, onSelect });
+  };
+
+  const audioDriverLabel =
+    audioSettings.audioDriver === 'webaudio'
+      ? 'Web Audio API (32/64-bit)'
+      : audioSettings.audioDriver === 'html5'
+      ? 'Direct HTML5 Driver'
+      : 'Direct PCM Engine';
+
+  const audioFocusLabel =
+    audioSettings.audioFocus === 'duck'
+      ? es
+        ? 'Atenuar y reanudar'
+        : 'Duck & resume'
+      : audioSettings.audioFocus === 'pause'
+      ? es
+        ? 'Pausar y reanudar'
+        : 'Pause & resume'
+      : es
+      ? 'Ignorar foco'
+      : 'Ignore focus';
+
+  const langDetailLabel =
+    lang === 'system'
+      ? translate(lang, 'systemDefault')
+      : lang === 'es'
+      ? 'Español'
+      : 'English';
+
   if (subpage) {
     const titles: Record<SettingsSubpageKey, string> = {
       edit_profile: translate(lang, 'edit'),
@@ -197,6 +332,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       miniplayer: translate(lang, 'miniplayer'),
       customization: translate(lang, 'customization'),
       import_menu: translate(lang, 'import'),
+      network_folders: es ? 'Carpetas indexadas de red' : 'Network indexing folders',
+      other_library: es ? 'Otros ajustes de biblioteca' : 'Other library settings',
+      app_info: es ? 'Información de la app' : 'App Info',
     };
 
     return (
@@ -281,6 +419,24 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               </div>
               <Trash2 className="w-4 h-4 text-rose-400" />
             </button>
+            {onRestoreHidden && (
+              <button
+                type="button"
+                disabled={!stats.hidden}
+                onClick={onRestoreHidden}
+                className="w-full flex items-center justify-between px-4 py-3.5 text-left hover:bg-white/[0.04] disabled:opacity-45"
+              >
+                <div>
+                  <p className="text-sm font-semibold text-white">
+                    {es ? 'Restaurar canciones retiradas' : 'Restore hidden songs'}
+                  </p>
+                  <p className="text-xs text-zinc-400">
+                    {stats.hidden || 0} {translate(lang, 'tracks')}
+                  </p>
+                </div>
+                <RotateCcw className="w-4 h-4 text-zinc-400" />
+              </button>
+            )}
             <button
               type="button"
               onClick={onSignOutAll}
@@ -302,8 +458,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               <h3 className="font-display text-lg font-bold text-white">Melodic Open Edition</h3>
               <p className="text-xs text-zinc-400 mt-1">
                 {es
-                  ? 'Todas las funciones desbloqueadas localmente (EQ 5 bandas, YouTube, M3U/CSV).'
-                  : 'All local features unlocked (5-band EQ, YouTube, M3U/CSV import).'}
+                  ? 'Todas las funciones desbloqueadas localmente (EQ 32 bandas, YouTube, M3U/CSV).'
+                  : 'All local features unlocked (32-band EQ, YouTube, M3U/CSV import).'}
               </p>
             </div>
             <button
@@ -393,7 +549,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               >
                 <div>
                   <p className="text-sm font-semibold text-white">{translate(lang, 'equalizer')}</p>
-                  <p className="text-xs text-zinc-400">5 bands + Preamp</p>
+                  <p className="text-xs text-zinc-400">
+                    {es ? 'DSP 32 bandas · 20 Hz – 20 kHz' : '32-band DSP · 20 Hz – 20 kHz'}
+                  </p>
                 </div>
                 <SlidersHorizontal className="w-4 h-4 text-zinc-400" />
               </button>
@@ -718,6 +876,197 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             </button>
           </div>
         )}
+
+        {subpage === 'network_folders' && (
+          <div className="space-y-4">
+            <div className="rounded-2xl bg-zinc-900/70 border border-white/10 p-4 flex gap-2">
+              <input
+                value={newNetFolder}
+                onChange={(e) => setNewNetFolder(e.target.value)}
+                placeholder="smb://192.168.1.50/Music"
+                className="flex-1 h-10 px-3 rounded-xl bg-zinc-950 border border-white/10 text-sm text-white"
+              />
+              <button
+                type="button"
+                onClick={() => {
+                  const v = newNetFolder.trim();
+                  if (!v) return;
+                  onUpdateStreamingSettings({
+                    networkIndexingFolders: Array.from(new Set([v, ...streamingSettings.networkIndexingFolders])),
+                  });
+                  setNewNetFolder('');
+                  onToast(es ? 'Carpeta añadida' : 'Folder added');
+                }}
+                className="px-4 h-10 rounded-xl font-semibold text-xs text-zinc-950"
+                style={{ backgroundColor: accentColor }}
+              >
+                {es ? 'Añadir' : 'Add'}
+              </button>
+            </div>
+            <div className="divide-y divide-white/5 rounded-2xl bg-zinc-900/70 border border-white/10 overflow-hidden">
+              {streamingSettings.networkIndexingFolders.length === 0 ? (
+                <p className="p-6 text-center text-xs text-zinc-400">
+                  {es ? 'No hay carpetas de red indexadas aún' : 'No network indexing folders yet'}
+                </p>
+              ) : (
+                streamingSettings.networkIndexingFolders.map((folder) => (
+                  <div key={folder} className="flex items-center justify-between px-4 py-3">
+                    <span className="text-sm text-zinc-200 truncate">{folder}</span>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onUpdateStreamingSettings({
+                          networkIndexingFolders: streamingSettings.networkIndexingFolders.filter((f) => f !== folder),
+                        })
+                      }
+                      className="text-zinc-400 hover:text-rose-400 p-1"
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
+                  </div>
+                ))
+              )}
+            </div>
+          </div>
+        )}
+
+        {subpage === 'other_library' && (
+          <div className="divide-y divide-white/5 rounded-2xl bg-zinc-900/70 border border-white/10 overflow-hidden">
+            <div className="flex items-center justify-between px-4 py-3.5">
+              <div>
+                <p className="text-sm font-semibold text-white">{es ? 'Escaneo automático' : 'Auto-scan library'}</p>
+                <p className="text-xs text-zinc-400">
+                  {es ? 'Detectar cambios al iniciar' : 'Detect new local or network tracks on startup'}
+                </p>
+              </div>
+              <Toggle
+                active={streamingSettings.autoScanLibrary}
+                label={es ? 'Escaneo automático' : 'Auto-scan library'}
+                onClick={() => onUpdateStreamingSettings({ autoScanLibrary: !streamingSettings.autoScanLibrary })}
+              />
+            </div>
+
+            <button
+              type="button"
+              onClick={() =>
+                openPicker(
+                  es ? 'Codificación de etiquetas' : 'Tag encoding',
+                  streamingSettings.tagEncoding,
+                  [
+                    { value: 'UTF-8', label: 'UTF-8' },
+                    { value: 'ISO-8859-1', label: 'ISO-8859-1 (Latin-1)' },
+                    { value: 'Windows-1252', label: 'Windows-1252' },
+                  ],
+                  (val) =>
+                    onUpdateStreamingSettings({
+                      tagEncoding: val as StreamingSettings['tagEncoding'],
+                    })
+                )
+              }
+              className="w-full flex items-center justify-between px-4 py-3.5 text-left hover:bg-white/[0.04]"
+            >
+              <div>
+                <p className="text-sm font-semibold text-white">{es ? 'Codificación de etiquetas' : 'Tag encoding'}</p>
+                <p className="text-xs text-zinc-400">{streamingSettings.tagEncoding}</p>
+              </div>
+              <ChevronRight className="w-4 h-4 text-zinc-500" />
+            </button>
+
+            <button
+              type="button"
+              onClick={onCleanupLibrary}
+              className="w-full flex items-center justify-between px-4 py-3.5 text-left hover:bg-white/[0.04]"
+            >
+              <div>
+                <p className="text-sm font-semibold text-rose-400">{es ? 'Reiniciar índice de biblioteca' : 'Reset library index'}</p>
+                <p className="text-xs text-zinc-400">{es ? 'Limpia entradas inválidas y ocultas' : 'Purges invalid and hidden entries'}</p>
+              </div>
+              <RotateCcw className="w-4 h-4 text-rose-400" />
+            </button>
+          </div>
+        )}
+
+        {subpage === 'app_info' && (
+          <div className="space-y-4">
+            <div className="rounded-2xl bg-zinc-900/70 border border-white/10 p-5 space-y-2">
+              <div className="flex items-center justify-between gap-3">
+                <p className="font-display text-lg font-bold text-white">Melodic Android APK</p>
+                <span className="px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-amber-500/15 text-amber-300 border border-amber-500/30">
+                  {apkRuntime ? 'Android APK' : 'Web Preview'}
+                </span>
+              </div>
+              <p className="text-xs text-zinc-400">app.melodic.player · Version 2.0.1 · SDK 24–35</p>
+              <p className="text-xs text-zinc-400 leading-relaxed pt-2">
+                {es
+                  ? 'Arquitectura nativa Capacitor para Android APK con acceso a almacenamiento de audio local, servicio de reproducción en primer plano, ecualizador DSP de 32 bandas, filtrado SoX y bóveda offline.'
+                  : 'Native Capacitor Android APK shell with local media storage permissions, foreground playback service, 32-band DSP equalizer, SoX filtering, and offline vault.'}
+              </p>
+            </div>
+
+            <div className="rounded-2xl bg-zinc-900/70 border border-white/10 p-4 space-y-3">
+              <div>
+                <p className="text-sm font-semibold text-white">
+                  {es ? 'Servidor API para APK compilado' : 'API Server for compiled APK'}
+                </p>
+                <p className="text-xs text-zinc-400 mt-0.5">
+                  {es
+                    ? 'Dentro del APK instalado en Android, las búsquedas, emisoras y proxy de streaming se conectan a este servidor.'
+                    : 'Inside the installed Android APK, search, radio, and stream proxy requests route to this host.'}
+                </p>
+              </div>
+              <input
+                type="url"
+                value={draftApiOrigin}
+                onChange={(e) => setDraftApiOrigin(e.target.value)}
+                placeholder={DEFAULT_APK_API_ORIGIN}
+                className="w-full px-3.5 py-2.5 rounded-xl bg-black/50 border border-white/10 text-xs text-white focus:outline-none focus:border-amber-500"
+              />
+              <div className="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const saved = setAndroidApiOrigin(draftApiOrigin);
+                    setDraftApiOrigin(saved);
+                    onToast(es ? 'Servidor API del APK actualizado' : 'APK API server updated');
+                  }}
+                  className="px-4 py-2 rounded-xl bg-amber-500 text-black text-xs font-bold hover:bg-amber-400 transition"
+                >
+                  {es ? 'Guardar URL' : 'Save URL'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const reset = setAndroidApiOrigin('');
+                    setDraftApiOrigin(reset);
+                    onToast(es ? 'URL por defecto restaurada' : 'Default URL restored');
+                  }}
+                  className="px-4 py-2 rounded-xl bg-white/10 text-zinc-200 text-xs font-semibold hover:bg-white/15 transition"
+                >
+                  {es ? 'Restaurar' : 'Reset'}
+                </button>
+              </div>
+            </div>
+
+            <div className="divide-y divide-white/5 rounded-2xl bg-zinc-900/70 border border-white/10 overflow-hidden text-xs text-zinc-300">
+              <div className="px-4 py-3 flex justify-between gap-3">
+                <span>Capacitor Android</span>
+                <span className="text-zinc-500">app.melodic.player</span>
+              </div>
+              <div className="px-4 py-3 flex justify-between gap-3">
+                <span>{es ? 'Permisos nativos' : 'Native permissions'}</span>
+                <span className="text-zinc-500 text-right">READ_MEDIA_AUDIO · FOREGROUND_SERVICE</span>
+              </div>
+              <div className="px-4 py-3 flex justify-between gap-3">
+                <span>{es ? 'Compilación APK' : 'APK build'}</span>
+                <span className="text-zinc-500 text-right">npm run cap:sync · Android Studio / CI</span>
+              </div>
+              <div className="px-4 py-3 flex justify-between gap-3">
+                <span>Web Audio DSP + React</span>
+                <span className="text-zinc-500">32-Band EQ · MIT</span>
+              </div>
+            </div>
+          </div>
+        )}
       </div>
     );
   }
@@ -726,31 +1075,69 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     icon: Icon,
     label,
     detail,
+    sub,
+    disabled = false,
     onClick,
   }: {
     icon: React.ComponentType<{ className?: string }>;
     label: string;
     detail?: string;
+    sub?: string;
+    disabled?: boolean;
     onClick: () => void;
   }) => (
     <button
       type="button"
+      disabled={disabled}
       onClick={onClick}
-      className="settings-row group w-full min-h-[52px] flex items-center justify-between px-4 py-3 text-left transition-colors"
+      className={`settings-row group w-full min-h-[54px] flex items-center justify-between gap-3 px-4 py-3 text-left transition-colors ${
+        disabled ? 'opacity-45 cursor-not-allowed' : ''
+      }`}
     >
-      <div className="flex items-center gap-3.5 min-w-0">
+      <div className="flex items-center gap-3.5 min-w-0 flex-1">
         <Icon className="settings-row-icon w-5 h-5 shrink-0" />
-        <span className="text-sm font-medium text-zinc-100 truncate">{label}</span>
+        <div className="min-w-0">
+          <p className="text-sm font-medium text-zinc-100 truncate">{label}</p>
+          {(sub || detail) && <p className="text-xs text-zinc-400 leading-snug mt-0.5">{sub || detail}</p>}
+        </div>
       </div>
-      <div className="flex items-center gap-2 shrink-0">
-        {detail && <span className="text-xs text-zinc-400">{detail}</span>}
-        <ChevronRight className="w-4 h-4 text-zinc-600 transition-transform group-hover:translate-x-0.5" />
-      </div>
+      <ChevronRight className="w-4 h-4 text-zinc-600 transition-transform group-hover:translate-x-0.5 shrink-0" />
     </button>
   );
 
+  const ToggleRow = ({
+    icon: Icon,
+    label,
+    sub,
+    active,
+    disabled = false,
+    onToggle,
+  }: {
+    icon: React.ComponentType<{ className?: string }>;
+    label: string;
+    sub?: string;
+    active: boolean;
+    disabled?: boolean;
+    onToggle: () => void;
+  }) => (
+    <div
+      className={`flex items-center justify-between gap-3 px-4 py-3.5 ${
+        disabled ? 'opacity-45' : ''
+      }`}
+    >
+      <div className="flex items-center gap-3.5 min-w-0 flex-1">
+        <Icon className="settings-row-icon w-5 h-5 shrink-0" />
+        <div className="min-w-0">
+          <p className="text-sm font-medium text-zinc-100">{label}</p>
+          {sub && <p className="text-xs text-zinc-400 leading-snug mt-0.5">{sub}</p>}
+        </div>
+      </div>
+      <Toggle active={active} label={label} disabled={disabled} onClick={onToggle} />
+    </div>
+  );
+
   return (
-    <div className="settings-view space-y-8 pb-8 max-w-3xl">
+    <div className="settings-view space-y-7 pb-8 max-w-3xl">
       <header className="settings-hero">
         <div className="min-w-0">
           <p className="settings-kicker">{es ? 'TU ESPACIO MUSICAL' : 'YOUR MUSIC SPACE'}</p>
@@ -758,7 +1145,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             {translate(lang, 'settings')}
           </h1>
           <p className="text-sm text-zinc-400 mt-1">
-            {es ? 'Ajusta Melodic a tu manera.' : 'Make Melodic feel like yours.'}
+            {es ? 'Ajusta Melodic y el motor de audio a tu manera.' : 'Make Melodic & its audio engine feel like yours.'}
           </p>
         </div>
         <div className="settings-hero-mark" aria-hidden="true">
@@ -779,7 +1166,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             <h2 className="font-display text-lg font-bold text-white truncate">{profile.name}</h2>
             <p className="text-xs text-zinc-400 truncate">
               {profile.handle} ·{' '}
-              {new Date().toLocaleDateString(lang === 'es' ? 'es-ES' : 'en-US', {
+              {new Date().toLocaleDateString(es ? 'es-ES' : 'en-US', {
                 year: 'numeric',
                 month: 'long',
                 day: 'numeric',
@@ -797,7 +1184,592 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         </button>
       </div>
 
-      {/* Account & Preferences */}
+      {/* Audio Driver (Screenshot 1) */}
+      <div className="settings-group space-y-2">
+        <p className="settings-group-title text-xs font-semibold text-zinc-400 px-1">
+          {es ? 'Controlador de audio' : 'Audio Driver'}
+        </p>
+        <div className="divide-y divide-white/5 rounded-2xl bg-zinc-900/60 border border-white/5 overflow-hidden">
+          <Row
+            icon={Speaker}
+            label={es ? 'Controlador de audio' : 'Audio Driver'}
+            sub={audioDriverLabel}
+            onClick={() =>
+              openPicker(
+                es ? 'Controlador de audio' : 'Audio Driver',
+                audioSettings.audioDriver,
+                [
+                  { value: 'webaudio', label: 'Web Audio API (32/64-bit)', desc: 'Full EQ, Mono/Stereo DSP & SoX filter' },
+                  { value: 'html5', label: 'Direct HTML5 Driver', desc: 'Low-overhead native browser media element' },
+                  { value: 'direct', label: 'Direct PCM Engine', desc: 'High-precision audio context path' },
+                ],
+                (v) => onUpdateAudioSettings({ audioDriver: v as AudioEngineSettings['audioDriver'] })
+              )
+            }
+          />
+          <ToggleRow
+            icon={Headphones}
+            label="Fixed 16-bit"
+            sub={
+              audioSettings.btExclusive
+                ? es
+                  ? 'Desactivado mientras el modo exclusivo Bluetooth está conectado'
+                  : 'Disabled while Bluetooth exclusive mode is connected'
+                : es
+                ? 'Fijar salida PCM a 16-bit para máxima compatibilidad'
+                : 'Lock PCM output to 16-bit for broad DAC compatibility'
+            }
+            active={audioSettings.fixed16Bit}
+            disabled={audioSettings.btExclusive}
+            onToggle={() => onUpdateAudioSettings({ fixed16Bit: !audioSettings.fixed16Bit })}
+          />
+        </div>
+      </div>
+
+      {/* USB DAC Exclusive Mode (Screenshot 1) */}
+      <div className="settings-group space-y-2">
+        <p className="settings-group-title text-xs font-semibold text-zinc-400 px-1">USB DAC Exclusive Mode</p>
+        <div className="divide-y divide-white/5 rounded-2xl bg-zinc-900/60 border border-white/5 overflow-hidden">
+          <ToggleRow
+            icon={Usb}
+            label="USB DAC Exclusive Mode"
+            sub={
+              es
+                ? 'Evita el mezclador del sistema y envía el audio directamente al DAC USB'
+                : 'Bypass the system mixer and output directly to the USB DAC'
+            }
+            active={audioSettings.usbDacExclusive}
+            onToggle={() => onUpdateAudioSettings({ usbDacExclusive: !audioSettings.usbDacExclusive })}
+          />
+          <Row
+            icon={Gauge}
+            label="USB Sample Rate"
+            sub={audioSettings.usbSampleRate}
+            onClick={() =>
+              openPicker(
+                'USB Sample Rate',
+                audioSettings.usbSampleRate,
+                ['44.1 kHz', '48 kHz', '88.2 kHz', '96 kHz', '176.4 kHz', '192 kHz', '384 kHz'].map((v) => ({
+                  value: v,
+                  label: v,
+                })),
+                (v) => onUpdateAudioSettings({ usbSampleRate: v as AudioEngineSettings['usbSampleRate'] })
+              )
+            }
+          />
+          <Row
+            icon={Sliders}
+            label="USB Bit Depth"
+            sub={audioSettings.usbBitDepth}
+            onClick={() =>
+              openPicker(
+                'USB Bit Depth',
+                audioSettings.usbBitDepth,
+                ['16-bit', '24-bit', '32-bit'].map((v) => ({ value: v, label: v })),
+                (v) => onUpdateAudioSettings({ usbBitDepth: v as AudioEngineSettings['usbBitDepth'] })
+              )
+            }
+          />
+          <Row
+            icon={SlidersHorizontal}
+            label="USB Packet Size"
+            sub={audioSettings.usbPacketSize}
+            onClick={() =>
+              openPicker(
+                'USB Packet Size',
+                audioSettings.usbPacketSize,
+                ['32 packets/URB', '64 packets/URB', '128 packets/URB', '256 packets/URB'].map((v) => ({
+                  value: v,
+                  label: v,
+                })),
+                (v) => onUpdateAudioSettings({ usbPacketSize: v as AudioEngineSettings['usbPacketSize'] })
+              )
+            }
+          />
+          <Row
+            icon={Cpu}
+            label="DSD Mode"
+            sub={audioSettings.dsdMode}
+            onClick={() =>
+              openPicker(
+                'DSD Mode',
+                audioSettings.dsdMode,
+                ['PCM Conversion', 'DoP (DSD over PCM)', 'Native DSD'].map((v) => ({ value: v, label: v })),
+                (v) => onUpdateAudioSettings({ dsdMode: v as AudioEngineSettings['dsdMode'] })
+              )
+            }
+          />
+        </div>
+      </div>
+
+      {/* Bluetooth Exclusive Mode (Screenshot 3) */}
+      <div className="settings-group space-y-2">
+        <p className="settings-group-title text-xs font-semibold text-zinc-400 px-1">Bluetooth Exclusive Mode</p>
+        <div className="divide-y divide-white/5 rounded-2xl bg-zinc-900/60 border border-white/5 overflow-hidden">
+          <ToggleRow
+            icon={Bluetooth}
+            label="Bluetooth Exclusive Mode"
+            sub={
+              es
+                ? `Salida directa a ${audioSettings.btDeviceName || 'dispositivo Bluetooth'}`
+                : `Direct output to ${audioSettings.btDeviceName || 'Bluetooth device'}`
+            }
+            active={audioSettings.btExclusive}
+            onToggle={() => onUpdateAudioSettings({ btExclusive: !audioSettings.btExclusive })}
+          />
+          <Row
+            icon={Gauge}
+            label="BT Output Sample Rate"
+            sub={audioSettings.btSampleRate}
+            onClick={() =>
+              openPicker(
+                'BT Output Sample Rate',
+                audioSettings.btSampleRate,
+                ['44100 Hz', '48000 Hz', '88200 Hz', '96000 Hz'].map((v) => ({ value: v, label: v })),
+                (v) => onUpdateAudioSettings({ btSampleRate: v as AudioEngineSettings['btSampleRate'] })
+              )
+            }
+          />
+          <Row
+            icon={Sliders}
+            label="BT Output Bit Depth"
+            sub={`${audioSettings.btBitDepth} · link ${audioSettings.btBitDepth}`}
+            onClick={() =>
+              openPicker(
+                'BT Output Bit Depth',
+                audioSettings.btBitDepth,
+                ['16-bit', '24-bit', '32-bit'].map((v) => ({ value: v, label: v })),
+                (v) => onUpdateAudioSettings({ btBitDepth: v as AudioEngineSettings['btBitDepth'] })
+              )
+            }
+          />
+          <Row
+            icon={AudioLines}
+            label="BT Codec"
+            sub={audioSettings.btCodec}
+            onClick={() =>
+              openPicker(
+                'BT Codec',
+                audioSettings.btCodec,
+                ['SBC', 'AAC', 'aptX', 'aptX HD', 'LDAC', 'LHDC'].map((v) => ({ value: v, label: v })),
+                (v) => onUpdateAudioSettings({ btCodec: v as AudioEngineSettings['btCodec'] })
+              )
+            }
+          />
+        </div>
+      </div>
+
+      {/* SoX Resampler (Screenshot 3) */}
+      <div className="settings-group space-y-2">
+        <p className="settings-group-title text-xs font-semibold text-zinc-400 px-1">SoX Resampler</p>
+        <div className="divide-y divide-white/5 rounded-2xl bg-zinc-900/60 border border-white/5 overflow-hidden">
+          <Row
+            icon={Cpu}
+            label="Quality"
+            sub={audioSettings.soxQuality}
+            onClick={() =>
+              openPicker(
+                'SoX Quality',
+                audioSettings.soxQuality,
+                ['Quick', 'Low', 'Medium', 'High', 'Very High (slowest)'].map((v) => ({ value: v, label: v })),
+                (v) => onUpdateAudioSettings({ soxQuality: v as AudioEngineSettings['soxQuality'] })
+              )
+            }
+          />
+          <Row
+            icon={Waves}
+            label="Phase Response"
+            sub={audioSettings.soxPhase}
+            onClick={() =>
+              openPicker(
+                'Phase Response',
+                audioSettings.soxPhase,
+                ['Minimum Phase', 'Intermediate Phase', 'Linear Phase'].map((v) => ({ value: v, label: v })),
+                (v) => onUpdateAudioSettings({ soxPhase: v as AudioEngineSettings['soxPhase'] })
+              )
+            }
+          />
+          <Row
+            icon={Sparkles}
+            label="Dithering"
+            sub={audioSettings.soxDithering}
+            onClick={() =>
+              openPicker(
+                'Dithering',
+                audioSettings.soxDithering,
+                ['None', 'Rectangular', 'Triangular', 'Triangular (High-Pass)', 'Shibata'].map((v) => ({
+                  value: v,
+                  label: v,
+                })),
+                (v) => onUpdateAudioSettings({ soxDithering: v as AudioEngineSettings['soxDithering'] })
+              )
+            }
+          />
+          <div className="px-4 py-3.5 space-y-2.5">
+            <div className="flex items-center gap-3.5">
+              <Scissors className="settings-row-icon w-5 h-5 shrink-0" />
+              <div className="min-w-0 flex-1">
+                <p className="text-sm font-medium text-zinc-100">Cutoff Ratio</p>
+                <p className="text-xs text-zinc-400 font-mono-tabular">{audioSettings.soxCutoffRatio}%</p>
+              </div>
+            </div>
+            <input
+              type="range"
+              min={1}
+              max={100}
+              value={audioSettings.soxCutoffRatio}
+              onChange={(e) => onUpdateAudioSettings({ soxCutoffRatio: Number(e.target.value) })}
+              className="melodic-range w-full"
+              style={{ accentColor }}
+              aria-label="SoX Cutoff Ratio"
+            />
+            <div className="flex justify-between text-[11px] font-mono-tabular text-zinc-500">
+              <span>1%</span>
+              <span>100%</span>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {/* Playback (Screenshot 5 + EQ & Normalization) */}
+      <div className="settings-group space-y-2">
+        <p className="settings-group-title text-xs font-semibold text-zinc-400 px-1">
+          {es ? 'Reproducción' : 'Playback'}
+        </p>
+        <div className="divide-y divide-white/5 rounded-2xl bg-zinc-900/60 border border-white/5 overflow-hidden">
+          <ToggleRow
+            icon={Headphones}
+            label="Mono Playback"
+            sub={es ? 'Mezcla estéreo a mono (L+R)' : 'Downmix stereo to mono (L+R)'}
+            active={audioSettings.monoPlayback}
+            onToggle={() => onUpdateAudioSettings({ monoPlayback: !audioSettings.monoPlayback })}
+          />
+          <ToggleRow
+            icon={Shuffle}
+            label="Stereo Swap"
+            sub={es ? 'Intercambia los canales izquierdo y derecho (L/R)' : 'Swap left/right channels (L/R)'}
+            active={audioSettings.stereoSwap}
+            onToggle={() => onUpdateAudioSettings({ stereoSwap: !audioSettings.stereoSwap })}
+          />
+          <ToggleRow
+            icon={Cpu}
+            label="Enable 64-bit Process"
+            sub={
+              es
+                ? 'Procesa el audio en doble precisión (64-bit) activo o float (32-bit) desactivado'
+                : 'Process audio in double (64-bit) when on, float (32-bit) when off'
+            }
+            active={audioSettings.process64Bit}
+            onToggle={() => onUpdateAudioSettings({ process64Bit: !audioSettings.process64Bit })}
+          />
+          <ToggleRow
+            icon={AudioLines}
+            label="Use extended flags"
+            sub={
+              es
+                ? 'Usa banderas de salida de mayor precisión según soporte del dispositivo. Desactívalo si el audio falla.'
+                : 'Uses a more precise output flag for the audio output stage, as far as the device supports it.'
+            }
+            active={audioSettings.extendedFlags}
+            onToggle={() => onUpdateAudioSettings({ extendedFlags: !audioSettings.extendedFlags })}
+          />
+          <ToggleRow
+            icon={Folder}
+            label="Play next folder"
+            sub={
+              es
+                ? 'Añade automáticamente la siguiente carpeta a la cola al llegar al final'
+                : 'Automatically add the next folder to the queue when the end of the queue is reached.'
+            }
+            active={audioSettings.playNextFolder}
+            onToggle={() => onUpdateAudioSettings({ playNextFolder: !audioSettings.playNextFolder })}
+          />
+          <Row
+            icon={Smartphone}
+            label="Audio focus"
+            sub={
+              es
+                ? `${audioFocusLabel} · Configura cómo se reanuda tras llamadas o notificaciones`
+                : `${audioFocusLabel} · Configure how playback resumes after calls, notifications, etc.`
+            }
+            onClick={() =>
+              openPicker(
+                'Audio focus',
+                audioSettings.audioFocus,
+                [
+                  { value: 'duck', label: es ? 'Atenuar y reanudar' : 'Duck & resume' },
+                  { value: 'pause', label: es ? 'Pausar y reanudar' : 'Pause & resume' },
+                  { value: 'ignore', label: es ? 'Ignorar foco' : 'Ignore focus' },
+                ],
+                (v) => onUpdateAudioSettings({ audioFocus: v as AudioEngineSettings['audioFocus'] })
+              )
+            }
+          />
+          <Row
+            icon={Layers}
+            label={translate(lang, 'equalizer')}
+            sub={es ? 'DSP 32 bandas · 20 Hz – 20 kHz' : '32-band DSP · 20 Hz – 20 kHz'}
+            onClick={onOpenEq}
+          />
+          <ToggleRow
+            icon={Volume2}
+            label={es ? 'Normalizar volumen' : 'Volume normalization'}
+            active={!!prefs.norm}
+            onToggle={() => onTogglePref('norm')}
+          />
+        </div>
+      </div>
+
+      {/* Library Maintenance (Screenshot 7) */}
+      <div className="settings-group space-y-2">
+        <p className="settings-group-title text-xs font-semibold text-zinc-400 px-1">
+          {translate(lang, 'library')}
+        </p>
+        <div className="divide-y divide-white/5 rounded-2xl bg-zinc-900/60 border border-white/5 overflow-hidden">
+          <Row
+            icon={Cloud}
+            label={es ? 'Carpetas indexadas de red' : 'Network indexing folders'}
+            sub={
+              streamingSettings.networkIndexingFolders.length
+                ? `${streamingSettings.networkIndexingFolders.length} ${es ? 'carpetas' : 'folders'}`
+                : es
+                ? 'Carpetas indexadas en la biblioteca de red'
+                : 'Folders indexed into the network library'
+            }
+            onClick={() => openSub('network_folders')}
+          />
+          <Row
+            icon={Search}
+            label={es ? 'Buscar nuevas canciones' : 'Find new songs'}
+            sub={
+              es
+                ? 'Añade rápidamente archivos nuevos o modificados (incluyendo FLAC/DSD)'
+                : 'Quickly add only new or changed files (including DSD)'
+            }
+            onClick={onTriggerAudioFolderImport}
+          />
+          <Row
+            icon={RefreshCw}
+            label={es ? 'Reescanear biblioteca' : 'Rescan Library'}
+            sub={
+              es
+                ? 'Releer etiquetas de todos los archivos y actualizar portadas'
+                : "Re-read every file's tags and refresh the library"
+            }
+            onClick={onRescanLibrary}
+          />
+          <Row
+            icon={Eraser}
+            label={es ? 'Limpieza de biblioteca' : 'Library Cleanup'}
+            sub={
+              es
+                ? 'Limpia el índice de archivos eliminados o movidos'
+                : 'Cleans up the index of deleted or moved files'
+            }
+            onClick={onCleanupLibrary}
+          />
+          <Row
+            icon={SlidersHorizontal}
+            label={es ? 'Otros ajustes de biblioteca' : 'Other library settings'}
+            sub={
+              es
+                ? 'Reinicio de índice, auto-escaneo, codificación, playlists'
+                : 'Index reset, auto-scan, tag encoding, playlists'
+            }
+            onClick={() => openSub('other_library')}
+          />
+        </div>
+      </div>
+
+      {/* Network (Screenshot 7 + Proxy) */}
+      <div className="settings-group space-y-2">
+        <p className="settings-group-title text-xs font-semibold text-zinc-400 px-1">
+          {translate(lang, 'network')}
+        </p>
+        <div className="divide-y divide-white/5 rounded-2xl bg-zinc-900/60 border border-white/5 overflow-hidden">
+          <ToggleRow
+            icon={ImageIcon}
+            label="Show Album Art"
+            sub={
+              es
+                ? 'Mostrar carátulas en listas de almacenamiento en red (aumenta uso de datos)'
+                : 'Show album art in network storage file lists (increases data usage)'
+            }
+            active={displaySettings.showNetworkAlbumArt}
+            onToggle={() =>
+              onUpdateDisplaySettings({ showNetworkAlbumArt: !displaySettings.showNetworkAlbumArt })
+            }
+          />
+          <Row icon={Database} label={translate(lang, 'proxy')} onClick={() => openSub('proxy')} />
+        </div>
+      </div>
+
+      {/* Display (Screenshot 4) */}
+      <div className="settings-group space-y-2">
+        <p className="settings-group-title text-xs font-semibold text-zinc-400 px-1">
+          {es ? 'Pantalla e interfaz' : 'Display'}
+        </p>
+        <div className="divide-y divide-white/5 rounded-2xl bg-zinc-900/60 border border-white/5 overflow-hidden">
+          <div className="px-4 py-3.5 space-y-2.5">
+            <div className="flex items-center gap-3.5">
+              <ZoomIn className="settings-row-icon w-5 h-5 shrink-0" />
+              <div className="min-w-0 flex-1">
+                <p className="text-sm font-medium text-zinc-100">UI Scale</p>
+                <p className="text-xs text-zinc-400 font-mono-tabular">{displaySettings.uiScale}%</p>
+              </div>
+            </div>
+            <input
+              type="range"
+              min={80}
+              max={140}
+              step={1}
+              value={displaySettings.uiScale}
+              onChange={(e) => onUpdateDisplaySettings({ uiScale: Number(e.target.value) })}
+              className="melodic-range w-full"
+              style={{ accentColor }}
+              aria-label="UI Scale"
+            />
+            <div className="flex justify-between text-[11px] font-mono-tabular text-zinc-500">
+              <span>80%</span>
+              <span>140%</span>
+            </div>
+          </div>
+
+          <ToggleRow
+            icon={Smartphone}
+            label="Disable tablet/foldable layout"
+            sub={
+              es
+                ? 'Usar el diseño de teléfono en pantallas anchas y plegables'
+                : 'Use the phone layout on landscape tablets and unfolded foldables'
+            }
+            active={displaySettings.disableTabletLayout}
+            onToggle={() =>
+              onUpdateDisplaySettings({ disableTabletLayout: !displaySettings.disableTabletLayout })
+            }
+          />
+          <ToggleRow
+            icon={History}
+            label="Use previous UI"
+            sub={
+              es
+                ? 'Desactivar la vista Hero moderna y mostrar las listas clásicas'
+                : 'Turn off the new design and show the previous screens'
+            }
+            active={displaySettings.usePreviousUi}
+            onToggle={() =>
+              onUpdateDisplaySettings({ usePreviousUi: !displaySettings.usePreviousUi })
+            }
+          />
+          <ToggleRow
+            icon={BatteryCharging}
+            label="Reduce effects for low-end devices"
+            sub={
+              es
+                ? 'Reemplaza desenfoques con superficies planas y desactiva brillos y shaders'
+                : 'New UI: replace blur with flat translucent surfaces and turn off glow, noise and shader effects'
+            }
+            active={displaySettings.reduceEffects}
+            onToggle={() =>
+              onUpdateDisplaySettings({ reduceEffects: !displaySettings.reduceEffects })
+            }
+          />
+          <Row
+            icon={Brush}
+            label={es ? 'Tema y apariencia' : 'Theme'}
+            sub={
+              es
+                ? 'Personaliza el color de acento y el fondo de la app'
+                : 'Customize the app accent color and background'
+            }
+            onClick={() => openSub('customization')}
+          />
+          <Row icon={Eye} label={translate(lang, 'view')} onClick={() => openSub('view')} />
+          <Row icon={Disc} label={translate(lang, 'playerSettings')} detail={playerLayout} onClick={() => openSub('player')} />
+          <Row icon={PlaySquare} label={translate(lang, 'miniplayer')} detail={miniStyle} onClick={() => openSub('miniplayer')} />
+          <Row icon={Sparkles} label={translate(lang, 'yourServices')} onClick={onOpenServices} />
+        </div>
+      </div>
+
+      {/* Browser (Screenshot 4) */}
+      <div className="settings-group space-y-2">
+        <p className="settings-group-title text-xs font-semibold text-zinc-400 px-1">
+          {es ? 'Navegador' : 'Browser'}
+        </p>
+        <div className="divide-y divide-white/5 rounded-2xl bg-zinc-900/60 border border-white/5 overflow-hidden">
+          <Row
+            icon={AudioLines}
+            label="Browser capture rate"
+            sub={`${audioSettings.browserCaptureRate} — ${
+              es
+                ? 'Frecuencia usada para capturar audio del navegador integrado (48 kHz es la del sistema).'
+                : "Sample rate used to capture the built-in browser's audio. 48 kHz is the system default."
+            }`}
+            onClick={() =>
+              openPicker(
+                'Browser capture rate',
+                audioSettings.browserCaptureRate,
+                [
+                  { value: '44.1 kHz', label: '44.1 kHz (CD Quality)' },
+                  { value: '48 kHz', label: '48 kHz (System Default)' },
+                ],
+                (v) =>
+                  onUpdateAudioSettings({
+                    browserCaptureRate: v as AudioEngineSettings['browserCaptureRate'],
+                  })
+              )
+            }
+          />
+        </div>
+      </div>
+
+      {/* Backup / Restore / Reset (Screenshot 8) */}
+      <div className="settings-group space-y-2">
+        <p className="settings-group-title text-xs font-semibold text-zinc-400 px-1">
+          Backup/Restore/Reset
+        </p>
+        <div className="divide-y divide-white/5 rounded-2xl bg-zinc-900/60 border border-white/5 overflow-hidden">
+          <Row
+            icon={CloudUpload}
+            label={es ? 'Crear archivo de respaldo' : 'Create Backup File'}
+            sub={es ? 'Ajustes, presets, favoritos, playlists' : 'Settings, presets, favorites, playlists'}
+            onClick={onExportData}
+          />
+          <Row
+            icon={History}
+            label={es ? 'Restaurar desde respaldo' : 'Restore from Backup'}
+            sub={es ? 'Los datos de índice local no se restauran' : 'Index data is not restored'}
+            onClick={onTriggerRestoreBackup}
+          />
+          <Row
+            icon={RotateCcw}
+            label={es ? 'Restablecer valores predeterminados' : 'Reset to Defaults'}
+            sub={
+              es
+                ? 'Restaura los elementos seleccionados a sus ajustes de fábrica'
+                : 'Restore the selected items to their default settings'
+            }
+            onClick={() => setResetDialogOpen(true)}
+          />
+        </div>
+      </div>
+
+      {/* Language (Screenshot 8) */}
+      <div className="settings-group space-y-2">
+        <p className="settings-group-title text-xs font-semibold text-zinc-400 px-1">
+          {translate(lang, 'language')}
+        </p>
+        <div className="divide-y divide-white/5 rounded-2xl bg-zinc-900/60 border border-white/5 overflow-hidden">
+          <Row
+            icon={Globe}
+            label={translate(lang, 'language')}
+            sub={langDetailLabel}
+            onClick={onOpenLanguage}
+          />
+        </div>
+      </div>
+
+      {/* Account, Application & Data (Preserved Melodic groups) */}
       <div className="settings-group space-y-2">
         <p className="settings-group-title text-xs font-semibold text-zinc-400 px-1">{translate(lang, 'profile')}</p>
         <div className="divide-y divide-white/5 rounded-2xl bg-zinc-900/60 border border-white/5 overflow-hidden">
@@ -809,39 +1781,142 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         </div>
       </div>
 
-      {/* Application */}
       <div className="settings-group space-y-2">
         <p className="settings-group-title text-xs font-semibold text-zinc-400 px-1">{translate(lang, 'application')}</p>
         <div className="divide-y divide-white/5 rounded-2xl bg-zinc-900/60 border border-white/5 overflow-hidden">
           <Row icon={Sliders} label={translate(lang, 'general')} detail={platform.toUpperCase()} onClick={() => openSub('general')} />
-          <Row icon={Radio} label={translate(lang, 'audio')} detail={es ? 'EQ · 5 bandas' : '5-band EQ'} onClick={() => openSub('audio')} />
+          <Row icon={Radio} label={translate(lang, 'audio')} detail={es ? 'EQ · 32 bandas' : '32-band EQ'} onClick={() => openSub('audio')} />
           <Row icon={HardDrive} label={translate(lang, 'cache')} detail={`${getStorageKb()} KB`} onClick={() => openSub('cache')} />
-          <Row icon={Database} label={translate(lang, 'proxy')} onClick={() => openSub('proxy')} />
-          <Row icon={Globe} label={translate(lang, 'language')} detail={lang === 'es' ? 'Español' : 'English'} onClick={onOpenLanguage} />
-        </div>
-      </div>
-
-      {/* Interface */}
-      <div className="settings-group space-y-2">
-        <p className="settings-group-title text-xs font-semibold text-zinc-400 px-1">{translate(lang, 'interface')}</p>
-        <div className="divide-y divide-white/5 rounded-2xl bg-zinc-900/60 border border-white/5 overflow-hidden">
-          <Row icon={Eye} label={translate(lang, 'view')} onClick={() => openSub('view')} />
-          <Row icon={Disc} label={translate(lang, 'playerSettings')} detail={playerLayout} onClick={() => openSub('player')} />
-          <Row icon={PlaySquare} label={translate(lang, 'miniplayer')} detail={miniStyle} onClick={() => openSub('miniplayer')} />
-          <Row icon={Palette} label={translate(lang, 'customization')} onClick={() => openSub('customization')} />
-          <Row icon={Sparkles} label={translate(lang, 'yourServices')} onClick={onOpenServices} />
-        </div>
-      </div>
-
-      {/* Data */}
-      <div className="settings-group space-y-2">
-        <p className="settings-group-title text-xs font-semibold text-zinc-400 px-1">{es ? 'Datos' : 'Data'}</p>
-        <div className="divide-y divide-white/5 rounded-2xl bg-zinc-900/60 border border-white/5 overflow-hidden">
           <Row icon={FileUp} label={translate(lang, 'import')} onClick={() => openSub('import_menu')} />
           <Row icon={Download} label={translate(lang, 'export')} onClick={onExportData} />
-          <Row icon={Layers} label={translate(lang, 'equalizer')} onClick={onOpenEq} />
         </div>
       </div>
+
+      {/* About (Android APK) */}
+      <div className="settings-group space-y-2">
+        <p className="settings-group-title text-xs font-semibold text-zinc-400 px-1">
+          {es ? 'Acerca de' : 'About'}
+        </p>
+        <div className="divide-y divide-white/5 rounded-2xl bg-zinc-900/60 border border-white/5 overflow-hidden">
+          <div className="px-4 py-4 space-y-1">
+            <div className="flex items-center justify-between gap-2">
+              <p className="font-display text-base font-bold text-white">Melodic Android APK</p>
+              <span className="text-[11px] font-medium text-amber-400">
+                {apkRuntime ? 'APK Native' : 'Capacitor Ready'}
+              </span>
+            </div>
+            <p className="text-xs text-zinc-300">Version 2.0.1 · app.melodic.player</p>
+            <p className="text-xs text-zinc-500">Android Capacitor Shell · 32-Band DSP</p>
+          </div>
+          <Row
+            icon={Smartphone}
+            label={es ? 'Android APK y servidor' : 'Android APK & Server'}
+            sub={es ? 'Paquete, permisos nativos y URL API' : 'Package ID, native permissions & API host'}
+            onClick={() => openSub('app_info')}
+          />
+        </div>
+      </div>
+
+      {/* Reusable Option Picker Modal */}
+      {picker && (
+        <div className="fixed inset-0 z-[75] flex items-end sm:items-center justify-center p-0 sm:p-4">
+          <div className="absolute inset-0 bg-black/75 backdrop-blur-sm" onClick={() => setPicker(null)} />
+          <div className="relative z-10 w-full sm:max-w-md rounded-t-3xl sm:rounded-2xl bg-[#18181b] border border-white/15 shadow-2xl overflow-hidden">
+            <div className="flex items-center justify-between px-5 py-4 border-b border-white/10">
+              <h3 className="font-display text-base font-bold text-white">{picker.title}</h3>
+              <button
+                type="button"
+                onClick={() => setPicker(null)}
+                className="w-8 h-8 rounded-full hover:bg-white/10 flex items-center justify-center text-zinc-400"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="divide-y divide-white/5 max-h-[60vh] overflow-y-auto">
+              {picker.options.map((opt) => {
+                const selected = picker.value === opt.value;
+                return (
+                  <button
+                    key={opt.value}
+                    type="button"
+                    onClick={() => {
+                      picker.onSelect(opt.value);
+                      setPicker(null);
+                    }}
+                    className="w-full flex items-center justify-between px-5 py-3.5 text-left hover:bg-white/[0.04]"
+                  >
+                    <div>
+                      <p className="text-sm font-medium text-white">{opt.label}</p>
+                      {opt.desc && <p className="text-xs text-zinc-400 mt-0.5">{opt.desc}</p>}
+                    </div>
+                    {selected && <span style={{ color: accentColor }}>✓</span>}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Selective Reset to Defaults Modal (Screenshot 8) */}
+      {resetDialogOpen && (
+        <div className="fixed inset-0 z-[75] flex items-center justify-center p-4">
+          <div className="absolute inset-0 bg-black/75 backdrop-blur-sm" onClick={() => setResetDialogOpen(false)} />
+          <div className="relative z-10 w-full max-w-sm rounded-3xl bg-[#1f1f23] border border-white/10 p-6 shadow-2xl space-y-4">
+            <h3 className="font-display text-lg font-bold text-white">
+              {es ? 'Restablecer valores predeterminados' : 'Reset to Defaults'}
+            </h3>
+            <p className="text-xs text-zinc-400">
+              {es
+                ? 'Selecciona qué categorías restaurar a sus valores iniciales:'
+                : 'Select the items to restore to their default settings:'}
+            </p>
+            <div className="space-y-2">
+              {(
+                [
+                  ['audio', es ? 'Controlador, USB DAC, Bluetooth y SoX' : 'Audio Driver, USB DAC, BT & SoX'],
+                  ['display', es ? 'Pantalla, escala y tema' : 'Display, UI Scale & Theme'],
+                  ['playback', es ? 'Reproducción y Ecualizador' : 'Playback & Equalizer'],
+                  ['library', es ? 'Historial y caché de biblioteca' : 'Library History & Cache'],
+                ] as const
+              ).map(([key, label]) => (
+                <label
+                  key={key}
+                  className="flex items-center gap-3 px-3.5 py-2.5 rounded-xl bg-zinc-900/70 border border-white/10 cursor-pointer"
+                >
+                  <input
+                    type="checkbox"
+                    checked={resetCats[key]}
+                    onChange={(e) => setResetCats((prev) => ({ ...prev, [key]: e.target.checked }))}
+                    className="w-4 h-4 accent-amber-500"
+                  />
+                  <span className="text-xs font-medium text-white">{label}</span>
+                </label>
+              ))}
+            </div>
+            <div className="flex justify-end gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => setResetDialogOpen(false)}
+                className="px-4 py-2 text-xs font-semibold text-zinc-300 hover:bg-white/10 rounded-xl"
+              >
+                {translate(lang, 'cancel')}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  onResetSelectedDefaults(resetCats);
+                  setResetDialogOpen(false);
+                }}
+                className="px-4 py-2 text-xs font-semibold text-zinc-950 rounded-xl"
+                style={{ backgroundColor: accentColor }}
+              >
+                {es ? 'Restablecer' : 'Reset'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };
