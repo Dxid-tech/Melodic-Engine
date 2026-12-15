@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import {
   Ban,
   ChevronDown,
+  ChevronUp,
   Clock,
   Download,
   Heart,
@@ -255,16 +256,19 @@ const WaveformSeekBar: React.FC<{
       typeof window !== 'undefined' &&
       window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
 
-    const count = 52;
-    const smoothBins = new Float32Array(count);
     let phase = 0;
+    let smoothAmp = activeRef.current ? 1 : 0;
     let smoothEnergy = 0;
+    let lastTs = performance.now();
     let rafId = 0;
 
-    const render = () => {
+    const render = (now: number) => {
+      const dt = Math.min(0.05, Math.max(0.004, (now - lastTs) / 1000));
+      lastTs = now;
+
       const dpr = Math.min(window.devicePixelRatio || 1, 2);
       const w = canvas.clientWidth || 320;
-      const h = canvas.clientHeight || 42;
+      const h = canvas.clientHeight || 44;
       if (canvas.width !== Math.round(w * dpr) || canvas.height !== Math.round(h * dpr)) {
         canvas.width = Math.round(w * dpr);
         canvas.height = Math.round(h * dpr);
@@ -273,104 +277,116 @@ const WaveformSeekBar: React.FC<{
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       ctx.clearRect(0, 0, w, h);
 
-      const isLive = activeRef.current && visRef.current;
-      const freq = audioEngine.getFrequencyData(count);
+      const playing = activeRef.current;
+      const targetAmp = playing ? 1 : 0;
+      smoothAmp += (targetAmp - smoothAmp) * Math.min(1, dt * 10);
 
-      let energy = 0;
-      for (let i = 0; i < count; i++) {
-        const target = isLive ? Math.max(0.08, freq[i] || 0.14) : 0.03;
-        smoothBins[i] += (target - smoothBins[i]) * 0.25;
-        if (i < 20) energy += smoothBins[i];
-      }
-      energy /= 20;
-      smoothEnergy += (energy - smoothEnergy) * 0.16;
-
-      if (!prefersReducedMotion) {
-        phase += isLive ? 0.048 + smoothEnergy * 0.045 : 0.008;
+      if (playing && visRef.current) {
+        const freq = audioEngine.getFrequencyData(24);
+        let energy = 0;
+        for (let i = 0; i < 12; i++) energy += freq[i] || 0;
+        energy /= 12;
+        smoothEnergy += (energy - smoothEnergy) * Math.min(1, dt * 8);
+      } else {
+        smoothEnergy += (0 - smoothEnergy) * Math.min(1, dt * 6);
       }
 
-      const padX = 8;
+      if (!prefersReducedMotion && smoothAmp > 0.005) {
+        phase += dt * (4.8 + smoothEnergy * 2.2) * (0.35 + 0.65 * smoothAmp);
+      }
+
+      const padX = 10;
       const span = Math.max(20, w - padX * 2);
-      const midY = h * 0.52;
+      const midY = h * 0.5;
       const prog = progressRef.current;
       const thumbX = padX + prog * span;
       const accent = accentRef.current || '#f59e0b';
 
-      const xs: number[] = new Array(count);
-      const ys: number[] = new Array(count);
-
-      for (let i = 0; i < count; i++) {
-        const t = i / (count - 1);
-        const x = padX + span * t;
-        const envelope = 0.25 + 0.75 * Math.sin(t * Math.PI);
-        const amp = smoothBins[i];
-        const wave = isLive
-          ? Math.sin(phase + i * 0.36) * amp * 13.5 * envelope
-          : Math.sin(phase + i * 0.28) * 1.4 * envelope;
-        xs[i] = x;
-        ys[i] = Math.max(5, Math.min(h - 5, midY + wave));
-      }
-
-      // Compute interpolated thumbY right on the wave curve
-      const exactIdx = prog * (count - 1);
-      const i0 = Math.min(count - 1, Math.max(0, Math.floor(exactIdx)));
-      const i1 = Math.min(count - 1, i0 + 1);
-      const frac = exactIdx - i0;
-      const thumbY = ys[i0] + (ys[i1] - ys[i0]) * frac;
-
-      // Draw unplayed curve segment (thumbX -> end)
-      ctx.save();
-      ctx.beginPath();
-      ctx.moveTo(thumbX, thumbY);
-      for (let i = 0; i < count; i++) {
-        if (xs[i] > thumbX) ctx.lineTo(xs[i], ys[i]);
-      }
-      ctx.strokeStyle = 'rgba(255, 255, 255, 0.26)';
-      ctx.lineWidth = 1.75;
-      ctx.lineCap = 'round';
-      ctx.lineJoin = 'round';
-      ctx.stroke();
-      ctx.restore();
-
-      // Draw played curve segment (start -> thumbX)
-      ctx.save();
-      ctx.beginPath();
-      ctx.moveTo(xs[0], ys[0]);
-      for (let i = 1; i < count; i++) {
-        if (xs[i] <= thumbX) ctx.lineTo(xs[i], ys[i]);
-      }
-      ctx.lineTo(thumbX, thumbY);
-      ctx.strokeStyle = accent;
-      ctx.lineWidth = 2.4;
-      ctx.lineCap = 'round';
-      ctx.lineJoin = 'round';
-      ctx.stroke();
-      ctx.restore();
-
-      // Draw harmonic dot-matrix nodes along the moving wave
-      for (let i = 0; i < count; i++) {
-        const amp = smoothBins[i];
-        const played = xs[i] <= thumbX;
-        const r = isLive ? 1.05 + amp * 1.65 : 1.0;
-        ctx.fillStyle = played
-          ? `rgba(255, 255, 255, ${(0.55 + amp * 0.45).toFixed(3)})`
-          : `rgba(255, 255, 255, ${(0.18 + amp * 0.35).toFixed(3)})`;
+      // Unplayed straight flat track segment (thumbX -> end)
+      if (thumbX < padX + span - 0.5) {
+        ctx.save();
         ctx.beginPath();
-        ctx.arc(xs[i], ys[i], r, 0, Math.PI * 2);
-        ctx.fill();
+        ctx.moveTo(thumbX, midY);
+        ctx.lineTo(padX + span, midY);
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.24)';
+        ctx.lineWidth = 2.4;
+        ctx.lineCap = 'round';
+        ctx.stroke();
+        ctx.restore();
       }
 
-      // Outer glow + solid scrubber thumb
-      const thumbRadius = scrubbingRef.current ? 7 : 5.5;
+      // Played Namida-style animated sine wave segment (padX -> thumbX)
+      const playedWidth = thumbX - padX;
+      if (playedWidth > 0.5) {
+        const wavelength = 30;
+        const angularFreq = (Math.PI * 2) / wavelength;
+        const maxWaveAmp = (4.6 + (visRef.current ? smoothEnergy * 2.2 : 0)) * smoothAmp;
+        const stepPx = 1.5;
+
+        ctx.save();
+        ctx.beginPath();
+        ctx.moveTo(padX, midY);
+
+        if (maxWaveAmp < 0.08 || prefersReducedMotion) {
+          ctx.lineTo(thumbX, midY);
+        } else {
+          const steps = Math.max(2, Math.ceil(playedWidth / stepPx));
+          for (let i = 1; i <= steps; i++) {
+            const x = Math.min(thumbX, padX + (playedWidth * i) / steps);
+            const distStart = x - padX;
+            const distEnd = thumbX - x;
+            const edgeTaper =
+              Math.min(1, distStart / 8) * Math.min(1, distEnd / 6);
+            const y = midY + Math.sin(distStart * angularFreq - phase) * maxWaveAmp * edgeTaper;
+            ctx.lineTo(x, y);
+          }
+        }
+
+        if (playing || scrubbingRef.current) {
+          ctx.shadowColor = `${accent}88`;
+          ctx.shadowBlur = scrubbingRef.current ? 10 : 6;
+        }
+        ctx.strokeStyle = accent;
+        ctx.lineWidth = 3;
+        ctx.lineCap = 'round';
+        ctx.lineJoin = 'round';
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      // Namida vertical capsule scrubber thumb
+      const pillW = scrubbingRef.current ? 5.5 : 4.5;
+      const pillH = scrubbingRef.current ? 21 : 17;
+      const pillX = thumbX - pillW / 2;
+      const pillY = midY - pillH / 2;
+      const pillR = pillW / 2;
+
+      const traceCapsule = (x: number, y: number, cw: number, ch: number, cr: number) => {
+        const r = Math.min(cr, cw / 2, ch / 2);
+        ctx.beginPath();
+        ctx.moveTo(x + r, y);
+        ctx.lineTo(x + cw - r, y);
+        ctx.arcTo(x + cw, y, x + cw, y + r, r);
+        ctx.lineTo(x + cw, y + ch - r);
+        ctx.arcTo(x + cw, y + ch, x + cw - r, y + ch, r);
+        ctx.lineTo(x + r, y + ch);
+        ctx.arcTo(x, y + ch, x, y + ch - r, r);
+        ctx.lineTo(x, y + r);
+        ctx.arcTo(x, y, x + r, y, r);
+        ctx.closePath();
+      };
+
       ctx.save();
-      ctx.fillStyle = `${accent}40`;
-      ctx.beginPath();
-      ctx.arc(thumbX, thumbY, thumbRadius + 5, 0, Math.PI * 2);
+      ctx.shadowColor = `${accent}aa`;
+      ctx.shadowBlur = scrubbingRef.current ? 14 : 8;
+      ctx.fillStyle = accent;
+      traceCapsule(pillX, pillY, pillW, pillH, pillR);
       ctx.fill();
 
-      ctx.fillStyle = accent;
-      ctx.beginPath();
-      ctx.arc(thumbX, thumbY, thumbRadius, 0, Math.PI * 2);
+      // Subtle bright inner core for legibility over dark or colorful art
+      ctx.shadowBlur = 0;
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.85)';
+      traceCapsule(pillX + 1, pillY + 2, Math.max(1.5, pillW - 2), Math.max(4, pillH - 4), pillR);
       ctx.fill();
       ctx.restore();
 
@@ -379,7 +395,7 @@ const WaveformSeekBar: React.FC<{
       }
     };
 
-    render();
+    rafId = requestAnimationFrame(render);
     return () => {
       if (rafId) cancelAnimationFrame(rafId);
     };
@@ -389,7 +405,7 @@ const WaveformSeekBar: React.FC<{
     const el = containerRef.current;
     if (!el || duration <= 0) return 0;
     const rect = el.getBoundingClientRect();
-    const padX = 8;
+    const padX = 10;
     const span = Math.max(1, rect.width - padX * 2);
     const ratio = Math.min(1, Math.max(0, (clientX - rect.left - padX) / span));
     return ratio * duration;
@@ -530,7 +546,9 @@ export const FullPlayerDrawer: React.FC<FullPlayerDrawerProps> = ({
   const [coverIdx, setCoverIdx] = useState(0);
   const [coverFailed, setCoverFailed] = useState(false);
   const [dragOffsetY, setDragOffsetY] = useState(0);
+  const [dragUpY, setDragUpY] = useState(0);
   const [isSwipingDown, setIsSwipingDown] = useState(false);
+  const [isSwipingUp, setIsSwipingUp] = useState(false);
   const [isDismissing, setIsDismissing] = useState(false);
 
   const swipeStateRef = useRef<{
@@ -538,8 +556,10 @@ export const FullPlayerDrawer: React.FC<FullPlayerDrawerProps> = ({
     startX: number;
     startY: number;
     startTime: number;
-    direction: 'none' | 'vertical' | 'horizontal';
+    direction: 'none' | 'down' | 'up' | 'horizontal';
   }>({ active: false, startX: 0, startY: 0, startTime: 0, direction: 'none' });
+  const dragOffsetRef = useRef(0);
+  const rawUpDistRef = useRef(0);
   const closeAnimTimerRef = useRef<number | null>(null);
 
   const es = resolveLanguage(lang) === 'es';
@@ -555,8 +575,12 @@ export const FullPlayerDrawer: React.FC<FullPlayerDrawerProps> = ({
         window.clearTimeout(closeAnimTimerRef.current);
         closeAnimTimerRef.current = null;
       }
+      dragOffsetRef.current = 0;
+      rawUpDistRef.current = 0;
       setDragOffsetY(0);
+      setDragUpY(0);
       setIsSwipingDown(false);
+      setIsSwipingUp(false);
       setIsDismissing(false);
       swipeStateRef.current.active = false;
       swipeStateRef.current.direction = 'none';
@@ -603,6 +627,8 @@ export const FullPlayerDrawer: React.FC<FullPlayerDrawerProps> = ({
       return;
     }
     const t = e.touches[0];
+    dragOffsetRef.current = 0;
+    rawUpDistRef.current = 0;
     swipeStateRef.current = {
       active: true,
       startX: t.clientX,
@@ -620,9 +646,12 @@ export const FullPlayerDrawer: React.FC<FullPlayerDrawerProps> = ({
 
     if (st.direction === 'none') {
       if (Math.abs(dx) < 8 && Math.abs(dy) < 8) return;
-      if (dy > 8 && Math.abs(dy) > Math.abs(dx) * 1.15) {
-        st.direction = 'vertical';
+      if (dy > 8 && Math.abs(dy) > Math.abs(dx) * 1.1) {
+        st.direction = 'down';
         setIsSwipingDown(true);
+      } else if (dy < -8 && Math.abs(dy) > Math.abs(dx) * 1.1) {
+        st.direction = 'up';
+        setIsSwipingUp(true);
       } else {
         st.direction = 'horizontal';
         st.active = false;
@@ -630,23 +659,45 @@ export const FullPlayerDrawer: React.FC<FullPlayerDrawerProps> = ({
       }
     }
 
-    if (st.direction === 'vertical') {
-      setDragOffsetY(Math.max(0, dy));
+    if (st.direction === 'down') {
+      const nextOffset = Math.max(0, dy);
+      dragOffsetRef.current = nextOffset;
+      setDragOffsetY(nextOffset);
+    } else if (st.direction === 'up') {
+      const upDist = Math.max(0, -dy);
+      rawUpDistRef.current = upDist;
+      setDragUpY(Math.min(72, upDist * 0.42));
     }
   };
 
   const handleTouchEnd = () => {
     const st = swipeStateRef.current;
     if (!st.active) return;
-    const wasVertical = st.direction === 'vertical';
+    const dir = st.direction;
+    const currentDown = dragOffsetRef.current;
+    const currentUp = rawUpDistRef.current;
     st.active = false;
     st.direction = 'none';
+    dragOffsetRef.current = 0;
+    rawUpDistRef.current = 0;
     setIsSwipingDown(false);
-    if (!wasVertical) return;
+    setIsSwipingUp(false);
+    setDragUpY(0);
 
     const elapsed = Math.max(16, Date.now() - st.startTime);
-    const velocity = dragOffsetY / elapsed;
-    if (dragOffsetY > 92 || (dragOffsetY > 32 && velocity > 0.45)) {
+
+    if (dir === 'up') {
+      const velocityUp = currentUp / elapsed;
+      if (currentUp > 52 || (currentUp > 22 && velocityUp > 0.32)) {
+        onOpenQueue();
+      }
+      return;
+    }
+
+    if (dir !== 'down') return;
+
+    const velocityDown = currentDown / elapsed;
+    if (currentDown > 92 || (currentDown > 32 && velocityDown > 0.45)) {
       setIsDismissing(true);
       const targetY = typeof window !== 'undefined' ? Math.max(window.innerHeight, 720) : 800;
       setDragOffsetY(targetY);
@@ -667,6 +718,11 @@ export const FullPlayerDrawer: React.FC<FullPlayerDrawerProps> = ({
       : isDismissing
       ? 'transform 150ms ease-out, opacity 150ms ease-out'
       : 'transform 220ms cubic-bezier(0.22, 1, 0.36, 1), opacity 220ms ease',
+  };
+
+  const footerLiftStyle: React.CSSProperties = {
+    transform: dragUpY > 0 ? `translate3d(0, -${dragUpY}px, 0)` : undefined,
+    transition: isSwipingUp ? 'none' : 'transform 220ms cubic-bezier(0.22, 1, 0.36, 1)',
   };
 
   const displayCodec = codecLabel || resolveFallbackCodec(track);
@@ -695,7 +751,9 @@ export const FullPlayerDrawer: React.FC<FullPlayerDrawerProps> = ({
 
   const hudLayer = (
     <div
-      className="fixed inset-0 z-[56] flex flex-col justify-between overflow-hidden text-white select-none overscroll-none touch-pan-x"
+      className={`fixed inset-0 z-[56] flex flex-col justify-between overflow-hidden text-white select-none overscroll-none ${
+        detailsOpen ? 'touch-pan-y' : 'touch-none'
+      }`}
       style={swipeTransformStyle}
       onTouchStart={handleTouchStart}
       onTouchMove={handleTouchMove}
@@ -753,7 +811,10 @@ export const FullPlayerDrawer: React.FC<FullPlayerDrawerProps> = ({
       <div className="flex-1" />
 
       {/* Bottom Scrim & Transport Controls */}
-      <footer className="relative z-20 px-5 sm:px-8 pb-5 pt-10 bg-gradient-to-t from-black via-black/85 to-transparent shrink-0">
+      <footer
+        className="relative z-20 px-5 sm:px-8 pb-5 pt-10 bg-gradient-to-t from-black via-black/85 to-transparent shrink-0"
+        style={footerLiftStyle}
+      >
         <div className="max-w-xl mx-auto space-y-4">
           {ytBlocked && (
             <button
@@ -865,9 +926,15 @@ export const FullPlayerDrawer: React.FC<FullPlayerDrawerProps> = ({
             <button
               type="button"
               onClick={onOpenQueue}
-              className="min-w-[44px] min-h-[44px] px-3 flex items-center justify-center gap-1.5 rounded-full text-zinc-300 hover:text-white hover:bg-white/10 transition-colors text-xs font-mono-tabular"
+              className={`min-h-[44px] px-3.5 flex items-center justify-center gap-1.5 rounded-full transition-colors text-xs font-mono-tabular ${
+                isSwipingUp
+                  ? 'bg-white/20 text-white'
+                  : 'text-zinc-300 hover:text-white hover:bg-white/10'
+              }`}
               aria-label={translate(lang, 'queue')}
+              title={es ? 'Desliza hacia arriba para abrir la cola' : 'Swipe up to open queue'}
             >
+              <ChevronUp className="w-3.5 h-3.5 opacity-75" />
               <ListMusic className="w-4 h-4" />
               <span>{queueCount}</span>
             </button>

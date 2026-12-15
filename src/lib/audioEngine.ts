@@ -1191,11 +1191,21 @@ class MelodicAudioEngine {
       codec?: string;
       mime?: string;
       storageUri?: string;
+      duration?: number;
     }
   ) {
     const seq = ++this.activeLoadSeq;
     this.fallbackYtIdOnStreamError = null;
     this.fallbackDirectUrl = null;
+    this.clearYtStallCheck();
+    this.ytWantPlay = false;
+    this.audio.pause();
+    this.plainAudio.pause();
+    try {
+      this.ytPlayer?.pauseVideo();
+    } catch {
+      // Ignore
+    }
     this.unlockAudioContext();
     requestNativeNotificationPermission();
     if (isAndroidApkRuntime()) {
@@ -1250,17 +1260,37 @@ class MelodicAudioEngine {
     if (targetSrc.startsWith('resolve://')) {
       const q = decodeURIComponent(targetSrc.slice('resolve://'.length));
       try {
-        const res = await fetch(`/api/search?q=${encodeURIComponent(q)}`);
+        const fbParams = new URLSearchParams();
+        if (meta?.title) fbParams.set('title', meta.title);
+        else fbParams.set('title', q);
+        if (meta?.artist) fbParams.set('artist', meta.artist);
+        if (meta?.duration) fbParams.set('duration', String(Math.round(meta.duration)));
+        const fbRes = await fetch(`/api/fallback-audio?${fbParams.toString()}`);
         if (seq !== this.activeLoadSeq) return;
-        if (res.ok) {
-          const data = (await res.json()) as { tracks?: Array<{ youtubeId?: string; src?: string }> };
-          const hit = data.tracks?.[0];
-          if (hit?.youtubeId || hit?.src) {
-            targetSrc = hit.youtubeId || hit.src || '';
+        if (fbRes.ok) {
+          const fbData = (await fbRes.json()) as { url?: string | null };
+          if (fbData.url) {
+            targetSrc = fbData.url;
           }
         }
       } catch {
         if (seq !== this.activeLoadSeq) return;
+      }
+
+      if (targetSrc.startsWith('resolve://')) {
+        try {
+          const res = await fetch(`/api/search?q=${encodeURIComponent(q)}`);
+          if (seq !== this.activeLoadSeq) return;
+          if (res.ok) {
+            const data = (await res.json()) as { tracks?: Array<{ youtubeId?: string; src?: string }> };
+            const hit = data.tracks?.[0];
+            if (hit?.youtubeId || hit?.src) {
+              targetSrc = hit.youtubeId || hit.src || '';
+            }
+          }
+        } catch {
+          if (seq !== this.activeLoadSeq) return;
+        }
       }
       if (targetSrc.startsWith('resolve://') || !targetSrc) {
         this.isPlaying = false;
@@ -1274,14 +1304,20 @@ class MelodicAudioEngine {
     if (ytId) {
       const proxyHost = (localStorage.getItem('melodic_proxy_host') || '').trim();
       const useProxy = localStorage.getItem('melodic_use_proxy') === '1';
-      // Always try direct audio stream first so playback runs in HTML5 Audio / background mode;
-      // fall back immediately to YouTube iframe if unavailable or timed out.
+      // Always try direct audio stream first so playback runs in HTML5 Audio / background mode
+      // with full 32-band EQ & frequency analyser; fall back to YouTube iframe if unavailable.
       try {
         const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
-        const ytTimeoutMs = isAndroidApkRuntime() ? 2600 : 1200;
+        const ytTimeoutMs = isAndroidApkRuntime() ? 3200 : 2600;
         const timer = controller ? window.setTimeout(() => controller.abort(), ytTimeoutMs) : null;
         try {
-          const res = await fetch(`/api/yt-audio?videoId=${encodeURIComponent(ytId)}`, {
+          const params = new URLSearchParams({ videoId: ytId });
+          if (meta?.title) params.set('title', meta.title);
+          if (meta?.artist) params.set('artist', meta.artist);
+          if (typeof meta?.duration === 'number' && meta.duration > 0) {
+            params.set('duration', String(Math.round(meta.duration)));
+          }
+          const res = await fetch(`/api/yt-audio?${params.toString()}`, {
             headers: useProxy && proxyHost ? { 'x-proxy-host': proxyHost } : undefined,
             signal: controller?.signal,
           });

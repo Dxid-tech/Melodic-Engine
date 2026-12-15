@@ -31,6 +31,9 @@ export const MiniPlayer: React.FC<MiniPlayerProps> = ({
   onNext,
   onToggleLike,
 }) => {
+  const touchStartRef = React.useRef<{ x: number; y: number; time: number } | null>(null);
+  const swipedUpRef = React.useRef(false);
+
   if (!track) return null;
 
   const progress = duration > 0 ? Math.min(100, Math.max(0, (currentTime / duration) * 100)) : 0;
@@ -48,14 +51,40 @@ export const MiniPlayer: React.FC<MiniPlayerProps> = ({
     <div
       role="button"
       tabIndex={0}
-      onClick={onExpand}
+      onClick={() => {
+        if (swipedUpRef.current) {
+          swipedUpRef.current = false;
+          return;
+        }
+        onExpand();
+      }}
+      onTouchStart={(e) => {
+        if (e.touches.length !== 1) return;
+        swipedUpRef.current = false;
+        touchStartRef.current = {
+          x: e.touches[0].clientX,
+          y: e.touches[0].clientY,
+          time: Date.now(),
+        };
+      }}
+      onTouchEnd={(e) => {
+        const start = touchStartRef.current;
+        touchStartRef.current = null;
+        if (!start || e.changedTouches.length !== 1) return;
+        const dx = e.changedTouches[0].clientX - start.x;
+        const dy = e.changedTouches[0].clientY - start.y;
+        if (dy < -24 && Math.abs(dy) > Math.abs(dx) * 1.15) {
+          swipedUpRef.current = true;
+          onExpand();
+        }
+      }}
       onKeyDown={(e) => {
         if (e.key === 'Enter' || e.key === ' ') {
           e.preventDefault();
           onExpand();
         }
       }}
-      className={`relative overflow-hidden backdrop-blur-2xl transition-all duration-200 cursor-pointer select-none ${wrapperClass}`}
+      className={`relative overflow-hidden backdrop-blur-2xl transition-all duration-200 cursor-pointer select-none touch-pan-x ${wrapperClass}`}
       aria-label={`Open full player for ${track.title}`}
     >
       {/* Signature translucent progress tint fill */}

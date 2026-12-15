@@ -977,6 +977,7 @@ export default function App() {
         codec: track.codec,
         mime: track.mime,
         storageUri: track.storageUri,
+        duration: track.duration,
       });
 
       if (openDrawer) setFullPlayerOpen(true);
@@ -1561,12 +1562,44 @@ export default function App() {
       }
       return null;
     };
-    audioEngine.onError = (msg) => {
-      showToast(msg);
+    audioEngine.onError = async (msg) => {
       const curr = currentTrackRef.current;
       if (curr?.platform === 'local' && activeList.length <= 1) {
+        showToast(msg);
         return;
       }
+      if (curr && curr.platform !== 'local' && (curr.title || curr.artist)) {
+        const retries = (ytRetryCountRef.current[curr.id] || 0) + 1;
+        if (retries === 1 && (typeof navigator === 'undefined' || navigator.onLine !== false)) {
+          ytRetryCountRef.current[curr.id] = retries;
+          try {
+            const fbParams = new URLSearchParams();
+            if (curr.youtubeId) fbParams.set('videoId', curr.youtubeId);
+            if (curr.title) fbParams.set('title', curr.title);
+            if (curr.artist) fbParams.set('artist', curr.artist);
+            if (curr.duration) fbParams.set('duration', String(Math.round(curr.duration)));
+            const res = await fetch(`/api/fallback-audio?${fbParams.toString()}`);
+            if (res.ok) {
+              const data = (await res.json()) as { url?: string | null };
+              if (data.url && currentTrackRef.current?.id === curr.id) {
+                void audioEngine.loadAndPlay(data.url, {
+                  title: curr.title,
+                  artist: curr.artist,
+                  cover: resolveTrackCover(curr),
+                  album: curr.album || curr.platform,
+                  codec: curr.codec,
+                  mime: curr.mime,
+                  duration: curr.duration,
+                });
+                return;
+              }
+            }
+          } catch {
+            // Fall through to standard error handling
+          }
+        }
+      }
+      showToast(msg);
       consecutivePlaybackFailuresRef.current += 1;
       if (activeList.length > 1 && consecutivePlaybackFailuresRef.current < 3) {
         window.setTimeout(() => playNextTrack(true), 1200);
@@ -1585,6 +1618,34 @@ export default function App() {
       const retries = (ytRetryCountRef.current[track.id] || 0) + 1;
       ytRetryCountRef.current[track.id] = retries;
 
+      if (retries === 1 && (typeof navigator === 'undefined' || navigator.onLine !== false)) {
+        try {
+          const fbParams = new URLSearchParams();
+          fbParams.set('videoId', failedVideoId);
+          if (track.title) fbParams.set('title', track.title);
+          if (track.artist) fbParams.set('artist', track.artist);
+          if (track.duration) fbParams.set('duration', String(Math.round(track.duration)));
+          const fbRes = await fetch(`/api/fallback-audio?${fbParams.toString()}`);
+          if (fbRes.ok) {
+            const fbData = (await fbRes.json()) as { url?: string | null };
+            if (fbData.url && currentTrackRef.current?.id === track.id) {
+              void audioEngine.loadAndPlay(fbData.url, {
+                title: track.title,
+                artist: track.artist,
+                cover: resolveTrackCover(track),
+                album: track.album || track.platform,
+                codec: track.codec,
+                mime: track.mime,
+                duration: track.duration,
+              });
+              return;
+            }
+          }
+        } catch {
+          // Continue to YouTube alternate search fallback
+        }
+      }
+
       if (retries <= 2 && (typeof navigator === 'undefined' || navigator.onLine !== false)) {
         try {
           const suffix = retries === 1 ? 'audio' : 'lyrics';
@@ -1596,13 +1657,14 @@ export default function App() {
               (cand) => cand?.youtubeId && !failedYtIdsRef.current.has(cand.youtubeId)
             );
             if (alt?.youtubeId && currentTrackRef.current?.id === track.id) {
-              audioEngine.loadAndPlay(alt.youtubeId, {
+              void audioEngine.loadAndPlay(alt.youtubeId, {
                 title: track.title,
                 artist: track.artist,
                 cover: resolveTrackCover(track),
                 album: track.album || track.platform,
                 codec: track.codec,
                 mime: track.mime,
+                duration: track.duration,
               });
               return;
             }
