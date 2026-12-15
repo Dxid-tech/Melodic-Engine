@@ -24,10 +24,12 @@ jobs:
 
       - name: Setup Android SDK
         uses: android-actions/setup-android@v3
+        with:
+          packages: 'platforms;android-35 build-tools;35.0.0'
 
       - name: Install dependencies & build web bundle
         run: |
-          if [ -f package-lock.json ]; then npm ci; else npm install; fi
+          npm install --legacy-peer-deps
           npm run build
           npx cap sync android
 
@@ -38,7 +40,7 @@ jobs:
 
       - name: Build Debug APK
         working-directory: android
-        run: gradle assembleDebug
+        run: gradle assembleDebug --no-daemon --stacktrace
 
       - name: Upload Melodic Android APK
         uses: actions/upload-artifact@v4
