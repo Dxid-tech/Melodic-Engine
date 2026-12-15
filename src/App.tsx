@@ -32,7 +32,6 @@ import {
   fetchTextClient,
   fetchYtOEmbedClient,
   isBackendDown,
-  resolveTrackAudioClient,
   safeApiFetchJson,
   searchMusicDirectClient,
   supportsDirectBrowserCors,
@@ -226,6 +225,7 @@ export default function App() {
   const [duration, setDuration] = useState(0);
   const [volume, setVolume] = useState(0.9);
   const [fullPlayerOpen, setFullPlayerOpen] = useState(false);
+  const [youtubeActive, setYoutubeActive] = useState(audioEngine.ytMode);
   const [activeStationLabel, setActiveStationLabel] = useState<string | null>(null);
   const [stationLoading, setStationLoading] = useState(false);
   const [infinityQueue, setInfinityQueue] = useState<boolean>(() => localStorage.getItem('melodic_infinity') !== '0');
@@ -405,8 +405,6 @@ export default function App() {
     ((requestPermission: boolean) => Promise<{ granted: boolean; count: number }>) | null
   >(null);
   const offlineDownloadPendingRef = useRef<Set<string>>(new Set());
-  const failedYtIdsRef = useRef<Set<string>>(new Set());
-  const ytRetryCountRef = useRef<Record<string, number>>({});
   const searchRequestSeqRef = useRef<number>(0);
   const consecutivePlaybackFailuresRef = useRef<number>(0);
   const currentTrackRef = useRef<Track | null>(null);
@@ -1093,7 +1091,12 @@ export default function App() {
       const seen = new Set<string>(excludeSet);
       const merged: Track[] = [];
       for (const t of [...remoteTracks, ...localCandidates]) {
-        if (!t || isTrackHidden(t, hiddenTrackIds) || !hasCompatibleRadioGenre(seed, t)) continue;
+        if (
+          !t ||
+          isTrackHidden(t, hiddenTrackIds) ||
+          !hasCompatibleRadioGenre(seed, t) ||
+          t.codec?.toLowerCase().includes('preview')
+        ) continue;
         const ytKey = t.youtubeId || '';
         const metaKey = `${String(t.title || '').toLowerCase()}::${String(t.artist || '').toLowerCase()}`;
         if (seen.has(t.id) || (ytKey && seen.has(ytKey)) || seen.has(metaKey)) continue;
@@ -1529,6 +1532,7 @@ export default function App() {
       }
     };
     audioEngine.onYtAutoplayBlocked = (blocked) => setYtBlocked(blocked);
+    audioEngine.onYtModeChange = setYoutubeActive;
     audioEngine.onCodecChange = (codec) => setCurrentCodec(codec);
     audioEngine.onTimeUpdate = (t, d) => {
       setCurrentTime(t);
@@ -1581,170 +1585,13 @@ export default function App() {
       }
       return null;
     };
-    audioEngine.onError = async (msg) => {
-      const curr = currentTrackRef.current;
-      if (curr?.platform === 'local' && activeList.length <= 1) {
-        showToast(msg);
-        return;
-      }
-      if (curr && curr.platform !== 'local' && (curr.title || curr.artist)) {
-        const retries = (ytRetryCountRef.current[curr.id] || 0) + 1;
-        if (retries === 1 && (typeof navigator === 'undefined' || navigator.onLine !== false)) {
-          ytRetryCountRef.current[curr.id] = retries;
-          try {
-            const fbParams = new URLSearchParams();
-            if (curr.youtubeId) fbParams.set('videoId', curr.youtubeId);
-            if (curr.title) fbParams.set('title', curr.title);
-            if (curr.artist) fbParams.set('artist', curr.artist);
-            if (curr.duration) fbParams.set('duration', String(Math.round(curr.duration)));
-            const apiFb = await safeApiFetchJson<{ url?: string | null }>(
-              `/api/fallback-audio?${fbParams.toString()}`,
-              { timeoutMs: 2400 }
-            );
-            let recoveredUrl = apiFb?.url || null;
-            let recoveredCodec = curr.codec;
-            if (!recoveredUrl) {
-              const directFb = await resolveTrackAudioClient({
-                videoId: curr.youtubeId || undefined,
-                title: curr.title,
-                artist: curr.artist,
-                durationHint: curr.duration,
-                allowPreviewFallback: true,
-              });
-              recoveredUrl = directFb?.url || null;
-              recoveredCodec = directFb?.codec || recoveredCodec;
-            }
-            if (recoveredUrl && currentTrackRef.current?.id === curr.id) {
-              void audioEngine.loadAndPlay(recoveredUrl, {
-                title: curr.title,
-                artist: curr.artist,
-                cover: resolveTrackCover(curr),
-                album: curr.album || curr.platform,
-                codec: recoveredCodec,
-                mime: curr.mime,
-                duration: curr.duration,
-              });
-              return;
-            }
-          } catch {
-            // Fall through to standard error handling
-          }
-        }
-      }
-      showToast(msg);
-      consecutivePlaybackFailuresRef.current += 1;
-      if (activeList.length > 1 && consecutivePlaybackFailuresRef.current < 3) {
-        window.setTimeout(() => playNextTrack(true), 1200);
-      }
-    };
-    audioEngine.onYtError = async (failedVideoId) => {
-      failedYtIdsRef.current.add(failedVideoId);
-      const track = currentTrackRef.current;
-      if (!track || (!track.title && !track.artist)) {
-        consecutivePlaybackFailuresRef.current += 1;
-        if (activeList.length > 1 && consecutivePlaybackFailuresRef.current < 3) {
-          playNextTrack(true);
-        }
-        return;
-      }
-      const retries = (ytRetryCountRef.current[track.id] || 0) + 1;
-      ytRetryCountRef.current[track.id] = retries;
-
-      if (retries === 1 && (typeof navigator === 'undefined' || navigator.onLine !== false)) {
-        try {
-          const fbParams = new URLSearchParams();
-          fbParams.set('videoId', failedVideoId);
-          if (track.title) fbParams.set('title', track.title);
-          if (track.artist) fbParams.set('artist', track.artist);
-          if (track.duration) fbParams.set('duration', String(Math.round(track.duration)));
-          const fbData = await safeApiFetchJson<{ url?: string | null }>(
-            `/api/fallback-audio?${fbParams.toString()}`,
-            { timeoutMs: 2400 }
-          );
-          let fallbackUrl = fbData?.url || null;
-          let fallbackCodec = track.codec;
-          if (!fallbackUrl) {
-            const directFb = await resolveTrackAudioClient({
-              videoId: failedVideoId,
-              title: track.title,
-              artist: track.artist,
-              durationHint: track.duration,
-              allowPreviewFallback: true,
-            });
-            fallbackUrl = directFb?.url || null;
-            fallbackCodec = directFb?.codec || fallbackCodec;
-          }
-          if (fallbackUrl && currentTrackRef.current?.id === track.id) {
-            void audioEngine.loadAndPlay(fallbackUrl, {
-              title: track.title,
-              artist: track.artist,
-              cover: resolveTrackCover(track),
-              album: track.album || track.platform,
-              codec: fallbackCodec,
-              mime: track.mime,
-              duration: track.duration,
-            });
-            return;
-          }
-        } catch {
-          // Continue to alternate search fallback
-        }
-      }
-
-      if (retries <= 2 && (typeof navigator === 'undefined' || navigator.onLine !== false)) {
-        try {
-          const suffix = retries === 1 ? 'audio' : 'lyrics';
-          const q = `${track.title || ''} ${track.artist || ''} ${suffix}`.trim();
-          const data = await safeApiFetchJson<{ tracks?: Track[] }>(
-            `/api/search?q=${encodeURIComponent(q)}&embedFallback=1`,
-            { timeoutMs: 2500 }
-          );
-          const alt = (data?.tracks || []).find(
-            (cand) => cand?.youtubeId && !failedYtIdsRef.current.has(cand.youtubeId)
-          );
-          if (alt?.youtubeId && currentTrackRef.current?.id === track.id) {
-            void audioEngine.loadAndPlay(alt.youtubeId, {
-              title: track.title,
-              artist: track.artist,
-              cover: resolveTrackCover(track),
-              album: track.album || track.platform,
-              codec: track.codec,
-              mime: track.mime,
-              duration: track.duration,
-            });
-            return;
-          }
-          const directAlt = (await searchMusicDirectClient(`${track.title || ''} ${track.artist || ''}`.trim(), 5))[0];
-          if (directAlt?.src && currentTrackRef.current?.id === track.id) {
-            void audioEngine.loadAndPlay(directAlt.src, {
-              title: track.title,
-              artist: track.artist,
-              cover: resolveTrackCover(track),
-              album: track.album || track.platform,
-              codec: directAlt.codec || track.codec,
-              mime: directAlt.mime || track.mime,
-              duration: track.duration,
-            });
-            return;
-          }
-        } catch {
-          // Ignore search fallback error
-        }
-      }
-      consecutivePlaybackFailuresRef.current += 1;
-      const hasMoreToTry = activeList.length > 1 && consecutivePlaybackFailuresRef.current < 3;
+    audioEngine.onError = (msg) => showToast(msg);
+    audioEngine.onYtError = () => {
       showToast(
         resolveLanguage(lang) === 'es'
-          ? hasMoreToTry
-            ? 'Pista no disponible, saltando...'
-            : 'No se pudo cargar la reproducción'
-          : hasMoreToTry
-          ? 'Track unavailable, skipping...'
-          : 'Playback could not be loaded'
+          ? 'Este vídeo no está disponible en el reproductor de YouTube'
+          : 'This video is unavailable in the YouTube player'
       );
-      if (hasMoreToTry) {
-        window.setTimeout(() => playNextTrack(true), 900);
-      }
     };
   }, [sleepEndOfTrack, lang, playNextTrack, playPrevTrack, activeList.length, showToast]);
 
@@ -1812,7 +1659,7 @@ export default function App() {
     const sanitizeSearchTracks = (raw: Track[] | undefined): Track[] => {
       if (!Array.isArray(raw)) return [];
       return raw
-        .filter((t): t is Track => Boolean(t && (t.id || t.youtubeId || t.src)))
+        .filter((t): t is Track => Boolean(t && (t.id || t.youtubeId || t.src) && !t.codec?.toLowerCase().includes('preview')))
         .map((t, idx) => ({
           ...t,
           id: String(t.id || t.youtubeId || `sr_${reqSeq}_${idx}`),
@@ -1849,7 +1696,7 @@ export default function App() {
         );
         if (reqSeq !== searchRequestSeqRef.current) return;
         let foundTracks = apiData?.tracks || [];
-        if (!foundTracks.length) {
+        if (!foundTracks.length && platform !== 'youtube') {
           foundTracks = await searchMusicDirectClient(q, 24, controller?.signal);
           if (reqSeq !== searchRequestSeqRef.current) return;
         }
@@ -4455,7 +4302,9 @@ export default function App() {
     <div
       className={`melodic-app-shell h-screen w-full overflow-hidden flex ${
         forcePhone ? 'flex-col' : 'flex-col lg:flex-row'
-      } ${displaySettings.reduceEffects ? 'melodic-reduce-effects' : ''} bg-black text-zinc-100 relative`}
+      } ${displaySettings.reduceEffects ? 'melodic-reduce-effects' : ''} ${
+        youtubeActive ? 'melodic-youtube-active' : ''
+      } bg-black text-zinc-100 relative`}
       onDragOver={(e) => {
         if (e.dataTransfer?.types?.includes('Files')) {
           e.preventDefault();

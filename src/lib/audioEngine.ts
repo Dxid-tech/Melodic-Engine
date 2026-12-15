@@ -13,9 +13,7 @@ import {
 import {
   isBackendDown,
   markBackendDown,
-  resolveTrackAudioClient,
   safeApiFetchJson,
-  searchMusicDirectClient,
   supportsDirectBrowserCors,
 } from './directResolver';
 
@@ -284,6 +282,10 @@ class MelodicAudioEngine {
   private setupBackgroundResilience() {
     if (typeof document !== 'undefined') {
       document.addEventListener('visibilitychange', () => {
+        if (document.hidden && this.ytMode) {
+          this.pause();
+          return;
+        }
         if (!this.isPlaying || this.ytMode) return;
         if (!this.usingPlainAudio && this.audioCtx && this.audioCtx.state !== 'running') {
           this.audioCtx.resume().catch(() => {});
@@ -789,23 +791,7 @@ class MelodicAudioEngine {
     const host = document.getElementById('melodic-yt-host');
     if (!host) return;
 
-    host.classList.remove('melodic-yt-cover');
-    // Keep host mounted at compliant 320x220 opacity:1 strictly behind #root (z-index: 0)
-    // so Chromium/YouTube never throttle or break iframe playback on mode switches
-    host.style.display = 'block';
-    host.style.position = 'fixed';
-    host.style.top = '0';
-    host.style.left = '0';
-    host.style.bottom = 'auto';
-    host.style.right = 'auto';
-    host.style.width = '320px';
-    host.style.height = '220px';
-    host.style.opacity = '1';
-    host.style.pointerEvents = 'none';
-    host.style.zIndex = '0';
-    host.style.overflow = 'hidden';
-    host.style.borderRadius = '0';
-    host.style.boxShadow = 'none';
+    host.style.display = this.ytMode ? 'block' : 'none';
   }
 
   public setYtFullscreenVisible(_visible: boolean) {
@@ -871,7 +857,7 @@ class MelodicAudioEngine {
     const playerVars: Record<string, string | number> = {
       autoplay: videoId ? 1 : 0,
       playsinline: 1,
-      controls: 0,
+      controls: 1,
       disablekb: 1,
       fs: 0,
       iv_load_policy: 3,
@@ -1039,7 +1025,7 @@ class MelodicAudioEngine {
     this.ytWantPlay = true;
     this.isPlaying = false;
     this.ytDuration = 0;
-    this.setCodec('Opus / AAC');
+    this.setCodec('YouTube');
     this.onYtAutoplayBlocked?.(false);
     this.onYtModeChange?.(true);
     this.onPlayStateChange?.(false);
@@ -1250,6 +1236,9 @@ class MelodicAudioEngine {
     } catch {
       // Ignore
     }
+    this.ytMode = false;
+    this.onYtModeChange?.(false);
+    this.updateYtHostLayout();
     this.unlockAudioContext();
     requestNativeNotificationPermission();
     if (isAndroidApkRuntime()) {
@@ -1265,6 +1254,13 @@ class MelodicAudioEngine {
         cover: meta.cover || '',
       };
       this.applyMediaMetadata();
+    }
+
+    if (meta?.codec?.toLowerCase().includes('preview')) {
+      this.isPlaying = false;
+      this.onPlayStateChange?.(false);
+      this.onError?.('Solo hay una muestra disponible para esta pista');
+      return;
     }
 
     let targetSrc = srcOrId;
@@ -1301,117 +1297,20 @@ class MelodicAudioEngine {
       }
     }
 
-    let resolvedCodec = meta?.codec;
-    let resolvedMime = meta?.mime;
-
     if (targetSrc.startsWith('resolve://')) {
-      const q = decodeURIComponent(targetSrc.slice('resolve://'.length));
-      const fbParams = new URLSearchParams();
-      if (meta?.title) fbParams.set('title', meta.title);
-      else fbParams.set('title', q);
-      if (meta?.artist) fbParams.set('artist', meta.artist);
-      if (meta?.duration) fbParams.set('duration', String(Math.round(meta.duration)));
-
-      const fbData = await safeApiFetchJson<{ url?: string | null }>(
-        `/api/fallback-audio?${fbParams.toString()}`,
-        { timeoutMs: 2400 }
-      );
-      if (seq !== this.activeLoadSeq) return;
-      if (fbData?.url) {
-        targetSrc = fbData.url;
-      }
-
-      if (targetSrc.startsWith('resolve://')) {
-        const directResolved = await resolveTrackAudioClient({
-          title: meta?.title || q,
-          artist: meta?.artist,
-          durationHint: meta?.duration,
-          allowPreviewFallback: true,
-        });
-        if (seq !== this.activeLoadSeq) return;
-        if (directResolved?.url) {
-          targetSrc = directResolved.url;
-          resolvedCodec = directResolved.codec;
-        }
-      }
-
-      if (targetSrc.startsWith('resolve://')) {
-        const searchData = await safeApiFetchJson<{ tracks?: Array<{ youtubeId?: string; src?: string }> }>(
-          `/api/search?q=${encodeURIComponent(q)}`,
-          { timeoutMs: 2600 }
-        );
-        if (seq !== this.activeLoadSeq) return;
-        const hit = searchData?.tracks?.[0];
-        if (hit?.youtubeId || hit?.src) {
-          targetSrc = hit.youtubeId || hit.src || '';
-        }
-      }
-
-      if (targetSrc.startsWith('resolve://')) {
-        const directTracks = await searchMusicDirectClient(q, 5);
-        if (seq !== this.activeLoadSeq) return;
-        const hit = directTracks[0];
-        if (hit?.src) {
-          targetSrc = hit.src;
-          resolvedCodec = hit.codec;
-          resolvedMime = hit.mime;
-        }
-      }
-
-      if (targetSrc.startsWith('resolve://') || !targetSrc) {
-        this.isPlaying = false;
-        this.onPlayStateChange?.(false);
-        this.onError?.('Track stream not found');
-        return;
-      }
+      this.isPlaying = false;
+      this.onPlayStateChange?.(false);
+      this.onError?.('Busca la canción en YouTube para seleccionar el vídeo correcto');
+      return;
     }
 
     const ytId = extractYouTubeId(targetSrc);
     if (ytId) {
-      const proxyHost = (localStorage.getItem('melodic_proxy_host') || '').trim();
-      const useProxy = localStorage.getItem('melodic_use_proxy') === '1';
-      // Always try direct audio stream first so playback runs in HTML5 Audio / background mode
-      // with full 32-band EQ & frequency analyser; fall back to YouTube iframe if unavailable.
-      const params = new URLSearchParams({ videoId: ytId });
-      if (meta?.title) params.set('title', meta.title);
-      if (meta?.artist) params.set('artist', meta.artist);
-      if (typeof meta?.duration === 'number' && meta.duration > 0) {
-        params.set('duration', String(Math.round(meta.duration)));
-      }
-      const ytData = await safeApiFetchJson<{ url?: string | null }>(
-        `/api/yt-audio?${params.toString()}`,
-        {
-          headers: useProxy && proxyHost ? { 'x-proxy-host': proxyHost } : undefined,
-          timeoutMs: isAndroidApkRuntime() ? 3000 : 2200,
-        }
-      );
-      if (seq !== this.activeLoadSeq) return;
-      if (ytData?.url) {
-        this.fallbackYtIdOnStreamError = ytId;
-        this.playDirectAudioUrl(ytData.url, resolvedCodec, resolvedMime, seq);
-        return;
-      }
-
-      // Client-side direct resolution fallback when backend is down or unavailable
-      const directResolved = await resolveTrackAudioClient({
-        videoId: ytId,
-        title: meta?.title,
-        artist: meta?.artist,
-        durationHint: meta?.duration,
-        allowPreviewFallback: false,
-      });
-      if (seq !== this.activeLoadSeq) return;
-      if (directResolved?.url) {
-        this.fallbackYtIdOnStreamError = ytId;
-        this.playDirectAudioUrl(directResolved.url, directResolved.codec, undefined, seq);
-        return;
-      }
-
       this.startYouTubeIframe(ytId);
       return;
     }
 
-    this.playDirectAudioUrl(targetSrc, resolvedCodec, resolvedMime, seq);
+    this.playDirectAudioUrl(targetSrc, meta?.codec, meta?.mime, seq);
   }
 
   public play() {

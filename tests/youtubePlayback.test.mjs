@@ -1,0 +1,79 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+
+class FakeAudio extends EventTarget {
+  src = '';
+  volume = 1;
+  pause() {}
+  load() {}
+  play() { return Promise.resolve(); }
+  getAttribute() { return this.src || null; }
+  removeAttribute() { this.src = ''; }
+}
+
+const elements = new Map();
+const calls = [];
+globalThis.Audio = FakeAudio;
+globalThis.localStorage = { getItem: () => null };
+globalThis.document = {
+  hidden: false,
+  addEventListener() {},
+  getElementById: (id) => elements.get(id) || null,
+  querySelector: () => null,
+  createElement: () => ({ id: '', style: {} }),
+  body: { appendChild: (element) => elements.set(element.id, element) },
+  head: { appendChild() {} },
+};
+globalThis.window = {
+  location: { protocol: 'https:', hostname: 'example.test', port: '', origin: 'https://example.test' },
+  setTimeout,
+  clearTimeout,
+  setInterval,
+  clearInterval,
+  YT: {
+    Player: class {
+      constructor(_host, options) {
+        calls.push({ initial: options.videoId, controls: options.playerVars.controls });
+        setTimeout(() => options.events.onReady(), 0);
+      }
+      unMute() {}
+      setVolume() {}
+      pauseVideo() {}
+      playVideo() {}
+      loadVideoById(id) { calls.push(id); }
+      getPlayerState() { return 1; }
+    },
+  },
+};
+globalThis.fetch = () => { throw new Error('Unexpected alternate audio lookup'); };
+
+const { audioEngine } = await import('../src/lib/audioEngine.ts');
+await new Promise((resolve) => setTimeout(resolve, 5));
+
+test('plays the selected video through the visible YouTube player', async () => {
+  await audioEngine.loadAndPlay('4NRXx6U8ABQ');
+  assert.ok(calls.includes('4NRXx6U8ABQ'));
+  assert.equal(calls[0].controls, 1);
+  assert.equal(audioEngine.ytMode, true);
+  assert.equal(elements.get('melodic-yt-host').style.display, 'block');
+  audioEngine.pause();
+});
+
+test('does not silently replace a preview or an unresolved track', async () => {
+  const errors = [];
+  audioEngine.onError = (message) => errors.push(message);
+  await audioEngine.loadAndPlay('https://example.test/preview.m4a', { codec: 'AAC · Preview' });
+  assert.equal(audioEngine.ytMode, false);
+  assert.equal(elements.get('melodic-yt-host').style.display, 'none');
+  await audioEngine.loadAndPlay('resolve://artist%20title');
+  assert.equal(errors.length, 2);
+  assert.match(errors[0], /muestra/i);
+  assert.match(errors[1], /YouTube/i);
+});
+
+test('continues to play a local audio file without the YouTube player', async () => {
+  await audioEngine.loadAndPlay('blob:local-track', { codec: 'FLAC' });
+  assert.equal(audioEngine.audio.src, 'blob:local-track');
+  assert.equal(audioEngine.ytMode, false);
+  assert.equal(elements.get('melodic-yt-host').style.display, 'none');
+});

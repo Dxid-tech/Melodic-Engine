@@ -61,6 +61,10 @@
     linear-gradient(180deg, #09090b, #050506 72%);
 }
 
+.melodic-app-shell.melodic-youtube-active {
+  padding-top: 300px;
+}
+
 .melodic-app-shell button {
   -webkit-tap-highlight-color: transparent;
 }
@@ -288,22 +292,15 @@ input[type="range"].melodic-range::-moz-range-thumb {
   box-shadow: 0 1px 4px rgba(0, 0, 0, 0.5);
 }
 
-#melodic-yt-host,
-#melodic-yt-host iframe {
-  pointer-events: none !important;
-}
-
 #melodic-yt-host {
-  position: fixed !important;
-  top: 0 !important;
-  left: 0 !important;
-  width: 320px !important;
-  height: 220px !important;
-  opacity: 1 !important;
-  z-index: 0 !important;
-  overflow: hidden !important;
-  border-radius: 0 !important;
-  box-shadow: none !important;
+  position: fixed;
+  top: max(90px, env(safe-area-inset-top, 0px));
+  right: 12px;
+  width: min(320px, calc(100vw - 24px));
+  height: 200px;
+  z-index: 100;
+  overflow: hidden;
+  background: #000;
 }
 
 #melodic-yt-host iframe {
