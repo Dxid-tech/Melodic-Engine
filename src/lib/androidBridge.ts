@@ -47,6 +47,7 @@ export interface AndroidScannedTrack {
 }
 
 interface MelodicAudioNativePlugin {
+  openYouTube(options: { videoId: string }): Promise<void>;
   ensureNotificationPermission(): Promise<{ granted?: boolean }>;
   checkAudioPermission(): Promise<{ granted?: boolean }>;
   ensureAudioPermission(): Promise<{ granted?: boolean }>;
@@ -71,6 +72,17 @@ interface MelodicAudioNativePlugin {
 }
 
 const MelodicAudio = registerPlugin<MelodicAudioNativePlugin>('MelodicAudio');
+
+export async function openYouTubeVideo(videoId: string): Promise<void> {
+  if (!/^[A-Za-z0-9_-]{11}$/.test(videoId)) throw new Error('Invalid YouTube video ID');
+  if (isAndroidApkRuntime()) {
+    await MelodicAudio.openYouTube({ videoId });
+  } else {
+    const opened = window.open(`https://www.youtube.com/watch?v=${videoId}`, '_blank');
+    if (!opened) throw new Error('YouTube window was blocked');
+    opened.opener = null;
+  }
+}
 
 export function isAndroidApkRuntime(): boolean {
   if (typeof window === 'undefined') return false;

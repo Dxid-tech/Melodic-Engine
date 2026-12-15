@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { AlertTriangle, FolderSync, Loader2, Plus, SlidersHorizontal } from 'lucide-react';
 import { PLATFORM_CATALOGS } from './data/catalog';
 import { audioEngine } from './lib/audioEngine';
+import { diversifyRadioTracks, hasCompatibleRadioGenre } from './lib/radio';
 import {
   decodePlaylistBuffer,
   derivePlaylistNameFromFile,
@@ -22,6 +23,7 @@ import {
   checkAndroidAudioPermission,
   ensureLocalProxyOrigin,
   isAndroidApkRuntime,
+  openYouTubeVideo,
   scanAndroidDeviceAudio,
 } from './lib/androidBridge';
 import {
@@ -1035,15 +1037,16 @@ export default function App() {
 
       for (const t of allTracks) {
         if (!t || isTrackHidden(t, hiddenTrackIds)) continue;
+        if (!hasCompatibleRadioGenre(seed, t)) continue;
         const yt = t.youtubeId || '';
         const meta = `${String(t.title || '').toLowerCase()}::${String(t.artist || '').toLowerCase()}`;
         if (excludeKeys.has(t.id) || (yt && excludeKeys.has(yt)) || excludeKeys.has(meta)) continue;
 
         let score = 0;
         const artistLower = (t.artist || '').toLowerCase();
-        if (seedArtist && artistLower.includes(seedArtist)) score += 5;
-        if (seedGenre && (t.genre || '').toLowerCase() === seedGenre) score += 4;
-        if (t.platform === seed.platform) score += 1.5;
+        if (seedArtist && artistLower === seedArtist) score += 4;
+        if (seedGenre && (t.genre || '').trim().toLowerCase() === seedGenre) score += 6;
+        if (!score) continue;
         score += Math.random() * 1.25;
         scored.push({ track: t, score });
       }
@@ -1077,7 +1080,7 @@ export default function App() {
       let remoteTracks: Track[] = [];
       const radioData = await safeApiFetchJson<{ tracks?: Track[] }>(
         `/api/radio?${params.toString()}`,
-        { headers, timeoutMs: 2800 }
+        { headers, timeoutMs: 10000 }
       );
       if (radioData?.tracks?.length) {
         remoteTracks = radioData.tracks.filter((t) => !isTrackHidden(t, hiddenTrackIds));
@@ -1090,7 +1093,7 @@ export default function App() {
       const seen = new Set<string>(excludeSet);
       const merged: Track[] = [];
       for (const t of [...remoteTracks, ...localCandidates]) {
-        if (!t || isTrackHidden(t, hiddenTrackIds)) continue;
+        if (!t || isTrackHidden(t, hiddenTrackIds) || !hasCompatibleRadioGenre(seed, t)) continue;
         const ytKey = t.youtubeId || '';
         const metaKey = `${String(t.title || '').toLowerCase()}::${String(t.artist || '').toLowerCase()}`;
         if (seen.has(t.id) || (ytKey && seen.has(ytKey)) || seen.has(metaKey)) continue;
@@ -1098,9 +1101,8 @@ export default function App() {
         if (ytKey) seen.add(ytKey);
         seen.add(metaKey);
         merged.push(t);
-        if (merged.length >= limit) break;
       }
-      return merged;
+      return diversifyRadioTracks(merged, seed).slice(0, limit);
     },
     [getLocalSimilarTracks, hiddenTrackIds, prefs.use_proxy, proxyHost, youtubeApiKey]
   );
@@ -1355,7 +1357,7 @@ export default function App() {
       seedExcludes.add(`${String(seedTrack.title || '').toLowerCase()}::${String(seedTrack.artist || '').toLowerCase()}`);
 
       const localRelated = getLocalSimilarTracks(seedTrack, seedExcludes);
-      const initialQueue = [seedTrack, ...localRelated.slice(0, 14)];
+      const initialQueue = [seedTrack, ...diversifyRadioTracks(localRelated, seedTrack).slice(0, 14)];
 
       const alreadyPlayingSeed = currentTrack?.id === seedTrack.id && isPlaying;
       setIsShuffle(false);
@@ -1375,7 +1377,12 @@ export default function App() {
 
       try {
         const similarTracks = await fetchSimilarBatch(seedTrack, seedExcludes, 0, 38);
-        if (similarTracks.length) {
+        if (
+          similarTracks.length &&
+          stationSeedRef.current === seedTrack &&
+          queueRef.current === initialQueue &&
+          currentTrackRef.current?.id === seedTrack.id
+        ) {
           const nextQueue = [seedTrack, ...similarTracks.slice(0, 38)];
           setQueue(nextQueue);
           queueRef.current = nextQueue;
@@ -5407,6 +5414,13 @@ export default function App() {
         }}
         onContextShare={(t) => {
           void shareTrackSafely(t);
+        }}
+        onContextOpenYouTube={(t) => {
+          const videoId = extractYouTubeId(t.youtubeId || t.src);
+          if (!videoId) return;
+          void openYouTubeVideo(videoId).catch(() => {
+            showToast(resolveLanguage(lang) === 'es' ? 'No se pudo abrir YouTube' : 'Could not open YouTube');
+          });
         }}
         onContextAddToPlaylist={(t) => {
           setPendingTrackForPlaylist(t);

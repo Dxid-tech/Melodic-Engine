@@ -346,7 +346,10 @@ const WaveformSeekBar: React.FC<{
           ctx.shadowColor = `${accent}88`;
           ctx.shadowBlur = scrubbingRef.current ? 10 : 6;
         }
-        ctx.strokeStyle = accent;
+        const waveGradient = ctx.createLinearGradient(padX, midY, thumbX, midY);
+        waveGradient.addColorStop(0, '#38bdf8');
+        waveGradient.addColorStop(1, '#f59e0b');
+        ctx.strokeStyle = waveGradient;
         ctx.lineWidth = 3;
         ctx.lineCap = 'round';
         ctx.lineJoin = 'round';

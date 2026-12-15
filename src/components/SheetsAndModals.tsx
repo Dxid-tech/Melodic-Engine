@@ -25,11 +25,12 @@ import {
   UserPlus,
   Wand2,
   X,
+  Youtube,
 } from 'lucide-react';
 import { CoverArt } from './CoverArt';
 import { EQ_FREQUENCIES, EQ_PRESETS, formatEqFreqLabel } from '../lib/audioEngine';
 import { fileToCoverDataUrl } from '../lib/audioMetadata';
-import { formatTime } from '../lib/importers';
+import { extractYouTubeId, formatTime } from '../lib/importers';
 import { resolveLanguage, translate } from '../i18n';
 import type {
   EqPresetId,
@@ -584,6 +585,7 @@ interface SheetsAndModalsProps {
   onContextTaste: (t: Track) => void;
   onContextNotInterested: (t: Track) => void;
   onContextShare: (t: Track) => void;
+  onContextOpenYouTube: (t: Track) => void;
   onContextAddToPlaylist: (t: Track) => void;
   onSaveTrackEdits: (trackId: string, patch: Partial<Track>) => void;
 }
@@ -655,6 +657,7 @@ export const SheetsAndModals: React.FC<SheetsAndModalsProps> = ({
   onContextTaste,
   onContextNotInterested,
   onContextShare,
+  onContextOpenYouTube,
   onContextAddToPlaylist,
   onSaveTrackEdits,
 }) => {
@@ -1557,6 +1560,16 @@ export const SheetsAndModals: React.FC<SheetsAndModalsProps> = ({
               onClose();
             }}
           />
+          {extractYouTubeId(contextTrack.youtubeId || contextTrack.src) && (
+            <ActionButton
+              icon={Youtube}
+              label={es ? 'Abrir en YouTube' : 'Open in YouTube'}
+              onClick={() => {
+                onContextOpenYouTube(contextTrack);
+                onClose();
+              }}
+            />
+          )}
           <ActionButton
             icon={Ban}
             label={translate(lang, 'notInterested')}
@@ -1571,6 +1584,16 @@ export const SheetsAndModals: React.FC<SheetsAndModalsProps> = ({
 
       {activeSheet === 'playerMenu' && currentTrack && (
         <div className="space-y-1">
+          {extractYouTubeId(currentTrack.youtubeId || currentTrack.src) && (
+            <ActionButton
+              icon={Youtube}
+              label={es ? 'Abrir en YouTube' : 'Open in YouTube'}
+              onClick={() => {
+                onContextOpenYouTube(currentTrack);
+                onClose();
+              }}
+            />
+          )}
           <ActionButton
             icon={Share2}
             label={translate(lang, 'share')}

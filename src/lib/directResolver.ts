@@ -637,7 +637,7 @@ export async function fetchSimilarTracksClient(
   const title = cleanStreamSearchQuery(seed.title || '');
 
   const queryPool = [
-    artist ? `${artist} top songs` : '',
+    genre ? `${genre} ${artist} similar music` : artist ? `${artist} similar artists music` : '',
     genre ? `${genre} music hits` : '',
     title ? `${title} mix` : '',
     artist || title || 'electronic pop indie hits',

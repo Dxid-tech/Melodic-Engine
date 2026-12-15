@@ -460,6 +460,7 @@ public final class MelodicNativeApi {
             String cleanArtist = artist.split(",")[0].trim();
             String query = (cleanArtist + " " + title + " mix").trim();
             if (round % 2 == 1) query = (cleanArtist + " similar songs").trim();
+            if (!genre.isEmpty()) query = (genre + " " + cleanArtist + " similar artists").trim();
             JSONArray hits = searchYouTube(query, apiKey, customHost);
             for (int i = 0; i < hits.length() && out.length() < limit; i++) {
                 JSONObject t = hits.optJSONObject(i);
