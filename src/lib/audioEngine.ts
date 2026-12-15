@@ -863,7 +863,7 @@ class MelodicAudioEngine {
     const playerVars: Record<string, string | number> = {
       autoplay: videoId ? 1 : 0,
       playsinline: 1,
-      controls: 1,
+      controls: 0,
       disablekb: 1,
       fs: 0,
       iv_load_policy: 3,

@@ -40,8 +40,8 @@ globalThis.window = {
       }
       unMute() {}
       setVolume() {}
-      pauseVideo() {}
-      playVideo() {}
+      pauseVideo() { calls.push('pause'); }
+      playVideo() { calls.push('play'); }
       loadVideoById(id) { calls.push(id); }
       getPlayerState() { return 1; }
     },
@@ -55,7 +55,7 @@ await new Promise((resolve) => setTimeout(resolve, 5));
 test('plays the selected video through the visible YouTube player', async () => {
   await audioEngine.loadAndPlay('4NRXx6U8ABQ');
   assert.ok(calls.includes('4NRXx6U8ABQ'));
-  assert.equal(calls[0].controls, 1);
+  assert.equal(calls[0].controls, 0);
   assert.equal(audioEngine.ytMode, true);
   assert.equal(elements.get('melodic-yt-host').style.display, 'block');
   assert.ok(classes.has('melodic-yt-active'));
@@ -63,6 +63,10 @@ test('plays the selected video through the visible YouTube player', async () => 
   assert.ok(classes.has('melodic-yt-sheet-open'));
   assert.equal(elements.get('melodic-yt-host').style.display, 'block');
   audioEngine.setOverlayHidden(false);
+  audioEngine.pause();
+  assert.equal(calls.at(-1), 'pause');
+  audioEngine.play();
+  assert.equal(calls.at(-1), 'play');
   audioEngine.pause();
 });
 
