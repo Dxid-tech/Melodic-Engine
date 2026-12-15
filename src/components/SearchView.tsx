@@ -1,4 +1,4 @@
-import React, { useMemo } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Disc3, Globe, MoreVertical, Radio, Search, User, X } from 'lucide-react';
 import { CoverArt } from './CoverArt';
 import type { CollectionDetailTarget } from './CollectionDetailView';
@@ -46,6 +46,19 @@ export const SearchView: React.FC<SearchViewProps> = ({
   onOpenCollection,
   onOpenContext,
 }) => {
+  const [inputQuery, setInputQuery] = useState(query);
+  const [isComposing, setIsComposing] = useState(false);
+
+  useEffect(() => {
+    setInputQuery(query);
+  }, [query]);
+
+  useEffect(() => {
+    if (isComposing || inputQuery === query) return;
+    const timer = window.setTimeout(() => onQueryChange(inputQuery), 400);
+    return () => window.clearTimeout(timer);
+  }, [inputQuery, isComposing, onQueryChange, query]);
+
   const chips: Array<{ id: SearchChip; label: string }> = [
     { id: 'all', label: translate(lang, 'all') },
     { id: 'tracks', label: translate(lang, 'tracks') },
@@ -107,16 +120,24 @@ export const SearchView: React.FC<SearchViewProps> = ({
         <Search className="w-5 h-5 text-zinc-400 absolute left-4 pointer-events-none" />
         <input
           type="text"
-          value={query}
-          onChange={(e) => onQueryChange(e.target.value)}
+          value={inputQuery}
+          onChange={(e) => setInputQuery(e.target.value)}
+          onCompositionStart={() => setIsComposing(true)}
+          onCompositionEnd={(e) => {
+            setInputQuery(e.currentTarget.value);
+            setIsComposing(false);
+          }}
           placeholder={translate(lang, 'searchPlaceholder')}
           className="w-full h-12 pl-12 pr-12 rounded-2xl bg-[#121215] border border-white/[0.08] focus:border-white/30 focus:outline-none text-sm text-white placeholder:text-zinc-500"
           aria-label={translate(lang, 'search')}
         />
-        {query && (
+        {inputQuery && (
           <button
             type="button"
-            onClick={() => onQueryChange('')}
+            onClick={() => {
+              setInputQuery('');
+              onQueryChange('');
+            }}
             className="absolute right-2 min-w-[40px] min-h-[40px] flex items-center justify-center rounded-lg text-zinc-400 hover:text-white"
             aria-label="Clear search"
           >
