@@ -9,6 +9,7 @@ import {
   Infinity as InfinityIcon,
   ListMusic,
   ListPlus,
+  Mic2,
   MoreVertical,
   Pause,
   Pencil,
@@ -27,6 +28,7 @@ import {
   X,
 } from 'lucide-react';
 import { CoverArt } from './CoverArt';
+import { fetchLyrics, type LyricsResult } from '../lib/lyrics';
 import { audioEngine } from '../lib/audioEngine';
 import { extractYouTubeId, formatTime, getYouTubeCoverCandidates, resolveTrackCover, upgradeCoverUrl } from '../lib/importers';
 import { resolveLanguage, translate } from '../i18n';
@@ -546,6 +548,31 @@ export const FullPlayerDrawer: React.FC<FullPlayerDrawerProps> = ({
   onDownload,
   onShare,
 }) => {
+  const [showLyrics, setShowLyrics] = useState(false);
+  const [lyrics, setLyrics] = useState<LyricsResult | null>(null);
+  const [lyricsState, setLyricsState] = useState<'idle' | 'loading' | 'none'>('idle');
+  const activeLyricRef = useRef<HTMLParagraphElement | null>(null);
+  useEffect(() => {
+    if (!showLyrics) return;
+    let alive = true;
+    setLyrics(null);
+    setLyricsState('loading');
+    void fetchLyrics(track?.title || "", track?.artist || "", track?.duration).then((r) => {
+      if (!alive) return;
+      setLyrics(r);
+      setLyricsState(r ? 'idle' : 'none');
+    });
+    return () => {
+      alive = false;
+    };
+  }, [showLyrics, track?.id, track?.title, track?.artist, track?.duration]);
+  const activeLyricIdx = lyrics?.synced.length
+    ? lyrics.synced.reduce((acc, l, idx) => (l.time <= currentTime + 0.25 ? idx : acc), -1)
+    : -1;
+  useEffect(() => {
+    activeLyricRef.current?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+  }, [activeLyricIdx]);
+
   const [detailsOpen, setDetailsOpen] = useState(false);
   const [coverIdx, setCoverIdx] = useState(0);
   const [coverFailed, setCoverFailed] = useState(false);
@@ -792,6 +819,18 @@ export const FullPlayerDrawer: React.FC<FullPlayerDrawerProps> = ({
             </p>
           </div>
 
+          <div className="flex items-center gap-1">
+          <button
+            type="button"
+            onClick={() => setShowLyrics((v) => !v)}
+            className={`min-w-[44px] min-h-[44px] flex items-center justify-center rounded-full backdrop-blur-md transition-colors ${
+              showLyrics ? 'bg-white/15' : 'bg-black/45 text-zinc-400 hover:text-white'
+            }`}
+            style={showLyrics ? { color: accentColor } : undefined}
+            aria-label={es ? 'Letra' : 'Lyrics'}
+          >
+            <Mic2 className="w-5 h-5" />
+          </button>
           <button
             type="button"
             onClick={onToggleInfinityQueue}
@@ -804,11 +843,41 @@ export const FullPlayerDrawer: React.FC<FullPlayerDrawerProps> = ({
           >
             <InfinityIcon className="w-5 h-5" />
           </button>
+          </div>
         </div>
       </header>
 
       {/* Open Center Zone: Full-bleed animated Melodic cover & reactive canvas */}
-      <div className="flex-1 min-h-0" />
+      {showLyrics ? (
+        <div className="flex-1 min-h-0 overflow-y-auto px-6 py-6 text-center bg-black/55 backdrop-blur-md z-10">
+          {lyricsState === 'loading' && (
+            <p className="text-sm text-zinc-300 mt-10">{es ? 'Buscando letra…' : 'Looking for lyrics…'}</p>
+          )}
+          {lyricsState === 'none' && (
+            <p className="text-sm text-zinc-300 mt-10">{es ? 'Letra no disponible' : 'Lyrics not available'}</p>
+          )}
+          {lyrics?.synced.length ? (
+            <div className="space-y-4 py-[30vh]">
+              {lyrics.synced.map((l, idx) => (
+                <p
+                  key={`${l.time}_${idx}`}
+                  ref={idx === activeLyricIdx ? activeLyricRef : undefined}
+                  onClick={() => onSeek(l.time)}
+                  className={`text-xl font-bold leading-snug cursor-pointer transition-all ${
+                    idx === activeLyricIdx ? 'text-white scale-105' : 'text-white/40'
+                  }`}
+                >
+                  {l.text || '♪'}
+                </p>
+              ))}
+            </div>
+          ) : lyrics?.plain ? (
+            <p className="whitespace-pre-line text-base text-white/90 leading-relaxed">{lyrics.plain}</p>
+          ) : null}
+        </div>
+      ) : (
+        <div className="flex-1 min-h-0" />
+      )}
 
       {/* Bottom Scrim & Transport Controls */}
       <footer
