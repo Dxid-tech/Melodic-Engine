@@ -26,7 +26,7 @@ async function call<T>(cookie: string, type: 'playlists' | 'artists' | 'songs'):
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ cookie, type }),
     }),
-    new Promise<never>((_, reject) => window.setTimeout(() => reject(new Error('timeout')), 45000)),
+    new Promise<never>((_, reject) => window.setTimeout(() => reject(new Error('timeout')), type === 'songs' ? 240000 : 45000)),
   ]);
   const data = (await res.json().catch(() => ({}))) as T & { error?: string };
   if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);

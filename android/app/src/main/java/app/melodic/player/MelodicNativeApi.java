@@ -379,8 +379,8 @@ public final class MelodicNativeApi {
             b.put("browseId", "VLLM");
             JSONObject data = ytmPostAuth("browse", b, cookie);
             Set<String> tokens = new HashSet<>();
-            for (int page = 0; page < 5 && data != null; page++) {
-                extractYtTracksRecursive(data, "ytliked", "YouTube Music", 1000, seen, tracks);
+            for (int page = 0; page < 100 && data != null; page++) {
+                extractYtTracksRecursive(data, "ytliked", "YouTube Music", Integer.MAX_VALUE, seen, tracks);
                 String token = findContinuationToken(data);
                 if (token == null || tokens.contains(token)) break;
                 tokens.add(token);

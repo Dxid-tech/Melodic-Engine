@@ -707,8 +707,8 @@ async function startServer() {
         const tracks: RemoteTrack[] = [];
         let data = await ytmPostAuth('browse', { browseId: 'VLLM' }, cookie);
         const seenToken = new Set<string>();
-        for (let page = 0; page < 5; page++) {
-          tracks.push(...extractTracksFromYtJson(data, 'ytliked', 'YouTube Music', 1000));
+        for (let page = 0; page < 100; page++) {
+          tracks.push(...extractTracksFromYtJson(data, 'ytliked', 'YouTube Music', Infinity));
           const token = extractYtContinuationToken(data);
           if (!token || seenToken.has(token)) break;
           seenToken.add(token);
