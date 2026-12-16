@@ -30,6 +30,7 @@ interface PluginContext {
 
 interface PluginModule extends PluginInfo {
   search?(query: string, ctx: PluginContext): Promise<any[]> | any[];
+  library?(ctx: PluginContext): Promise<any[]> | any[];
   resolve?(track: { id: string; title: string; artist: string }, ctx: PluginContext): Promise<any> | any;
 }
 
@@ -164,40 +165,60 @@ export function setPluginEnabled(id: string, enabled: boolean) {
   savePlugins(loadPlugins().map((p) => (p.id === id ? { ...p, enabled } : p)));
 }
 
-export async function searchPlugins(query: string): Promise<Track[]> {
+function toTrack(plugin: PluginInfo, it: any): Track | null {
+  if (!it || it.id == null || !it.title) return null;
+  const rawId = String(it.id);
+  return {
+    id: `plg_${plugin.id}_${rawId}`,
+    title: String(it.title),
+    artist: String(it.artist || plugin.name),
+    album: String(it.album || plugin.name),
+    cover: it.cover ? String(it.cover) : undefined,
+    duration: Number(it.duration) || 0,
+    platform: 'plugin',
+    src: it.url ? String(it.url) : `plugin://${plugin.id}/${encodeURIComponent(rawId)}`,
+  } as Track;
+}
+
+const withTimeout = <T,>(p: Promise<T> | T, ms: number): Promise<T> =>
+  Promise.race([
+    Promise.resolve(p),
+    new Promise<never>((_, rej) => window.setTimeout(() => rej(new Error('timeout')), ms)),
+  ]);
+
+export async function searchPlugins(query: string): Promise<{ tracks: Track[]; errors: string[] }> {
   const active = loadPlugins().filter((p) => p.enabled);
+  const errors: string[] = [];
   const groups = await Promise.all(
     active.map(async (plugin) => {
       try {
         const mod = getModule(plugin);
         if (!mod.search) return [] as Track[];
-        const items = await Promise.race([
-          Promise.resolve(mod.search(query, makeContext(plugin.id))),
-          new Promise<never>((_, rej) => window.setTimeout(() => rej(new Error('timeout')), 15000)),
-        ]);
-        return (Array.isArray(items) ? items : []).slice(0, 40).flatMap((it): Track[] => {
-          if (!it || it.id == null || !it.title) return [];
-          const rawId = String(it.id);
-          return [
-            {
-              id: `plg_${plugin.id}_${rawId}`,
-              title: String(it.title),
-              artist: String(it.artist || plugin.name),
-              album: String(it.album || plugin.name),
-              cover: it.cover ? String(it.cover) : undefined,
-              duration: Number(it.duration) || 0,
-              platform: 'plugin',
-              src: it.url ? String(it.url) : `plugin://${plugin.id}/${encodeURIComponent(rawId)}`,
-            } as Track,
-          ];
-        });
+        const items = await withTimeout(mod.search(query, makeContext(plugin.id)), 15000);
+        return (Array.isArray(items) ? items : [])
+          .slice(0, 40)
+          .map((it) => toTrack(plugin, it))
+          .filter((t): t is Track => Boolean(t));
       } catch (err) {
-        console.warn(`Plugin ${plugin.id} search failed`, err);
+        errors.push(`${plugin.name}: ${err instanceof Error ? err.message : String(err)}`);
         return [] as Track[];
       }
     })
   );
-  return groups.flat();
+  return { tracks: groups.flat(), errors };
+}
+
+export async function syncPluginLibrary(id: string): Promise<{ plugin: StoredPlugin; tracks: Track[] }> {
+  const plugin = loadPlugins().find((p) => p.id === id);
+  if (!plugin) throw new Error('Plugin no encontrado');
+  const mod = getModule(plugin);
+  if (!mod.library) throw new Error('Este plugin no admite sincronizar tu música');
+  const items = await withTimeout(mod.library(makeContext(plugin.id)), 120000);
+  const seen = new Set<string>();
+  const tracks = (Array.isArray(items) ? items : [])
+    .map((it) => toTrack(plugin, it))
+    .filter((t): t is Track => Boolean(t) && !seen.has(t!.id) && Boolean(seen.add(t!.id)));
+  return { plugin, tracks };
 }
 
 export async function resolvePluginUrl(

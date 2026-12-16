@@ -19,6 +19,19 @@ module.exports = {
       };
     });
   },
+  async library(ctx) {
+    const data = await call(ctx, 'audio.get', { count: '6000' });
+    return ((data.response && data.response.items) || []).map(function (t) {
+      return {
+        id: t.owner_id + '_' + t.id,
+        title: t.title,
+        artist: t.artist,
+        album: t.album ? t.album.title : '',
+        cover: t.album && t.album.thumb ? t.album.thumb.photo_300 : undefined,
+        duration: t.duration,
+      };
+    });
+  },
   async resolve(track, ctx) {
     const data = await call(ctx, 'audio.getById', { audios: track.id });
     const item = data.response && data.response[0];

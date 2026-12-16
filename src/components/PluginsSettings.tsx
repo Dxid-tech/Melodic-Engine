@@ -9,6 +9,7 @@ import {
   removePlugin,
   setPluginCookie,
   setPluginEnabled,
+  syncPluginLibrary,
 } from '../lib/plugins';
 
 const EXAMPLE = `module.exports = {
@@ -33,6 +34,8 @@ export function PluginsSettings({ es, accentColor, onToast }: { es: boolean; acc
   const [url, setUrl] = useState('');
   const [code, setCode] = useState('');
   const [busy, setBusy] = useState(false);
+  const [syncing, setSyncing] = useState<string | null>(null);
+  const [status, setStatus] = useState<Record<string, string>>({});
   const [cookies, setCookies] = useState<Record<string, string>>(() =>
     Object.fromEntries(loadPlugins().map((p) => [p.id, getPluginCookie(p.id)]))
   );
@@ -147,6 +150,34 @@ export function PluginsSettings({ es, accentColor, onToast }: { es: boolean; acc
             placeholder="name=value; name2=value2"
             className={field}
           />
+          {status[p.id] && <p className="text-xs text-zinc-300">{status[p.id]}</p>}
+          <button
+            type="button"
+            disabled={syncing === p.id}
+            onClick={async () => {
+              setPluginCookie(p.id, cookies[p.id] || '');
+              setSyncing(p.id);
+              setStatus((st) => ({ ...st, [p.id]: es ? 'Sincronizando…' : 'Syncing…' }));
+              try {
+                const { tracks } = await syncPluginLibrary(p.id);
+                window.dispatchEvent(
+                  new CustomEvent('melodic-plugin-library', { detail: { pluginId: p.id, name: p.name, tracks } })
+                );
+                const msg = es
+                  ? `${tracks.length} canciones sincronizadas (playlist "${p.name} · Mi música")`
+                  : `${tracks.length} songs synced (playlist "${p.name} · My music")`;
+                setStatus((st) => ({ ...st, [p.id]: msg }));
+                onToast(msg);
+              } catch (e) {
+                setStatus((st) => ({ ...st, [p.id]: (es ? 'Error: ' : 'Error: ') + (e instanceof Error ? e.message : String(e)) }));
+              } finally {
+                setSyncing(null);
+              }
+            }}
+            className="w-full h-10 rounded-xl bg-zinc-800 text-white text-sm font-semibold disabled:opacity-40"
+          >
+            {syncing === p.id ? '…' : es ? 'Sincronizar mi música' : 'Sync my music'}
+          </button>
           <div className="flex gap-2">
             <button
               type="button"

@@ -14,7 +14,6 @@ import {
 import {
   isBackendDown,
   markBackendDown,
-  resolveTrackAudioClient,
   safeApiFetchJson,
   supportsDirectBrowserCors,
 } from './directResolver';
@@ -988,21 +987,7 @@ class MelodicAudioEngine {
         return;
       }
 
-      // Client-side direct resolution fallback when backend is down or unavailable
-      const directResolved = await resolveTrackAudioClient({
-        videoId: ytId,
-        title: meta?.title,
-        artist: meta?.artist,
-        durationHint: meta?.duration,
-        allowPreviewFallback: false,
-      });
-      if (seq !== this.activeLoadSeq) return;
-      if (directResolved?.url) {
-        this.fallbackYtIdOnStreamError = ytId;
-        this.playDirectAudioUrl(directResolved.url, directResolved.codec, undefined, seq);
-        return;
-      }
-
+      // No title-based substitution: other services can return a different song
       this.failUnplayableYtTrack(ytId);
       return;
     }

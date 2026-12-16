@@ -1522,18 +1522,8 @@ async function startServer() {
       }
     };
 
-    const [ytDirect, musicDirect] = await Promise.all([
-      tryYtMusicExtractors(),
-      resolveDirectMusicStream({
-        videoId,
-        title,
-        artist,
-        durationHint,
-        allowPreviewFallback: false,
-      }),
-    ]);
-
-    const picked = ytDirect || musicDirect;
+    // Never substitute audio found by title search: it can be a different recording
+    const picked = await tryYtMusicExtractors();
     if (audioResolutionCache.size >= 400) {
       const oldestKey = audioResolutionCache.keys().next().value;
       if (oldestKey !== undefined) audioResolutionCache.delete(oldestKey);

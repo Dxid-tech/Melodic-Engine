@@ -12,16 +12,25 @@ module.exports = {
     );
     const data = await r.json();
     const list = (data.result && data.result.tracks && data.result.tracks.results) || [];
-    return list.map(function (t) {
-      return {
-        id: t.id,
-        title: t.title + (t.version ? ' (' + t.version + ')' : ''),
-        artist: (t.artists || []).map(function (a) { return a.name; }).join(', '),
-        album: t.albums && t.albums[0] ? t.albums[0].title : '',
-        cover: t.coverUri ? 'https://' + t.coverUri.replace('%%', '400x400') : undefined,
-        duration: Math.round((t.durationMs || 0) / 1000),
-      };
-    });
+    return list.map(toItem);
+  },
+  async library(ctx) {
+    const h = headers(ctx);
+    const about = await (await ctx.fetch('https://api.music.yandex.net/account/about', { headers: h })).json();
+    const uid = about.result && about.result.uid;
+    if (!uid) throw new Error('Sesión no válida: ' + JSON.stringify(about.error || about).slice(0, 80));
+    const likes = await (await ctx.fetch('https://api.music.yandex.net/users/' + uid + '/likes/tracks', { headers: h })).json();
+    const ids = ((likes.result && likes.result.library && likes.result.library.tracks) || []).map(function (t) { return t.id; });
+    const out = [];
+    for (let i = 0; i < ids.length; i += 100) {
+      const res = await ctx.fetch('https://api.music.yandex.net/tracks', {
+        method: 'POST',
+        headers: Object.assign({ 'Content-Type': 'application/x-www-form-urlencoded' }, h),
+        body: 'with-positions=False&track-ids=' + ids.slice(i, i + 100).join(','),
+      });
+      ((await res.json()).result || []).forEach(function (t) { out.push(toItem(t)); });
+    }
+    return out;
   },
   async resolve(track, ctx) {
     const h = headers(ctx);
@@ -35,6 +44,17 @@ module.exports = {
     return { url: 'https://' + d.host + '/get-mp3/' + sign + '/' + d.ts + d.path };
   },
 };
+
+function toItem(t) {
+  return {
+    id: t.id,
+    title: t.title + (t.version ? ' (' + t.version + ')' : ''),
+    artist: (t.artists || []).map(function (a) { return a.name; }).join(', '),
+    album: t.albums && t.albums[0] ? t.albums[0].title : '',
+    cover: t.coverUri ? 'https://' + t.coverUri.replace('%%', '400x400') : undefined,
+    duration: Math.round((t.durationMs || 0) / 1000),
+  };
+}
 
 // OAuth tokens go in Authorization; anything containing "=" is treated as a cookie string
 function headers(ctx) {
