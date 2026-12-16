@@ -22,6 +22,7 @@ import {
   X,
 } from 'lucide-react';
 import { CoverArt } from './CoverArt';
+import { FolderTree } from './FolderTree';
 import type { CollectionDetailTarget } from './CollectionDetailView';
 import { formatTime } from '../lib/importers';
 import { isAndroidApkRuntime } from '../lib/androidBridge';
@@ -723,6 +724,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                 ))}
             </div>
           )}
+          <FolderTree tracks={allTracks} es={es} accentColor={accentColor} onOpenCollection={onOpenCollection} />
         </div>
       )}
 
