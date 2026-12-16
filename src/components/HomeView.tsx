@@ -306,32 +306,6 @@ export const HomeView: React.FC<HomeViewProps> = ({
         </div>
       )}
 
-      {/* Quick Shuffle & Favorites Cards */}
-      <div className="grid grid-cols-2 gap-3 select-none">
-        <button
-          type="button"
-          {...createCalmTapHandler(handleShuffleQuick)}
-          className="h-14 px-4 rounded-2xl bg-zinc-900/80 hover:bg-zinc-900 border border-white/[0.08] flex items-center gap-3 text-left transition-colors touch-pan-y"
-        >
-          <Shuffle className="w-4 h-4 text-white shrink-0" />
-          <span className="text-sm font-semibold text-white truncate">{translate(lang, 'shuffle')}</span>
-        </button>
-
-        <button
-          type="button"
-          {...createCalmTapHandler(onOpenFavorites)}
-          className="h-14 px-4 rounded-2xl bg-zinc-900/80 hover:bg-zinc-900 border border-white/[0.08] flex items-center justify-between gap-2 text-left transition-colors touch-pan-y"
-        >
-          <div className="flex items-center gap-3 min-w-0">
-            <Heart className="w-4 h-4 text-white fill-white shrink-0" />
-            <span className="text-sm font-semibold text-white truncate">{translate(lang, 'favorites')}</span>
-          </div>
-          {likedTrackIds.size > 0 && (
-            <span className="text-xs font-mono-tabular text-zinc-400 shrink-0">{likedTrackIds.size}</span>
-          )}
-        </button>
-      </div>
-
       {/* Hero Visual (Wider Custom Image/GIF or Dot-Matrix Wave) + My Vibe CTA */}
       {!usePreviousUi && (
         <section className="pt-1 sm:pt-2">
@@ -344,7 +318,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
                   aria-label={es ? 'Vídeo en reproducción' : 'Video playback'}
                 />
               ) : homeHeroImage ? (
-                <div className="relative w-full h-64 sm:h-80 md:h-96 rounded-3xl overflow-hidden border border-white/10 bg-zinc-950 shadow-2xl">
+                <div className="relative w-full h-[50dvh] rounded-3xl overflow-hidden border border-white/10 bg-zinc-950 shadow-2xl">
                   <img
                     src={homeHeroImage}
                     alt=""
@@ -360,7 +334,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
                 <DotMatrixWave
                   isPlaying={isPlaying}
                   accentColor={accentColor}
-                  className="w-full max-w-[440px] sm:max-w-[520px] h-52 sm:h-64"
+                  className="w-full max-w-[440px] sm:max-w-[520px] h-[50dvh]"
                 />
               )}
 
