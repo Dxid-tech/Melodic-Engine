@@ -80,7 +80,6 @@ import type {
   ImportedArtist,
   Language,
   LibrarySubtab,
-  MiniPlayerStyle,
   NavTab,
   PlatformId,
   PlayerBackground,
@@ -102,7 +101,6 @@ import { LibraryView } from './components/LibraryView';
 import { CollectionDetailTarget, CollectionDetailView } from './components/CollectionDetailView';
 import { StreamingView } from './components/StreamingView';
 import { SettingsView } from './components/SettingsView';
-import { MiniPlayer } from './components/MiniPlayer';
 import { FullPlayerDrawer } from './components/FullPlayerDrawer';
 import { ActiveSheet, SheetsAndModals } from './components/SheetsAndModals';
 import { VisualizerCanvas } from './components/VisualizerCanvas';
@@ -317,9 +315,6 @@ export default function App() {
     const saved = localStorage.getItem('melodic_home_hero') || '';
     return saved.startsWith('customvisual://') ? '' : saved;
   });
-  const [miniStyle, setMiniStyle] = useState<MiniPlayerStyle>(
-    () => (localStorage.getItem('melodic_mini_style') as MiniPlayerStyle) || 'pill'
-  );
   const [playerLayout, setPlayerLayout] = useState<PlayerLayout>(
     () => (localStorage.getItem('melodic_player_layout') as PlayerLayout) || 'standard'
   );
@@ -381,6 +376,8 @@ export default function App() {
   const [importLinkError, setImportLinkError] = useState<string | null>(null);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
   const mainScrollRef = useRef<HTMLElement | null>(null);
+  const playerSwipeStartRef = useRef<{ x: number; y: number } | null>(null);
+  const playerSwipeAtRef = useRef(0);
   const [localScanState, setLocalScanState] = useState<{
     active: boolean;
     scanned: number;
@@ -1006,9 +1003,9 @@ export default function App() {
         duration: track.duration,
       });
 
-      if (openDrawer) setFullPlayerOpen(true);
+      if (openDrawer && activeTab !== 'home') setFullPlayerOpen(true);
     },
-    [prefs.incognito, offlineDownloads]
+    [prefs.incognito, offlineDownloads, activeTab]
   );
 
   const generateShuffled = useCallback((source: Track[], firstTrack?: Track): Track[] => {
@@ -1867,7 +1864,7 @@ export default function App() {
 
   useEffect(() => {
     const showHomeVideo =
-      youtubeActive && activeTab === 'home' && !fullPlayerOpen && detailStack.length === 0;
+      youtubeActive && activeTab === 'home' && detailStack.length === 0;
     audioEngine.setYtHomeTarget(
       showHomeVideo ? document.getElementById('melodic-yt-home-target') : null
     );
@@ -2450,7 +2447,7 @@ export default function App() {
           : `Shuffling · ${shuffledEntries.length} artists`
       );
     } else {
-      setFullPlayerOpen(true);
+      if (activeTab !== 'home') setFullPlayerOpen(true);
       setStationLoading(true);
       showToast(
         resolveLanguage(lang) === 'es'
@@ -3962,7 +3959,6 @@ export default function App() {
       settings: {
         lang,
         accentColor,
-        miniStyle,
         playerLayout,
         playerBg,
         visualizerEnabled,
@@ -4163,8 +4159,6 @@ export default function App() {
         setResolvedHomeHero('');
         localStorage.removeItem('melodic_home_hero');
         void clearCustomVisualBlob('home_hero');
-        setMiniStyle('pill');
-        localStorage.setItem('melodic_mini_style', 'pill');
         setPlayerBg('tint');
         localStorage.setItem('melodic_player_bg', 'tint');
         setVisualizerEnabled(true);
@@ -4546,9 +4540,7 @@ export default function App() {
       <div className="relative z-10 flex-1 flex flex-col min-w-0 overflow-hidden">
         <main
           ref={mainScrollRef}
-          className={`flex-1 overflow-y-auto overflow-x-hidden px-4 sm:px-8 pt-safe-top ${
-            forcePhone ? 'pb-40' : 'pb-40 lg:pb-24'
-          } max-w-7xl w-full mx-auto`}
+          className="flex-1 overflow-y-auto overflow-x-hidden px-4 sm:px-8 pt-safe-top pb-24 max-w-7xl w-full mx-auto"
         >
           {detailStack.length > 0 ? (
             <CollectionDetailView
@@ -4786,7 +4778,6 @@ export default function App() {
               accentColor={accentColor}
               customBg={resolvedCustomBg}
               homeHeroImage={resolvedHomeHero}
-              miniStyle={miniStyle}
               playerLayout={playerLayout}
               playerBg={playerBg}
               visualizerEnabled={visualizerEnabled}
@@ -4861,10 +4852,6 @@ export default function App() {
                   localStorage.setItem('melodic_taste_genres', JSON.stringify(next));
                   return next;
                 });
-              }}
-              onSetMiniStyle={(s) => {
-                setMiniStyle(s);
-                localStorage.setItem('melodic_mini_style', s);
               }}
               onSetPlayerLayout={(l) => {
                 setPlayerLayout(l);
@@ -4997,27 +4984,44 @@ export default function App() {
           )}
         </main>
 
-        {/* Translucent Overlaid MiniPlayer + Docked Glass Bottom Bar (Stack Positioned bottom:0) */}
         <div
           className={`fixed ${
             forcePhone ? '' : 'lg:absolute'
-          } bottom-0 left-0 right-0 z-30 flex flex-col gap-2 pt-2 pointer-events-none`}
+          } bottom-0 left-0 right-0 z-30 flex flex-col pointer-events-none`}
+          onTouchStart={(event) => {
+            const touch = event.touches.length === 1 ? event.touches[0] : null;
+            playerSwipeStartRef.current = touch ? { x: touch.clientX, y: touch.clientY } : null;
+          }}
+          onTouchEnd={(event) => {
+            const start = playerSwipeStartRef.current;
+            playerSwipeStartRef.current = null;
+            if (!start || !currentTrack || event.changedTouches.length !== 1) return;
+            const touch = event.changedTouches[0];
+            const dx = touch.clientX - start.x;
+            const dy = touch.clientY - start.y;
+            if (dy < -32 && Math.abs(dy) > Math.abs(dx) * 1.15) {
+              playerSwipeAtRef.current = Date.now();
+              setFullPlayerOpen(true);
+            }
+          }}
+          onTouchCancel={() => { playerSwipeStartRef.current = null; }}
+          onClickCapture={(event) => {
+            if (Date.now() - playerSwipeAtRef.current < 700) {
+              event.preventDefault();
+              event.stopPropagation();
+            }
+          }}
         >
-          <div className={`pointer-events-auto ${forcePhone ? '' : 'lg:pb-4'}`}>
-            <MiniPlayer
-              track={currentTrack}
-              isPlaying={isPlaying}
-              isLiked={!!(currentTrack && likedTrackIds.has(currentTrack.id))}
-              currentTime={currentTime}
-              duration={duration}
-              styleMode={miniStyle}
-              accentColor={accentColor}
-              onExpand={() => setFullPlayerOpen(true)}
-              onTogglePlay={handleTogglePlay}
-              onNext={() => playNextTrack(false)}
-              onToggleLike={() => currentTrack && toggleLike(currentTrack)}
-            />
-          </div>
+          {currentTrack && (
+            <button
+              type="button"
+              onClick={() => setFullPlayerOpen(true)}
+              className="pointer-events-auto self-center w-20 h-6 flex items-center justify-center touch-none"
+              aria-label={resolveLanguage(lang) === 'es' ? 'Abrir reproductor' : 'Open player'}
+            >
+              <span className="w-10 h-1 rounded-full bg-white/60" aria-hidden="true" />
+            </button>
+          )}
 
           {/* Mobile Translucent Bottom Nav Bar (transparent glass, no active bubble) */}
           <nav
@@ -5054,6 +5058,7 @@ export default function App() {
       {/* Full Screen Vertical Audio Canvas Player */}
       <FullPlayerDrawer
         open={fullPlayerOpen}
+        partial={activeTab === 'home' && detailStack.length === 0}
         lang={lang}
         track={currentTrack}
         isPlaying={isPlaying}

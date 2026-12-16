@@ -34,6 +34,7 @@ import type { Language, PlayerBackground, RepeatMode, Track } from '../types';
 
 interface FullPlayerDrawerProps {
   open: boolean;
+  partial: boolean;
   lang: Language;
   track: Track | null;
   isPlaying: boolean;
@@ -501,6 +502,7 @@ function resolveFallbackCodec(track: Track): string {
 
 export const FullPlayerDrawer: React.FC<FullPlayerDrawerProps> = ({
   open,
+  partial,
   lang,
   track,
   isPlaying,
@@ -597,9 +599,9 @@ export const FullPlayerDrawer: React.FC<FullPlayerDrawerProps> = ({
 
   const hasTrack = !!track;
   useEffect(() => {
-    audioEngine.setYtFullscreenVisible(open && hasTrack);
+    audioEngine.setYtFullscreenVisible(open && hasTrack && !partial);
     return () => audioEngine.setYtFullscreenVisible(false);
-  }, [open, hasTrack]);
+  }, [open, hasTrack, partial]);
 
   useEffect(() => {
     setCoverIdx(0);
@@ -755,8 +757,8 @@ export const FullPlayerDrawer: React.FC<FullPlayerDrawerProps> = ({
 
   const hudLayer = (
     <div
-      className={`fixed inset-0 ${detailsOpen ? 'z-[101]' : 'z-[56]'} flex flex-col justify-between overflow-hidden text-white select-none overscroll-none ${
-        detailsOpen ? 'touch-pan-y' : 'touch-none'
+      className={`fixed ${partial ? 'inset-x-0 bottom-0 top-[42dvh] rounded-t-3xl melodic-player-panel' : 'inset-0'} ${detailsOpen ? 'z-[101]' : 'z-[56]'} flex flex-col justify-between overflow-hidden text-white select-none overscroll-none ${
+        detailsOpen || partial ? 'touch-pan-y' : 'touch-none'
       }`}
       style={swipeTransformStyle}
       onTouchStart={handleTouchStart}
@@ -764,7 +766,7 @@ export const FullPlayerDrawer: React.FC<FullPlayerDrawerProps> = ({
       onTouchEnd={handleTouchEnd}
       onTouchCancel={handleTouchEnd}
       role="dialog"
-      aria-modal="true"
+      aria-modal={partial ? undefined : true}
       aria-label={es ? 'Reproductor de audio Melodic' : 'Melodic audio player'}
     >
       {/* Audio Canvas Overlay */}
@@ -776,7 +778,7 @@ export const FullPlayerDrawer: React.FC<FullPlayerDrawerProps> = ({
       />
 
       {/* Top Scrim & Controls */}
-      <header className="relative z-20 flex flex-col px-4 pt-safe-top pb-8 bg-gradient-to-b from-black/80 via-black/35 to-transparent shrink-0">
+      <header className={`relative z-20 flex flex-col px-4 ${partial ? 'pt-1 pb-1' : 'pt-safe-top pb-8'} bg-gradient-to-b from-black/80 via-black/35 to-transparent shrink-0`}>
         <div className="w-10 h-1 rounded-full bg-white/30 mx-auto mt-1.5 mb-2" aria-hidden="true" />
         <div className="flex items-center justify-between">
           <button
@@ -812,11 +814,13 @@ export const FullPlayerDrawer: React.FC<FullPlayerDrawerProps> = ({
       </header>
 
       {/* Open Center Zone: Full-bleed animated Melodic cover & reactive canvas */}
-      <div className="flex-1" />
+      <div className="flex-1 min-h-0" />
 
       {/* Bottom Scrim & Transport Controls */}
       <footer
-        className="melodic-full-player-footer relative z-20 px-5 sm:px-8 pb-5 pt-10 bg-gradient-to-t from-black via-black/85 to-transparent shrink-0"
+        className={`melodic-full-player-footer relative z-20 px-5 sm:px-8 bg-gradient-to-t from-black via-black/85 to-transparent ${
+          partial ? 'min-h-0 overflow-y-auto pb-safe pt-2' : 'pb-5 pt-10 shrink-0'
+        }`}
         style={footerLiftStyle}
       >
         <div className="max-w-xl mx-auto space-y-4">
@@ -1239,7 +1243,10 @@ export const FullPlayerDrawer: React.FC<FullPlayerDrawerProps> = ({
   return (
     <>
       {/* Full-Bleed Backdrop Layer (z-50) */}
-      <div className="fixed inset-0 z-50 overflow-hidden bg-black" style={swipeTransformStyle}>
+      <div
+        className={`fixed ${partial ? 'inset-x-0 bottom-0 top-[42dvh] rounded-t-3xl melodic-player-panel' : 'inset-0'} z-50 overflow-hidden bg-black`}
+        style={swipeTransformStyle}
+      >
         {!coverFailed ? (
           <img
             src={coverUrl}

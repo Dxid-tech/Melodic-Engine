@@ -299,6 +299,21 @@ input[type="range"].melodic-range::-moz-range-thumb {
   background: #000;
 }
 
+@keyframes melodic-player-panel-in {
+  from { transform: translateY(100%); }
+  to { transform: translateY(0); }
+}
+
+.melodic-player-panel {
+  animation: melodic-player-panel-in 200ms ease-out;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .melodic-player-panel {
+    animation: none;
+  }
+}
+
 #melodic-yt-host iframe {
   width: 100% !important;
   height: 100% !important;
