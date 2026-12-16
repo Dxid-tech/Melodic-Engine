@@ -232,7 +232,7 @@ function extractCollectionsFromYtJson(data: unknown, kind: 'playlist' | 'artist'
       const wanted = kind === 'artist' ? /^UC[\w-]+$/.test(browseId) : /^(VL)?(PL|RDCLAK|OLAK|RDAMPL|LM)[\w-]*$/.test(browseId);
       if (wanted && !seen.has(browseId)) {
         seen.add(browseId);
-        const title = runsText(mt.title);
+        const title = runsText(mt.title) || (/^(VL)?LM$/.test(browseId) ? 'Me gusta' : '');
         const subtitle = runsText(mt.subtitle);
         const thumbs: Array<{ url?: string }> =
           mt.thumbnailRenderer?.musicThumbnailRenderer?.thumbnail?.thumbnails || [];

@@ -490,6 +490,7 @@ public final class MelodicNativeApi {
             if (ok && !seen.contains(browseId)) {
                 seen.add(browseId);
                 String title = readRuns(mt.opt("title"));
+                if (title.isEmpty() && browseId.matches("^(VL)?LM$")) title = "Me gusta";
                 String subtitle = readRuns(mt.opt("subtitle"));
                 String cover = "";
                 try {

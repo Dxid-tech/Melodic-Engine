@@ -569,10 +569,10 @@ export default function App() {
       });
       if (lib.songs.length) {
         setPlaylists((prev) => {
-          const name = 'YouTube Music · Me gusta';
-          const existing = prev.find((p) => p.name === name);
+          const name = 'Me gusta';
+          const existing = prev.find((p) => p.id === 'pl_ytm_liked' || p.name === name);
           const next = existing
-            ? prev.map((p) => (p === existing ? { ...p, tracks: lib.songs } : p))
+            ? prev.map((p) => (p === existing ? { ...p, name, tracks: lib.songs } : p))
             : [{ id: 'pl_ytm_liked', name, desc: '', tracks: lib.songs, created: Date.now() }, ...prev];
           void savePlaylistsToDb(next);
           return next;
@@ -2499,7 +2499,7 @@ export default function App() {
       }
       openCollectionDetail({
         kind: 'artist',
-        title: item.title,
+        title: item.title || (item.id === 'LM' ? 'Me gusta' : item.kind === 'artist' ? 'Artista' : 'Playlist'),
         subtitle: item.subtitle,
         cover: item.cover || tracks[0]?.cover,
         tracks,
