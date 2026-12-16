@@ -19,14 +19,14 @@ import type {
   Language,
   NetworkStorageEntry,
   StreamingSettings,
-  YouTubeAccount,
+  GoogleAccount,
 } from '../types';
 
 interface StreamingViewProps {
   lang: Language;
   accentColor: string;
   streaming: StreamingSettings;
-  youtubeAccount: YouTubeAccount | null;
+  googleAccount: GoogleAccount | null;
   onUpdateStreaming: (patch: Partial<StreamingSettings>) => void;
   onOpenBrowserLinkImport: () => void;
   onOpenGoogleLogin: () => void;
@@ -38,7 +38,7 @@ export const StreamingView: React.FC<StreamingViewProps> = ({
   lang,
   accentColor,
   streaming,
-  youtubeAccount,
+  googleAccount,
   onUpdateStreaming,
   onOpenBrowserLinkImport,
   onOpenGoogleLogin,
@@ -80,9 +80,9 @@ export const StreamingView: React.FC<StreamingViewProps> = ({
 
   const handleConnectGoogleDrive = () => {
     setCloudModalOpen(false);
-    if (youtubeAccount?.email) {
+    if (googleAccount?.email) {
       const exists = streaming.cloudStorages.some(
-        (c) => c.provider === 'google_drive' && c.accountLabel === youtubeAccount.email
+        (c) => c.provider === 'google_drive' && c.accountLabel === googleAccount.email
       );
       if (exists) {
         onToast(es ? 'Google Drive ya está conectado' : 'Google Drive already connected');
@@ -91,11 +91,11 @@ export const StreamingView: React.FC<StreamingViewProps> = ({
       const entry: CloudStorageEntry = {
         id: `cloud_gd_${Date.now()}`,
         provider: 'google_drive',
-        accountLabel: youtubeAccount.email,
+        accountLabel: googleAccount.email,
         connectedAt: Date.now(),
       };
       onUpdateStreaming({ cloudStorages: [entry, ...streaming.cloudStorages] });
-      onToast(`Google Drive · ${youtubeAccount.email}`);
+      onToast(`Google Drive · ${googleAccount.email}`);
     } else {
       onOpenGoogleLogin();
     }
@@ -431,7 +431,7 @@ export const StreamingView: React.FC<StreamingViewProps> = ({
                   <div className="min-w-0">
                     <p className="text-sm font-semibold text-white">Google Drive</p>
                     <p className="text-xs text-zinc-400 truncate">
-                      {youtubeAccount?.email || (es ? 'Cuenta de Google' : 'Google account')}
+                      {googleAccount?.email || (es ? 'Cuenta de Google' : 'Google account')}
                     </p>
                   </div>
                 </div>
@@ -628,8 +628,8 @@ export const StreamingView: React.FC<StreamingViewProps> = ({
             </div>
             <p className="text-xs text-zinc-400">
               {es
-                ? 'Introduce cualquier URL de radio, MP3, FLAC, M3U o playlist pública de YouTube/Spotify para reproducir y capturar audio.'
-                : 'Enter any stream URL, MP3/FLAC file, M3U playlist, or YouTube/Spotify URL to load and play directly.'}
+                ? 'Introduce cualquier URL de radio, MP3, FLAC, M3U o playlist pública de YouTube Music/Spotify para reproducir y capturar audio.'
+                : 'Enter any stream URL, MP3/FLAC file, M3U playlist, or YouTube Music/Spotify URL to load and play directly.'}
             </p>
             <div className="flex gap-2">
               <input

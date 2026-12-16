@@ -80,9 +80,6 @@ interface CollectionDetailViewProps {
   offlineDownloads: Track[];
   importedArtists: ImportedArtist[];
   currentTrackId?: string;
-  youtubeApiKey?: string;
-  useProxy?: boolean;
-  proxyHost?: string;
   onBack: () => void;
   onOpenTarget: (next: CollectionDetailTarget) => void;
   onPlayQueue: (tracks: Track[], index: number) => void;
@@ -121,9 +118,6 @@ export const CollectionDetailView: React.FC<CollectionDetailViewProps> = ({
   offlineDownloads,
   importedArtists,
   currentTrackId,
-  youtubeApiKey,
-  useProxy = false,
-  proxyHost = '',
   onBack,
   onOpenTarget,
   onPlayQueue,
@@ -308,12 +302,9 @@ export const CollectionDetailView: React.FC<CollectionDetailViewProps> = ({
     if (target.kind !== 'artist' || fetchingArtist) return;
     setFetchingArtist(true);
     try {
-      const headers: Record<string, string> = {};
-      if (youtubeApiKey) headers['x-youtube-key'] = youtubeApiKey;
-      if (useProxy && proxyHost) headers['x-proxy-host'] = proxyHost;
       const apiData = await safeApiFetchJson<{ tracks?: Track[] }>(
         `/api/search?q=${encodeURIComponent(target.title)}`,
-        { headers, timeoutMs: 2800 }
+        { timeoutMs: 2800 }
       );
       let rawList = apiData?.tracks || [];
       if (!rawList.length) {
@@ -321,7 +312,7 @@ export const CollectionDetailView: React.FC<CollectionDetailViewProps> = ({
       }
       const found = rawList.slice(0, 24).map((t) => ({
         ...t,
-        artist: t.artist && t.artist !== 'YouTube' ? t.artist : target.title,
+        artist: t.artist && !/^YouTube( Music)?$/.test(t.artist) ? t.artist : target.title,
       }));
       if (found.length > 0) {
         setFetchedArtistTracks((prev) => {
@@ -355,7 +346,7 @@ export const CollectionDetailView: React.FC<CollectionDetailViewProps> = ({
     const map = new Map<string, Track[]>();
     for (const t of resolved.tracks) {
       const alb = (t.album || '').trim();
-      if (!alb || alb.toLowerCase() === 'singles' || alb.toLowerCase() === 'youtube') continue;
+      if (!alb || alb.toLowerCase() === 'singles' || /^youtube( music)?$/.test(alb.toLowerCase())) continue;
       if (!map.has(alb)) map.set(alb, []);
       map.get(alb)!.push(t);
     }

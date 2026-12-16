@@ -316,22 +316,13 @@ export async function fetchYtOEmbedClient(
   signal?: AbortSignal
 ): Promise<{ title: string; artist: string }> {
   if (!/^[\w-]{11}$/.test(videoId)) return { title: '', artist: '' };
-  const watchUrl = `https://www.youtube.com/watch?v=${videoId}`;
+  const watchUrl = `https://music.youtube.com/watch?v=${videoId}`;
 
-  const [noembed, ytOembed] = await Promise.all([
-    fetchExternalJson<{ title?: string; author_name?: string }>(
-      `https://noembed.com/embed?url=${encodeURIComponent(watchUrl)}`,
-      2200,
-      signal
-    ),
-    fetchExternalJson<{ title?: string; author_name?: string }>(
-      `https://www.youtube.com/oembed?url=${encodeURIComponent(watchUrl)}&format=json`,
-      2200,
-      signal
-    ),
-  ]);
-
-  const data = ytOembed?.title ? ytOembed : noembed;
+  const data = await fetchExternalJson<{ title?: string; author_name?: string }>(
+    `https://noembed.com/embed?url=${encodeURIComponent(watchUrl)}`,
+    2200,
+    signal
+  );
   return {
     title: decodeHtmlEntities(String(data?.title || '')).trim(),
     artist: decodeHtmlEntities(String(data?.author_name || '')).trim(),

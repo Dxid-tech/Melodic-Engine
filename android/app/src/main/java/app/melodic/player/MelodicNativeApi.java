@@ -26,19 +26,14 @@ public final class MelodicNativeApi {
     private static final String MOBILE_UA =
         "Mozilla/5.0 (Linux; Android 14; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36";
 
-    private static final String DESKTOP_UA =
-        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36";
-
     private static volatile String cachedVisitorData = "";
     private static volatile long visitorDataExpiresAt = 0L;
 
-    private static final String[] PIPED_INVIDIOUS_HOSTS = new String[] {
-        "https://api.piped.private.coffee",
-        "https://pipedapi.kavin.rocks",
-        "https://inv.nadeko.net",
-    };
+    private static final String YTM_ORIGIN = "https://music.youtube.com";
+    private static final String YTM_SONGS_FILTER = "EgWKAQIIAWoKEAkQBRAKEAMQBA%3D%3D";
+    private static final String YTM_UA =
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:128.0) Gecko/20100101 Firefox/128.0";
 
-    private static final Pattern YT_ID_PATTERN = Pattern.compile("([\\w-]{11})");
 
     private MelodicNativeApi() {}
 
@@ -67,9 +62,6 @@ public final class MelodicNativeApi {
                 query = pathWithQuery.substring(qIdx + 1);
             }
             Map<String, String> params = parseQuery(query);
-            String apiKey = headerVal(headers, "x-youtube-key");
-            String authHeader = headerVal(headers, "authorization");
-            String customHost = headerVal(headers, "x-proxy-host");
 
             if ("/api/health".equals(path)) {
                 return new ApiResult(200, "{\"ok\":true}");
@@ -77,7 +69,7 @@ public final class MelodicNativeApi {
             if ("/api/search".equals(path)) {
                 String q = trimOrEmpty(params.get("q"));
                 if (q.isEmpty()) return new ApiResult(200, "{\"tracks\":[]}");
-                JSONArray tracks = searchYouTube(q, apiKey, customHost);
+                JSONArray tracks = searchYtMusic(q);
                 JSONObject out = new JSONObject();
                 out.put("tracks", tracks);
                 return new ApiResult(200, out.toString());
@@ -87,7 +79,7 @@ public final class MelodicNativeApi {
                 if (!videoId.matches("^[\\w-]{11}$")) {
                     return new ApiResult(400, "{\"error\":\"Invalid video ID\"}");
                 }
-                String url = resolveYtAudioUrl(videoId, customHost);
+                String url = resolveYtAudioUrl(videoId);
                 JSONObject out = new JSONObject();
                 out.put("url", url != null ? url : JSONObject.NULL);
                 return new ApiResult(200, out.toString());
@@ -99,7 +91,7 @@ public final class MelodicNativeApi {
                 String genre = trimOrEmpty(params.get("genre"));
                 int limit = parseIntSafe(params.get("limit"), 36);
                 int round = parseIntSafe(params.get("round"), 0);
-                JSONArray tracks = fetchSongRadio(videoId, title, artist, genre, limit, round, apiKey, customHost);
+                JSONArray tracks = fetchSongRadio(videoId, title, artist, genre, limit, round);
                 JSONObject out = new JSONObject();
                 out.put("tracks", tracks);
                 return new ApiResult(200, out.toString());
@@ -118,7 +110,7 @@ public final class MelodicNativeApi {
                 if (listId.isEmpty() || !listId.matches("^[\\w-]+$")) {
                     return new ApiResult(400, "{\"error\":\"Invalid playlist ID\"}");
                 }
-                JSONObject res = fetchYouTubePlaylist(listId, apiKey, authHeader, customHost, seedVideoId);
+                JSONObject res = fetchYtMusicPlaylist(listId, seedVideoId);
                 return new ApiResult(200, res.toString());
             }
             if ("/api/oembed".equals(path)) {
@@ -187,7 +179,7 @@ public final class MelodicNativeApi {
             Map<String, String> hdr = new HashMap<>();
             hdr.put("Content-Type", "application/json");
             hdr.put("User-Agent", "com.google.android.apps.youtube.vr.oculus/1.56.21 (Linux; U; Android 12L) gzip");
-            HttpResp resp = httpPost("https://www.youtube.com/youtubei/v1/visitor_id?prettyPrint=false", payload.toString(), hdr, 1500);
+            HttpResp resp = httpPost("https://music.youtube.com/youtubei/v1/visitor_id?prettyPrint=false", payload.toString(), hdr, 1500);
             if (resp.status >= 200 && resp.status < 300 && resp.body != null) {
                 JSONObject json = new JSONObject(resp.body);
                 JSONObject rc = json.optJSONObject("responseContext");
@@ -204,13 +196,13 @@ public final class MelodicNativeApi {
         return "";
     }
 
-    private static String resolveYtAudioUrl(String videoId, String customHost) {
+    private static String resolveYtAudioUrl(String videoId) {
         String visitorData = fetchVisitorData();
-        // 1. Try InnerTube clients directly from the device's own IP
+        // YouTube Music Innertube clients, called directly from the device's own IP
         String[][] clients = new String[][] {
+            { "ANDROID_MUSIC", "7.27.52", "com.google.android.apps.youtube.music/7.27.52 (Linux; U; Android 14; en_US) gzip", "21" },
             { "ANDROID_VR", "1.56.21", "com.google.android.apps.youtube.vr.oculus/1.56.21 (Linux; U; Android 12L) gzip", "28" },
-            { "IOS", "19.29.1", "com.google.ios.youtube/19.29.1 (iPhone16,2; U; CPU iOS 17_5_1 like Mac OS X;)", "5" },
-            { "ANDROID", "19.09.37", "com.google.android.youtube/19.09.37 (Linux; U; Android 14) gzip", "3" },
+            { "IOS_MUSIC", "7.27.0", "com.google.ios.youtubemusic/7.27.0 (iPhone16,2; U; CPU iOS 17_5_1 like Mac OS X;)", "26" },
         };
         for (String[] c : clients) {
             try {
@@ -238,7 +230,7 @@ public final class MelodicNativeApi {
                 if (!visitorData.isEmpty()) {
                     hdr.put("X-Goog-Visitor-Id", visitorData);
                 }
-                HttpResp resp = httpPost("https://www.youtube.com/youtubei/v1/player?prettyPrint=false", payload.toString(), hdr, 2500);
+                HttpResp resp = httpPost(YTM_ORIGIN + "/youtubei/v1/player?prettyPrint=false", payload.toString(), hdr, 2500);
                 if (resp.status >= 200 && resp.status < 300 && resp.body != null) {
                     JSONObject data = new JSONObject(resp.body);
                     JSONObject streamingData = data.optJSONObject("streamingData");
@@ -250,24 +242,6 @@ public final class MelodicNativeApi {
                         if (best != null) return best;
                     }
                 }
-            } catch (Exception ignored) {}
-        }
-
-        // 2. Fallback to Piped / Invidious hosts
-        List<String> hosts = buildHostList(customHost);
-        for (String host : hosts) {
-            try {
-                boolean isInv = host.toLowerCase(Locale.ROOT).contains("inv");
-                String target = isInv ? (host + "/api/v1/videos/" + videoId) : (host + "/streams/" + videoId);
-                HttpResp resp = httpGet(target, null, 2000);
-                if (resp.status < 200 || resp.status >= 300 || resp.body == null) continue;
-                JSONObject data = new JSONObject(resp.body);
-                JSONArray streams = data.optJSONArray("audioStreams");
-                if (streams == null || streams.length() == 0) {
-                    streams = data.optJSONArray("adaptiveFormats");
-                }
-                String best = pickBestAudioUrl(streams);
-                if (best != null) return best;
             } catch (Exception ignored) {}
         }
         return null;
@@ -294,125 +268,45 @@ public final class MelodicNativeApi {
         return bestUrl;
     }
 
-    private static JSONArray searchYouTube(String query, String apiKey, String customHost) {
-        JSONArray list = new JSONArray();
-        if (apiKey != null && !apiKey.isEmpty()) {
-            try {
-                String url =
-                    "https://www.googleapis.com/youtube/v3/search?part=snippet&type=video&videoEmbeddable=true&maxResults=25&q=" +
-                    urlEncode(query) + "&key=" + urlEncode(apiKey);
-                HttpResp resp = httpGet(url, null, 5000);
-                if (resp.status >= 200 && resp.status < 300 && resp.body != null) {
-                    JSONObject data = new JSONObject(resp.body);
-                    JSONArray items = data.optJSONArray("items");
-                    if (items != null) {
-                        for (int i = 0; i < items.length(); i++) {
-                            JSONObject it = items.optJSONObject(i);
-                            if (it == null) continue;
-                            JSONObject idObj = it.optJSONObject("id");
-                            String vid = idObj != null ? idObj.optString("videoId", "") : "";
-                            if (vid.isEmpty()) continue;
-                            JSONObject snip = it.optJSONObject("snippet");
-                            JSONObject tr = new JSONObject();
-                            tr.put("id", "yt_api_" + vid);
-                            tr.put("title", snip != null ? snip.optString("title", "Track") : "Track");
-                            tr.put("artist", snip != null ? snip.optString("channelTitle", "YouTube") : "YouTube");
-                            tr.put("album", "YouTube");
-                            tr.put("platform", "youtube");
-                            tr.put("cover", "https://i.ytimg.com/vi/" + vid + "/maxresdefault.jpg");
-                            tr.put("youtubeId", vid);
-                            tr.put("src", vid);
-                            tr.put("duration", 0);
-                            list.put(tr);
-                        }
-                        if (list.length() > 0) return list;
-                    }
-                }
-            } catch (Exception ignored) {}
+    // YouTube Music Innertube request (WEB_REMIX client)
+    private static JSONObject ytmPost(String endpoint, JSONObject extra, int timeoutMs) throws Exception {
+        JSONObject client = new JSONObject();
+        client.put("clientName", "WEB_REMIX");
+        client.put("clientVersion", "1.20241127.01.00");
+        client.put("hl", "en");
+        client.put("gl", "US");
+        JSONObject ctx = new JSONObject();
+        ctx.put("client", client);
+        JSONObject payload = new JSONObject();
+        payload.put("context", ctx);
+        Iterator<String> keys = extra.keys();
+        while (keys.hasNext()) {
+            String k = keys.next();
+            payload.put(k, extra.get(k));
         }
+        Map<String, String> hdr = new HashMap<>();
+        hdr.put("Content-Type", "application/json");
+        hdr.put("User-Agent", YTM_UA);
+        hdr.put("Accept-Language", "en-US,en;q=0.9,es;q=0.8");
+        hdr.put("Origin", YTM_ORIGIN);
+        hdr.put("Referer", YTM_ORIGIN + "/");
+        HttpResp resp = httpPost(YTM_ORIGIN + "/youtubei/v1/" + endpoint + "?prettyPrint=false", payload.toString(), hdr, timeoutMs);
+        if (resp.status < 200 || resp.status >= 300 || resp.body == null) return null;
+        return new JSONObject(resp.body);
+    }
 
-        // YouTube InnerTube web search with desktop User-Agent
-        try {
-            JSONObject client = new JSONObject();
-            client.put("clientName", "WEB");
-            client.put("clientVersion", "2.20241126.01.00");
-            client.put("hl", "en");
-            client.put("gl", "US");
-            JSONObject ctx = new JSONObject();
-            ctx.put("client", client);
-            JSONObject payload = new JSONObject();
-            payload.put("context", ctx);
-            payload.put("query", query);
-            Map<String, String> hdr = new HashMap<>();
-            hdr.put("Content-Type", "application/json");
-            hdr.put("User-Agent", DESKTOP_UA);
-            hdr.put("Accept-Language", "en-US,en;q=0.9,es;q=0.8");
-            HttpResp resp = httpPost("https://www.youtube.com/youtubei/v1/search?prettyPrint=false", payload.toString(), hdr, 4500);
-            if (resp.status >= 200 && resp.status < 300 && resp.body != null) {
-                JSONObject data = new JSONObject(resp.body);
-                Set<String> seen = new HashSet<>();
-                extractYtTracksRecursive(data, "yt_live", "YouTube", 25, seen, list);
-                if (list.length() > 0) return list;
-            }
-        } catch (Exception ignored) {}
-
-        // YouTube HTML ytInitialData search fallback
-        try {
-            Map<String, String> hdr = new HashMap<>();
-            hdr.put("User-Agent", DESKTOP_UA);
-            hdr.put("Accept-Language", "en-US,en;q=0.9,es;q=0.8");
-            HttpResp resp = httpGet("https://www.youtube.com/results?search_query=" + urlEncode(query), hdr, 4500);
-            if (resp.status >= 200 && resp.status < 300 && resp.body != null) {
-                Matcher m = Pattern
-                    .compile("var\\s+ytInitialData\\s*=\\s*(\\{[\\s\\S]*?\\});\\s*</script>")
-                    .matcher(resp.body);
-                if (m.find()) {
-                    JSONObject data = new JSONObject(m.group(1));
-                    Set<String> seen = new HashSet<>();
-                    extractYtTracksRecursive(data, "yt_live", "YouTube", 25, seen, list);
-                    if (list.length() > 0) return list;
-                }
-            }
-        } catch (Exception ignored) {}
-
-        // Piped / Invidious fallback
-        for (String host : buildHostList(customHost)) {
+    private static JSONArray searchYtMusic(String query) {
+        JSONArray list = new JSONArray();
+        String[] filters = new String[] { YTM_SONGS_FILTER, "" };
+        for (String params : filters) {
             try {
-                boolean isInv = host.toLowerCase(Locale.ROOT).contains("inv");
-                String url = isInv
-                    ? (host + "/api/v1/search?q=" + urlEncode(query) + "&type=video")
-                    : (host + "/search?q=" + urlEncode(query) + "&filter=music_songs");
-                HttpResp resp = httpGet(url, null, 4500);
-                if (resp.status < 200 || resp.status >= 300 || resp.body == null) continue;
-                JSONArray items;
-                String trimmed = resp.body.trim();
-                if (trimmed.startsWith("[")) {
-                    items = new JSONArray(trimmed);
-                } else {
-                    JSONObject obj = new JSONObject(trimmed);
-                    items = obj.optJSONArray("items");
-                    if (items == null) items = obj.optJSONArray("results");
-                }
-                if (items == null) continue;
-                for (int i = 0; i < Math.min(25, items.length()); i++) {
-                    JSONObject it = items.optJSONObject(i);
-                    if (it == null) continue;
-                    String rawId = it.optString("videoId", it.optString("url", it.optString("id", "")));
-                    Matcher m = YT_ID_PATTERN.matcher(rawId);
-                    if (!m.find()) continue;
-                    String vid = m.group(1);
-                    JSONObject tr = new JSONObject();
-                    tr.put("id", "yt_live_" + vid);
-                    tr.put("title", it.optString("title", it.optString("name", "Track")));
-                    tr.put("artist", it.optString("author", it.optString("uploaderName", it.optString("uploader", "YouTube"))));
-                    tr.put("album", "YouTube");
-                    tr.put("platform", "youtube");
-                    tr.put("cover", "https://i.ytimg.com/vi/" + vid + "/maxresdefault.jpg");
-                    tr.put("duration", it.optInt("lengthSeconds", it.optInt("duration", 0)));
-                    tr.put("youtubeId", vid);
-                    tr.put("src", vid);
-                    list.put(tr);
-                }
+                JSONObject body = new JSONObject();
+                body.put("query", query);
+                if (!params.isEmpty()) body.put("params", params);
+                JSONObject data = ytmPost("search", body, 4500);
+                if (data == null) continue;
+                Set<String> seen = new HashSet<>();
+                extractYtTracksRecursive(data, "yt_live", "YouTube Music", 25, seen, list);
                 if (list.length() > 0) return list;
             } catch (Exception ignored) {}
         }
@@ -425,9 +319,7 @@ public final class MelodicNativeApi {
         String artist,
         String genre,
         int limit,
-        int round,
-        String apiKey,
-        String customHost
+        int round
     ) {
         JSONArray out = new JSONArray();
         Set<String> seen = new HashSet<>();
@@ -435,22 +327,12 @@ public final class MelodicNativeApi {
 
         if (videoId.matches("^[\\w-]{11}$")) {
             try {
-                JSONObject client = new JSONObject();
-                client.put("clientName", "WEB");
-                client.put("clientVersion", "2.20241126.01.00");
-                client.put("hl", "en");
-                client.put("gl", "US");
-                JSONObject ctx = new JSONObject();
-                ctx.put("client", client);
-                JSONObject payload = new JSONObject();
-                payload.put("context", ctx);
-                payload.put("videoId", videoId);
-                payload.put("playlistId", "RD" + videoId);
-                Map<String, String> hdr = new HashMap<>();
-                hdr.put("Content-Type", "application/json");
-                HttpResp resp = httpPost("https://www.youtube.com/youtubei/v1/next?prettyPrint=false", payload.toString(), hdr, 5500);
-                if (resp.status >= 200 && resp.status < 300 && resp.body != null) {
-                    JSONObject data = new JSONObject(resp.body);
+                JSONObject body = new JSONObject();
+                body.put("videoId", videoId);
+                body.put("playlistId", "RD" + videoId);
+                body.put("isAudioOnly", true);
+                JSONObject data = ytmPost("next", body, 5500);
+                if (data != null) {
                     extractYtTracksRecursive(data, "radio_" + videoId, (title.isEmpty() ? "Radio" : title) + " Mix", limit, seen, out);
                 }
             } catch (Exception ignored) {}
@@ -460,7 +342,7 @@ public final class MelodicNativeApi {
             String cleanArtist = artist.split(",")[0].trim();
             String query = (cleanArtist + " " + title + " mix").trim();
             if (round % 2 == 1) query = (cleanArtist + " similar songs").trim();
-            JSONArray hits = searchYouTube(query, apiKey, customHost);
+            JSONArray hits = searchYtMusic(query);
             for (int i = 0; i < hits.length() && out.length() < limit; i++) {
                 JSONObject t = hits.optJSONObject(i);
                 if (t == null) continue;
@@ -473,82 +355,87 @@ public final class MelodicNativeApi {
         return out;
     }
 
-    private static JSONObject fetchYouTubePlaylist(
-        String listId,
-        String apiKey,
-        String authHeader,
-        String customHost,
-        String seedVideoId
-    ) throws Exception {
-        String title = "YouTube Playlist";
+    private static String findContinuationToken(Object node) {
+        if (node instanceof JSONArray) {
+            JSONArray arr = (JSONArray) node;
+            for (int i = 0; i < arr.length(); i++) {
+                String t = findContinuationToken(arr.opt(i));
+                if (t != null) return t;
+            }
+            return null;
+        }
+        if (!(node instanceof JSONObject)) return null;
+        JSONObject obj = (JSONObject) node;
+        JSONObject cc = obj.optJSONObject("continuationCommand");
+        if (cc != null && !cc.optString("token", "").isEmpty()) return cc.optString("token");
+        JSONObject nc = obj.optJSONObject("nextContinuationData");
+        if (nc != null && !nc.optString("continuation", "").isEmpty()) return nc.optString("continuation");
+        Iterator<String> it = obj.keys();
+        while (it.hasNext()) {
+            String t = findContinuationToken(obj.opt(it.next()));
+            if (t != null) return t;
+        }
+        return null;
+    }
+
+    private static String findPlaylistTitle(JSONObject data) {
+        try {
+            JSONObject tabs0 = data.getJSONObject("contents")
+                .getJSONObject("twoColumnBrowseResultsRenderer")
+                .getJSONArray("tabs").getJSONObject(0)
+                .getJSONObject("tabRenderer").getJSONObject("content")
+                .getJSONObject("sectionListRenderer").getJSONArray("contents").getJSONObject(0);
+            JSONObject header = tabs0.optJSONObject("musicResponsiveHeaderRenderer");
+            if (header == null) {
+                JSONObject editable = tabs0.optJSONObject("musicEditablePlaylistDetailHeaderRenderer");
+                if (editable != null) header = editable.optJSONObject("header") != null
+                    ? editable.optJSONObject("header").optJSONObject("musicResponsiveHeaderRenderer")
+                    : null;
+            }
+            if (header != null) {
+                String t = readRuns(header.opt("title"));
+                if (!t.isEmpty()) return t;
+            }
+        } catch (Exception ignored) {}
+        return "";
+    }
+
+    private static JSONObject fetchYtMusicPlaylist(String listId, String seedVideoId) throws Exception {
+        String title = "YouTube Music Playlist";
         JSONArray tracks = new JSONArray();
         Set<String> seen = new HashSet<>();
 
-        // InnerTube browse / next
         try {
-            JSONObject client = new JSONObject();
-            client.put("clientName", "WEB");
-            client.put("clientVersion", "2.20241126.01.00");
-            client.put("hl", "en");
-            client.put("gl", "US");
-            JSONObject ctx = new JSONObject();
-            ctx.put("client", client);
-            JSONObject payload = new JSONObject();
-            payload.put("context", ctx);
             boolean isMix = listId.startsWith("RD") || !seedVideoId.isEmpty();
+            JSONObject body = new JSONObject();
             if (isMix) {
-                payload.put("playlistId", listId);
-                if (!seedVideoId.isEmpty()) payload.put("videoId", seedVideoId);
+                body.put("playlistId", listId);
+                if (!seedVideoId.isEmpty()) body.put("videoId", seedVideoId);
+                body.put("isAudioOnly", true);
             } else {
-                payload.put("browseId", listId.startsWith("VL") ? listId : ("VL" + listId));
+                body.put("browseId", listId.startsWith("VL") ? listId : ("VL" + listId));
             }
-            Map<String, String> hdr = new HashMap<>();
-            hdr.put("Content-Type", "application/json");
             String ep = isMix ? "next" : "browse";
-            HttpResp resp = httpPost("https://www.youtube.com/youtubei/v1/" + ep + "?prettyPrint=false", payload.toString(), hdr, 6500);
-            if (resp.status >= 200 && resp.status < 300 && resp.body != null) {
-                JSONObject data = new JSONObject(resp.body);
-                JSONObject meta = data.optJSONObject("metadata");
-                if (meta != null && meta.optJSONObject("playlistMetadataRenderer") != null) {
-                    String t = meta.optJSONObject("playlistMetadataRenderer").optString("title", "");
-                    if (!t.isEmpty()) title = t;
+            JSONObject data = ytmPost(ep, body, 6500);
+            if (data != null) {
+                String t = findPlaylistTitle(data);
+                if (!t.isEmpty()) title = t;
+                extractYtTracksRecursive(data, "ytpl_" + listId, title, Integer.MAX_VALUE, seen, tracks);
+                Set<String> visited = new HashSet<>();
+                String token = findContinuationToken(data);
+                while (token != null && !visited.contains(token)) {
+                    visited.add(token);
+                    JSONObject cb = new JSONObject();
+                    cb.put("continuation", token);
+                    JSONObject page = ytmPost(ep, cb, 7000);
+                    if (page == null) break;
+                    int before = tracks.length();
+                    extractYtTracksRecursive(page, "ytpl_" + listId, title, Integer.MAX_VALUE, seen, tracks);
+                    if (tracks.length() == before) break;
+                    token = findContinuationToken(page);
                 }
-                extractYtTracksRecursive(data, "ytpl_" + listId, title, 200, seen, tracks);
             }
         } catch (Exception ignored) {}
-
-        // RSS fallback
-        if (tracks.length() == 0) {
-            try {
-                HttpResp rss = httpGet("https://www.youtube.com/feeds/videos.xml?playlist_id=" + urlEncode(listId), null, 6000);
-                if (rss.status >= 200 && rss.status < 300 && rss.body != null) {
-                    String[] entries = rss.body.split("<entry>");
-                    for (int i = 1; i < entries.length; i++) {
-                        String entry = entries[i];
-                        Matcher vm = Pattern.compile("<yt:videoId>([\\w-]{11})</yt:videoId>").matcher(entry);
-                        if (!vm.find()) continue;
-                        String vid = vm.group(1);
-                        if (seen.contains(vid)) continue;
-                        seen.add(vid);
-                        Matcher tm = Pattern.compile("<title>([\\s\\S]*?)</title>").matcher(entry);
-                        String t = tm.find() ? decodeXml(tm.group(1)) : ("Track " + vid);
-                        Matcher am = Pattern.compile("<author>\\s*<name>([\\s\\S]*?)</name>").matcher(entry);
-                        String a = am.find() ? decodeXml(am.group(1)) : "YouTube";
-                        JSONObject tr = new JSONObject();
-                        tr.put("id", "ytpl_" + listId + "_" + vid);
-                        tr.put("title", t);
-                        tr.put("artist", a);
-                        tr.put("album", title);
-                        tr.put("platform", "youtube");
-                        tr.put("youtubeId", vid);
-                        tr.put("src", vid);
-                        tr.put("cover", "https://i.ytimg.com/vi/" + vid + "/maxresdefault.jpg");
-                        tr.put("duration", 0);
-                        tracks.put(tr);
-                    }
-                }
-            } catch (Exception ignored) {}
-        }
 
         JSONObject out = new JSONObject();
         out.put("title", title);
@@ -611,15 +498,26 @@ public final class MelodicNativeApi {
 
     private static JSONObject fetchOembed(String videoId) throws Exception {
         JSONObject out = new JSONObject();
-        out.put("title", "YouTube " + videoId);
-        out.put("author_name", "YouTube");
-        String url = "https://www.youtube.com/oembed?url=" + urlEncode("https://www.youtube.com/watch?v=" + videoId) + "&format=json";
-        HttpResp resp = httpGet(url, null, 5000);
-        if (resp.status >= 200 && resp.status < 300 && resp.body != null) {
-            JSONObject json = new JSONObject(resp.body);
-            if (!json.optString("title", "").isEmpty()) out.put("title", json.optString("title"));
-            if (!json.optString("author_name", "").isEmpty()) out.put("author_name", json.optString("author_name"));
-        }
+        out.put("title", "YouTube Music " + videoId);
+        out.put("author_name", "YouTube Music");
+        try {
+            JSONObject body = new JSONObject();
+            body.put("videoId", videoId);
+            body.put("isAudioOnly", true);
+            JSONObject data = ytmPost("next", body, 5000);
+            if (data != null) {
+                JSONArray found = new JSONArray();
+                extractYtTracksRecursive(data, "meta", "YouTube Music", 5, new HashSet<String>(), found);
+                for (int i = 0; i < found.length(); i++) {
+                    JSONObject t = found.optJSONObject(i);
+                    if (t != null && videoId.equals(t.optString("youtubeId", ""))) {
+                        out.put("title", t.optString("title", out.optString("title")));
+                        out.put("author_name", t.optString("artist", out.optString("author_name")));
+                        break;
+                    }
+                }
+            }
+        } catch (Exception ignored) {}
         return out;
     }
 
@@ -722,14 +620,7 @@ public final class MelodicNativeApi {
         if (!(node instanceof JSONObject)) return;
         JSONObject obj = (JSONObject) node;
 
-        String[] keys = new String[] {
-            "playlistVideoRenderer",
-            "playlistPanelVideoRenderer",
-            "gridVideoRenderer",
-            "videoRenderer",
-            "videoWithContextRenderer",
-            "compactVideoRenderer",
-        };
+        String[] keys = new String[] { "playlistPanelVideoRenderer", "playlistVideoRenderer" };
         for (String k : keys) {
             JSONObject vr = obj.optJSONObject(k);
             if (vr != null) {
@@ -737,15 +628,10 @@ public final class MelodicNativeApi {
                 if (vid.matches("^[\\w-]{11}$") && !seen.contains(vid)) {
                     seen.add(vid);
                     String title = readRuns(vr.opt("title"));
-                    if (title.isEmpty()) title = readRuns(vr.opt("headline"));
-                    if (title.isEmpty() && vr.optJSONObject("title") != null) {
-                        title = trimOrEmpty(vr.optJSONObject("title").optString("content", ""));
-                    }
                     if (title.isEmpty()) title = "Track " + vid;
-                    String artist = readRuns(vr.opt("shortBylineText"));
-                    if (artist.isEmpty()) artist = readRuns(vr.opt("longBylineText"));
-                    if (artist.isEmpty()) artist = readRuns(vr.opt("ownerText"));
-                    if (artist.isEmpty()) artist = "YouTube";
+                    String artist = readRuns(vr.opt("shortBylineText")).split("•")[0].trim();
+                    if (artist.isEmpty()) artist = readRuns(vr.opt("longBylineText")).split("•")[0].trim();
+                    if (artist.isEmpty()) artist = "YouTube Music";
                     int dur = parseIntSafe(vr.optString("lengthSeconds", "0"), 0);
                     if (dur == 0) dur = parseDurationText(readRuns(vr.opt("lengthText")));
 
@@ -764,56 +650,25 @@ public final class MelodicNativeApi {
             }
         }
 
-        JSONObject lvm = obj.optJSONObject("lockupViewModel");
-        if (lvm != null) {
-            String vid = lvm.optString("contentId", "");
-            if (vid.matches("^[\\w-]{11}$") && !seen.contains(vid)) {
-                seen.add(vid);
-                String lTitle = "";
-                String lArtist = "YouTube";
-                JSONObject md = lvm.optJSONObject("metadata");
-                JSONObject lm = md != null ? md.optJSONObject("lockupMetadataViewModel") : null;
-                if (lm != null) {
-                    JSONObject titleObj = lm.optJSONObject("title");
-                    if (titleObj != null) lTitle = trimOrEmpty(titleObj.optString("content", ""));
-                    JSONObject metaInner = lm.optJSONObject("metadata");
-                    JSONObject cm = metaInner != null ? metaInner.optJSONObject("contentMetadataViewModel") : null;
-                    JSONArray rows = cm != null ? cm.optJSONArray("metadataRows") : null;
-                    if (rows != null && rows.length() > 0 && rows.optJSONObject(0) != null) {
-                        JSONArray parts = rows.optJSONObject(0).optJSONArray("metadataParts");
-                        if (parts != null && parts.length() > 0 && parts.optJSONObject(0) != null) {
-                            JSONObject textObj = parts.optJSONObject(0).optJSONObject("text");
-                            if (textObj != null) {
-                                String candidate = trimOrEmpty(textObj.optString("content", ""));
-                                if (!candidate.isEmpty()) lArtist = candidate;
-                            }
-                        }
-                    }
-                }
-                if (lTitle.isEmpty()) lTitle = "Track " + vid;
-                JSONObject tr = new JSONObject();
-                tr.put("id", idPrefix + "_" + vid);
-                tr.put("title", lTitle);
-                tr.put("artist", lArtist);
-                tr.put("album", fallbackAlbum);
-                tr.put("platform", "youtube");
-                tr.put("youtubeId", vid);
-                tr.put("src", vid);
-                tr.put("cover", "https://i.ytimg.com/vi/" + vid + "/maxresdefault.jpg");
-                tr.put("duration", 0);
-                out.put(tr);
-            }
-        }
-
         JSONObject mr = obj.optJSONObject("musicResponsiveListItemRenderer");
         if (mr != null) {
             JSONObject pid = mr.optJSONObject("playlistItemData");
             String vid = pid != null ? pid.optString("videoId", "") : "";
+            if (vid.isEmpty()) {
+                try {
+                    vid = mr.getJSONObject("overlay").getJSONObject("musicItemThumbnailOverlayRenderer")
+                        .getJSONObject("content").getJSONObject("musicPlayButtonRenderer")
+                        .getJSONObject("playNavigationEndpoint").getJSONObject("watchEndpoint")
+                        .optString("videoId", "");
+                } catch (Exception ignored) {}
+            }
             if (vid.matches("^[\\w-]{11}$") && !seen.contains(vid)) {
                 seen.add(vid);
                 JSONArray flexCols = mr.optJSONArray("flexColumns");
                 String mTitle = "";
-                String mArtist = "YouTube Music";
+                String mArtist = "";
+                String mAlbum = "";
+                int mDur = 0;
                 if (flexCols != null && flexCols.length() > 0 && flexCols.optJSONObject(0) != null) {
                     JSONObject f0 = flexCols.optJSONObject(0).optJSONObject("musicResponsiveListItemFlexColumnRenderer");
                     if (f0 != null) mTitle = readRuns(f0.opt("text"));
@@ -821,8 +676,32 @@ public final class MelodicNativeApi {
                 if (flexCols != null && flexCols.length() > 1 && flexCols.optJSONObject(1) != null) {
                     JSONObject f1 = flexCols.optJSONObject(1).optJSONObject("musicResponsiveListItemFlexColumnRenderer");
                     if (f1 != null) {
-                        String aRaw = readRuns(f1.opt("text"));
-                        if (!aRaw.isEmpty()) mArtist = aRaw.split("•")[0].trim();
+                        List<String> parts = new ArrayList<>();
+                        for (String piece : readRuns(f1.opt("text")).split("•")) {
+                            if (!piece.trim().isEmpty()) parts.add(piece.trim());
+                        }
+                        if (!parts.isEmpty() && parts.get(0).matches("(?i)^(song|video|canci[oó]n|v[ií]deo)$")) parts.remove(0);
+                        List<String> nonDur = new ArrayList<>();
+                        for (String part : parts) {
+                            if (part.matches("^\\d{1,2}(:\\d{2}){1,2}$")) mDur = parseDurationText(part);
+                            else nonDur.add(part);
+                        }
+                        if (nonDur.size() > 0) mArtist = nonDur.get(0);
+                        if (nonDur.size() > 1) mAlbum = nonDur.get(1);
+                    }
+                }
+                if (flexCols != null && flexCols.length() > 2 && flexCols.optJSONObject(2) != null) {
+                    JSONObject f2 = flexCols.optJSONObject(2).optJSONObject("musicResponsiveListItemFlexColumnRenderer");
+                    if (f2 != null) {
+                        String alb = readRuns(f2.opt("text"));
+                        if (!alb.isEmpty()) mAlbum = alb;
+                    }
+                }
+                if (mDur == 0) {
+                    JSONArray fixed = mr.optJSONArray("fixedColumns");
+                    if (fixed != null && fixed.length() > 0 && fixed.optJSONObject(0) != null) {
+                        JSONObject fx = fixed.optJSONObject(0).optJSONObject("musicResponsiveListItemFixedColumnRenderer");
+                        if (fx != null) mDur = parseDurationText(readRuns(fx.opt("text")));
                     }
                 }
                 if (mTitle.isEmpty()) mTitle = "Track " + vid;
@@ -830,12 +709,12 @@ public final class MelodicNativeApi {
                 tr.put("id", idPrefix + "_" + vid);
                 tr.put("title", mTitle);
                 tr.put("artist", mArtist.isEmpty() ? "YouTube Music" : mArtist);
-                tr.put("album", fallbackAlbum);
+                tr.put("album", mAlbum.isEmpty() ? fallbackAlbum : mAlbum);
                 tr.put("platform", "youtube");
                 tr.put("youtubeId", vid);
                 tr.put("src", vid);
                 tr.put("cover", "https://i.ytimg.com/vi/" + vid + "/maxresdefault.jpg");
-                tr.put("duration", 0);
+                tr.put("duration", mDur);
                 out.put(tr);
             }
         }
@@ -846,11 +725,6 @@ public final class MelodicNativeApi {
             if (
                 "playlistVideoRenderer".equals(key) ||
                 "playlistPanelVideoRenderer".equals(key) ||
-                "gridVideoRenderer".equals(key) ||
-                "videoRenderer".equals(key) ||
-                "videoWithContextRenderer".equals(key) ||
-                "compactVideoRenderer".equals(key) ||
-                "lockupViewModel".equals(key) ||
                 "musicResponsiveListItemRenderer".equals(key)
             ) continue;
             extractYtTracksRecursive(obj.opt(key), idPrefix, fallbackAlbum, maxItems, seen, out);
@@ -870,15 +744,6 @@ public final class MelodicNativeApi {
             return sb.toString().trim();
         }
         return obj.optString("simpleText", "").trim();
-    }
-
-    private static List<String> buildHostList(String customHost) {
-        List<String> list = new ArrayList<>();
-        if (customHost != null && isSafeExternalUrl(customHost)) {
-            list.add(customHost.replaceAll("/+$", ""));
-        }
-        for (String h : PIPED_INVIDIOUS_HOSTS) list.add(h);
-        return list;
     }
 
     private static final class HttpResp {

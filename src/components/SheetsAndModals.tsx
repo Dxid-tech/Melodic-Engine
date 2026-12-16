@@ -37,7 +37,7 @@ import type {
   PlatformId,
   Playlist,
   Track,
-  YouTubeAccount,
+  GoogleAccount,
 } from '../types';
 
 export type ActiveSheet =
@@ -52,7 +52,7 @@ export type ActiveSheet =
   | 'platform'
   | 'language'
   | 'services'
-  | 'youtubeLogin'
+  | 'googleLogin'
   | 'trackContext'
   | 'playerMenu'
   | 'editTrack';
@@ -533,11 +533,9 @@ interface SheetsAndModalsProps {
   infinityLoading?: boolean;
   likedTrackIds: Set<string>;
   connectedServices: string[];
-  youtubeAccount: YouTubeAccount | null;
-  youtubeSignedIn: boolean;
-  youtubeSyncing: boolean;
-  youtubeSyncError: string | null;
-  youtubeApiKey: string;
+  googleAccount: GoogleAccount | null;
+  googleSignedIn: boolean;
+  googleAuthError: string | null;
   sleepLabel: string | null;
   eqEnabled: boolean;
   eqPreset: EqPresetId;
@@ -571,10 +569,8 @@ interface SheetsAndModalsProps {
   onSelectPlatform: (p: PlatformId) => void;
   onSelectLanguage: (l: Language) => void;
   onToggleService: (s: string) => void;
-  onGoogleSignInYouTube: () => Promise<void>;
-  onSyncYouTubeLibrary: () => Promise<void>;
-  onSignOutYoutube: () => void;
-  onSaveYoutubeApiKey: (key: string) => void;
+  onGoogleSignIn: () => Promise<void>;
+  onSignOutGoogle: () => void;
   onContextPlayNext: (t: Track) => void;
   onContextToQueue: (t: Track) => void;
   onContextLike: (t: Track) => void;
@@ -604,11 +600,9 @@ export const SheetsAndModals: React.FC<SheetsAndModalsProps> = ({
   infinityLoading = false,
   likedTrackIds,
   connectedServices,
-  youtubeAccount,
-  youtubeSignedIn,
-  youtubeSyncing,
-  youtubeSyncError,
-  youtubeApiKey,
+  googleAccount,
+  googleSignedIn,
+  googleAuthError,
   sleepLabel,
   eqEnabled,
   eqPreset,
@@ -642,10 +636,8 @@ export const SheetsAndModals: React.FC<SheetsAndModalsProps> = ({
   onSelectPlatform,
   onSelectLanguage,
   onToggleService,
-  onGoogleSignInYouTube,
-  onSyncYouTubeLibrary,
-  onSignOutYoutube,
-  onSaveYoutubeApiKey,
+  onGoogleSignIn,
+  onSignOutGoogle,
   onContextPlayNext,
   onContextToQueue,
   onContextLike,
@@ -667,7 +659,6 @@ export const SheetsAndModals: React.FC<SheetsAndModalsProps> = ({
   const [importingLink, setImportingLink] = useState(false);
   const [signingInYt, setSigningInYt] = useState(false);
 
-  const [ytKeyInput, setYtKeyInput] = useState(youtubeApiKey);
 
   const [editTitle, setEditTitle] = useState('');
   const [editArtist, setEditArtist] = useState('');
@@ -692,9 +683,6 @@ export const SheetsAndModals: React.FC<SheetsAndModalsProps> = ({
       setLinkTitle('');
       setLinkArtist('');
     }
-    if (activeSheet === 'youtubeLogin') {
-      setYtKeyInput(youtubeApiKey);
-    }
     if (activeSheet === 'editTrack' && currentTrack) {
       setEditTitle(currentTrack.title || '');
       setEditArtist(currentTrack.artist || '');
@@ -703,7 +691,7 @@ export const SheetsAndModals: React.FC<SheetsAndModalsProps> = ({
       setEditGenre(currentTrack.genre || '');
       setEditCover(currentTrack.cover || '');
     }
-  }, [activeSheet, currentTrack, youtubeAccount, youtubeApiKey]);
+  }, [activeSheet, currentTrack, googleAccount]);
 
   const sheetTitle = (() => {
     switch (activeSheet) {
@@ -727,8 +715,8 @@ export const SheetsAndModals: React.FC<SheetsAndModalsProps> = ({
         return translate(lang, 'language');
       case 'services':
         return translate(lang, 'yourServices');
-      case 'youtubeLogin':
-        return 'YouTube';
+      case 'googleLogin':
+        return 'Google';
       case 'trackContext':
         return contextTrack?.title || '';
       case 'playerMenu':
@@ -1253,7 +1241,7 @@ export const SheetsAndModals: React.FC<SheetsAndModalsProps> = ({
         <div className="divide-y divide-white/5 rounded-xl bg-zinc-900/70 border border-white/10 overflow-hidden">
           {(
             [
-              ['youtube', 'YouTube', es ? 'Catálogo y búsqueda en vivo' : 'Live catalog & search'],
+              ['youtube', 'YouTube Music', es ? 'Catálogo y búsqueda en vivo' : 'Live catalog & search'],
               ['soundcloud', 'SoundCloud', es ? 'Búsqueda y mezclas' : 'Search & mixes'],
               ['spotify', 'Spotify', es ? 'Búsqueda y enlaces' : 'Search & links'],
               ['deezer', 'Deezer', es ? 'Catálogo global' : 'Global catalog'],
@@ -1307,19 +1295,26 @@ export const SheetsAndModals: React.FC<SheetsAndModalsProps> = ({
 
       {activeSheet === 'services' && (
         <div className="divide-y divide-white/5 rounded-xl bg-zinc-900/70 border border-white/10 overflow-hidden">
+          <div className="w-full flex items-center justify-between px-4 py-3.5">
+            <div>
+              <p className="text-sm font-semibold text-white">YouTube Music</p>
+              <p className="text-xs text-zinc-400">Innertube</p>
+            </div>
+            <span className="text-sm font-bold" style={{ color: accentColor }}>
+              ✓
+            </span>
+          </div>
           <button
             type="button"
-            onClick={() => onOpenSheet('youtubeLogin')}
+            onClick={() => onOpenSheet('googleLogin')}
             className="w-full flex items-center justify-between px-4 py-3.5 text-left hover:bg-white/[0.04]"
           >
             <div>
-              <p className="text-sm font-semibold text-white">YouTube</p>
-              <p className="text-xs text-zinc-400">
-                {youtubeAccount?.email || (youtubeApiKey ? 'API Key' : translate(lang, 'disconnected'))}
-              </p>
+              <p className="text-sm font-semibold text-white">Google</p>
+              <p className="text-xs text-zinc-400">{googleAccount?.email || translate(lang, 'disconnected')}</p>
             </div>
             <span className="text-sm font-bold" style={{ color: accentColor }}>
-              {youtubeAccount || youtubeApiKey ? '✓' : '+'}
+              {googleAccount ? '✓' : '+'}
             </span>
           </button>
 
@@ -1348,15 +1343,15 @@ export const SheetsAndModals: React.FC<SheetsAndModalsProps> = ({
         </div>
       )}
 
-      {activeSheet === 'youtubeLogin' && (
+      {activeSheet === 'googleLogin' && (
         <div className="space-y-4">
           <div className="rounded-2xl bg-zinc-900 border border-white/10 p-4 space-y-3.5">
-            {youtubeAccount && (
+            {googleAccount && (
               <div className="flex items-center gap-3">
-                {youtubeAccount.photoUrl ? (
+                {googleAccount.photoUrl ? (
                   <img
-                    src={youtubeAccount.photoUrl}
-                    alt={youtubeAccount.name || 'YouTube'}
+                    src={googleAccount.photoUrl}
+                    alt={googleAccount.name || 'Google'}
                     referrerPolicy="no-referrer"
                     className="w-11 h-11 rounded-full object-cover border border-white/15 shrink-0"
                   />
@@ -1367,21 +1362,21 @@ export const SheetsAndModals: React.FC<SheetsAndModalsProps> = ({
                 )}
                 <div className="min-w-0 flex-1">
                   <p className="text-sm font-semibold text-white truncate">
-                    {youtubeAccount.name || youtubeAccount.email || 'YouTube'}
+                    {googleAccount.name || googleAccount.email || 'Google'}
                   </p>
                   <p className="text-xs text-zinc-400 truncate">
-                    {youtubeAccount.email || translate(lang, 'connected')}
+                    {googleAccount.email || translate(lang, 'connected')}
                   </p>
                 </div>
               </div>
             )}
 
-            {!youtubeSignedIn ? (
+            {!googleSignedIn ? (
               <div className="space-y-2.5">
                 <p className="text-xs text-zinc-400">
                   {es
-                    ? 'Inicia sesión con tu cuenta de Google para importar tus playlists y vídeos con Me gusta de YouTube.'
-                    : 'Sign in with your Google account to sync your YouTube playlists and liked music.'}
+                    ? 'Inicia sesión con tu cuenta de Google para conectar Google Drive.'
+                    : 'Sign in with your Google account to connect Google Drive.'}
                 </p>
                 <button
                   type="button"
@@ -1389,7 +1384,7 @@ export const SheetsAndModals: React.FC<SheetsAndModalsProps> = ({
                   onClick={async () => {
                     setSigningInYt(true);
                     try {
-                      await onGoogleSignInYouTube();
+                      await onGoogleSignIn();
                     } finally {
                       setSigningInYt(false);
                     }
@@ -1417,25 +1412,7 @@ export const SheetsAndModals: React.FC<SheetsAndModalsProps> = ({
               <div className="flex flex-col sm:flex-row gap-2">
                 <button
                   type="button"
-                  disabled={youtubeSyncing}
-                  onClick={() => onSyncYouTubeLibrary()}
-                  className="flex-1 h-10 px-4 rounded-xl font-semibold text-xs text-zinc-950 inline-flex items-center justify-center gap-2 disabled:opacity-60"
-                  style={{ backgroundColor: accentColor }}
-                >
-                  <RefreshCw className={`w-3.5 h-3.5 ${youtubeSyncing ? 'animate-spin' : ''}`} />
-                  <span>
-                    {youtubeSyncing
-                      ? es
-                        ? 'Sincronizando...'
-                        : 'Syncing...'
-                      : es
-                      ? 'Sincronizar biblioteca de YouTube'
-                      : 'Sync YouTube Library'}
-                  </span>
-                </button>
-                <button
-                  type="button"
-                  onClick={onSignOutYoutube}
+                  onClick={onSignOutGoogle}
                   className="px-4 h-10 rounded-xl bg-zinc-800 text-xs font-semibold text-rose-300"
                 >
                   {es ? 'Cerrar sesión' : 'Sign out'}
@@ -1443,35 +1420,11 @@ export const SheetsAndModals: React.FC<SheetsAndModalsProps> = ({
               </div>
             )}
 
-            {youtubeSyncError && (
-              <div className="rounded-xl bg-rose-950/50 border border-rose-500/30 p-3 text-xs text-rose-200 space-y-2">
-                <p>{youtubeSyncError}</p>
-                <button
-                  type="button"
-                  onClick={() => onOpenSheet('importLink')}
-                  className="underline font-semibold text-white hover:text-zinc-200"
-                >
-                  {es ? 'Importar playlist de YouTube por enlace →' : 'Import YouTube playlist by URL →'}
-                </button>
+            {googleAuthError && (
+              <div className="rounded-xl bg-rose-950/50 border border-rose-500/30 p-3 text-xs text-rose-200">
+                <p>{googleAuthError}</p>
               </div>
             )}
-          </div>
-
-          <div className="rounded-2xl bg-zinc-900 border border-white/10 p-4 space-y-3">
-            <p className="text-xs text-zinc-400">YouTube Data API v3 Key ({es ? 'opcional' : 'optional'})</p>
-            <input
-              value={ytKeyInput}
-              onChange={(e) => setYtKeyInput(e.target.value)}
-              placeholder="AIza..."
-              className="w-full h-11 px-3.5 rounded-xl bg-zinc-950 border border-white/10 text-sm text-white"
-            />
-            <button
-              type="button"
-              onClick={() => onSaveYoutubeApiKey(ytKeyInput.trim())}
-              className="w-full h-10 rounded-xl bg-zinc-800 hover:bg-zinc-700 text-xs font-semibold text-white"
-            >
-              {translate(lang, 'save')}
-            </button>
           </div>
         </div>
       )}
