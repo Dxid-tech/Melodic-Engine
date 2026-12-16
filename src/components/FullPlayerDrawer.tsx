@@ -751,7 +751,7 @@ export const FullPlayerDrawer: React.FC<FullPlayerDrawerProps> = ({
 
   const hudLayer = (
     <div
-      className={`fixed ${partial ? 'inset-x-0 bottom-0 top-[42dvh] rounded-t-3xl melodic-player-panel' : 'inset-0'} ${detailsOpen ? 'z-[101]' : 'z-[56]'} flex flex-col justify-between overflow-hidden text-white select-none overscroll-none ${
+      className={`fixed ${partial ? 'inset-x-0 bottom-0 top-[12dvh] rounded-t-3xl melodic-player-panel' : 'inset-0'} ${detailsOpen ? 'z-[101]' : 'z-[56]'} flex flex-col justify-between overflow-hidden text-white select-none overscroll-none ${
         detailsOpen || partial ? 'touch-pan-y' : 'touch-none'
       }`}
       style={swipeTransformStyle}
@@ -1238,7 +1238,7 @@ export const FullPlayerDrawer: React.FC<FullPlayerDrawerProps> = ({
     <>
       {/* Full-Bleed Backdrop Layer (z-50) */}
       <div
-        className={`fixed ${partial ? 'inset-x-0 bottom-0 top-[42dvh] rounded-t-3xl melodic-player-panel' : 'inset-0'} z-50 overflow-hidden bg-black`}
+        className={`fixed ${partial ? 'inset-x-0 bottom-0 top-[12dvh] rounded-t-3xl melodic-player-panel' : 'inset-0'} z-50 overflow-hidden bg-black`}
         style={swipeTransformStyle}
       >
         {!coverFailed ? (

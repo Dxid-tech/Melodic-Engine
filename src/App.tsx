@@ -4359,6 +4359,10 @@ export default function App() {
 
       {/* Main Content Area (Stack with translucent bottom overlay dock) */}
       <div className="relative z-10 flex-1 flex flex-col min-w-0 overflow-hidden">
+        <div
+          className="fixed top-0 inset-x-0 z-20 pointer-events-none h-[max(2.25rem,calc(env(safe-area-inset-top,0px)+0.75rem))] bg-gradient-to-b from-[#070708] via-[#070708]/80 to-transparent"
+          aria-hidden="true"
+        />
         <main
           ref={mainScrollRef}
           className="flex-1 overflow-y-auto overflow-x-hidden px-4 sm:px-8 pt-safe-top pb-24 max-w-7xl w-full mx-auto"

@@ -46,7 +46,7 @@
   }
 
   .pt-safe-top {
-    padding-top: max(1.25rem, calc(env(safe-area-inset-top, 0px) + 0.75rem));
+    padding-top: max(2.25rem, calc(env(safe-area-inset-top, 0px) + 0.75rem));
   }
 
   .pb-safe {
