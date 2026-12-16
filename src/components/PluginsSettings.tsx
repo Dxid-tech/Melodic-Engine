@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import yandexPluginCode from '../../plugins/yandex-music.js?raw';
+import vkPluginCode from '../../plugins/vk-music.js?raw';
 import {
   type StoredPlugin,
   getPluginCookie,
@@ -64,27 +65,34 @@ export function PluginsSettings({ es, accentColor, onToast }: { es: boolean; acc
             ? 'Los plugins son scripts JavaScript que añaden fuentes de música (búsqueda y reproducción) con inicio de sesión por cookies. Se ejecutan con los permisos de la app: instala solo plugins de confianza.'
             : 'Plugins are JavaScript scripts that add music sources (search and playback) with cookie login. They run with the app’s privileges: only install plugins you trust.'}
         </p>
-        <button
-          type="button"
-          disabled={busy}
-          onClick={async () => {
-            setBusy(true);
-            try {
-              const p = await installPlugin({ code: yandexPluginCode });
-              setCookies((c) => ({ ...c, [p.id]: getPluginCookie(p.id) }));
-              refresh();
-              onToast(es ? 'Yandex Music instalado: añade tu sesión' : 'Yandex Music installed: add your session');
-            } catch (e) {
-              onToast(e instanceof Error ? e.message : String(e));
-            } finally {
-              setBusy(false);
-            }
-          }}
-          className="w-full h-11 rounded-xl font-semibold text-sm text-zinc-950 disabled:opacity-40"
-          style={{ backgroundColor: accentColor }}
-        >
-          {es ? 'Instalar Yandex Music' : 'Install Yandex Music'}
-        </button>
+        {[
+          { label: 'Yandex Music', code: yandexPluginCode },
+          { label: 'VK Música', code: vkPluginCode },
+        ].map((entry) => (
+          <button
+            key={entry.label}
+            type="button"
+            disabled={busy}
+            onClick={async () => {
+              setBusy(true);
+              try {
+                const p = await installPlugin({ code: entry.code });
+                setCookies((c) => ({ ...c, [p.id]: getPluginCookie(p.id) }));
+                refresh();
+                onToast(es ? `${p.name} instalado: añade tu sesión` : `${p.name} installed: add your session`);
+              } catch (e) {
+                onToast(e instanceof Error ? e.message : String(e));
+              } finally {
+                setBusy(false);
+              }
+            }}
+            className="w-full h-11 rounded-xl font-semibold text-sm text-zinc-950 disabled:opacity-40"
+            style={{ backgroundColor: accentColor }}
+          >
+            {es ? 'Instalar ' : 'Install '}
+            {entry.label}
+          </button>
+        ))}
         <input value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://…/plugin.js" className={field} />
         <textarea
           value={code}
