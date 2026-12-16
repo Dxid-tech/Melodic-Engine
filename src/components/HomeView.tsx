@@ -7,7 +7,7 @@ import { COVER_ARTWORKS } from '../data/catalog';
 import { formatTime, upgradeCoverUrl } from '../lib/importers';
 import { createCalmTapHandler } from '../lib/touchGuard';
 import { resolveLanguage, translate } from '../i18n';
-import type { HomeSourceFilter, Language, Track } from '../types';
+import type { HomeSourceFilter, Language, RemoteCollection, Track } from '../types';
 
 interface HomeViewProps {
   lang: Language;
@@ -31,6 +31,8 @@ interface HomeViewProps {
   onOpenMix?: (mix: { title: string; subtitle?: string; cover?: string; tracks: Track[] }) => void;
   onSeeAllLibrary: (subtab?: 'songs' | 'favorites') => void;
   onOpenContext: (track: Track) => void;
+  subscriptions?: RemoteCollection[];
+  onOpenSubscription?: (item: RemoteCollection) => void;
   homeHeroImage?: string;
   youtubeActive?: boolean;
   customBgActive?: boolean;
@@ -63,6 +65,8 @@ export const HomeView: React.FC<HomeViewProps> = ({
   onSeeAllLibrary,
   onOpenContext,
   homeHeroImage,
+  subscriptions = [],
+  onOpenSubscription,
   youtubeActive = false,
   customBgActive = false,
   onUploadHomeHero,
@@ -575,6 +579,32 @@ export const HomeView: React.FC<HomeViewProps> = ({
                 </div>
               );
             })}
+          </div>
+        </section>
+      )}
+
+      {subscriptions.length > 0 && (
+        <section>
+          <h2 className="font-display text-2xl font-bold text-white mb-3">
+            {lang === 'es' ? 'Suscripciones' : 'Subscriptions'}
+          </h2>
+          <div className="flex gap-3 overflow-x-auto pb-2 -mx-4 px-4 snap-x">
+            {subscriptions.map((sub) => (
+              <button
+                key={`${sub.kind}_${sub.id}`}
+                type="button"
+                onClick={() => onOpenSubscription?.(sub)}
+                className="shrink-0 w-28 text-left snap-start"
+              >
+                <CoverArt
+                  src={sub.cover}
+                  alt={sub.title}
+                  className="w-28 h-28"
+                  rounded={sub.kind === 'artist' ? 'rounded-full' : 'rounded-xl'}
+                />
+                <p className="text-xs font-semibold text-white truncate mt-2 text-center">{sub.title}</p>
+              </button>
+            ))}
           </div>
         </section>
       )}

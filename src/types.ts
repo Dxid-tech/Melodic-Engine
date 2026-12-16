@@ -169,6 +169,7 @@ export type SettingsSubpageKey =
   | 'import_menu'
   | 'network_folders'
   | 'other_library'
+  | 'lastfm'
   | 'app_info';
 
 export interface RemoteCollection {
