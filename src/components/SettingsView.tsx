@@ -49,11 +49,8 @@ import {
   X,
   ZoomIn,
   Music2,
-  Puzzle,
 } from 'lucide-react';
 import { resolveLanguage, translate } from '../i18n';
-import { loadPlugins } from '../lib/plugins';
-import { PluginsSettings } from './PluginsSettings';
 import { YTM_STATUS_KEY, normalizeCookie, loadYtmCookie, saveYtmCookie } from '../lib/ytmLibrary';
 import {
   flushLastFmQueue,
@@ -388,7 +385,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       other_library: es ? 'Otros ajustes de biblioteca' : 'Other library settings',
       lastfm: 'Last.fm',
       ytmusic: 'YouTube Music',
-      plugins: es ? 'Plugins' : 'Plugins',
       app_info: es ? 'Información de la app' : 'App Info',
     };
 
@@ -527,8 +523,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             </button>
           </div>
         )}
-
-        {subpage === 'plugins' && <PluginsSettings es={es} accentColor={accentColor} onToast={onToast} />}
 
         {subpage === 'ytmusic' && (
           <div className="rounded-2xl bg-zinc-900/70 border border-white/10 p-4 space-y-3">
@@ -2060,7 +2054,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           <Row icon={Activity} label={translate(lang, 'statistics')} onClick={() => openSub('statistics')} />
           <Row icon={Bell} label={translate(lang, 'notifications')} onClick={() => openSub('notifications')} />
           <Row icon={Music2} label="YouTube Music" detail={loadYtmCookie() ? (es ? 'Conectado' : 'Connected') : undefined} onClick={() => openSub('ytmusic')} />
-          <Row icon={Puzzle} label="Plugins" detail={String(loadPlugins().filter((p) => p.enabled).length || '')} onClick={() => openSub('plugins')} />
           <Row icon={Music2} label="Last.fm" detail={lfm.sessionKey ? lfm.username : undefined} onClick={() => openSub('lastfm')} />
         </div>
       </div>

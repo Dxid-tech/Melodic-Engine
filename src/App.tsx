@@ -2,7 +2,6 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom';
 import { AlertTriangle, FolderSync, Loader2, Pause, Play, Plus, SkipForward, SlidersHorizontal } from 'lucide-react';
 import { CoverArt } from './components/CoverArt';
-import { searchPlugins } from './lib/plugins';
 import { YTM_STATUS_KEY, fetchYtmLibrary, loadYtmCookie } from './lib/ytmLibrary';
 import { flushLastFmQueue, lastFmNowPlaying, lastFmScrobble } from './lib/lastfm';
 import { PLATFORM_CATALOGS } from './data/catalog';
@@ -307,7 +306,6 @@ export default function App() {
   const [searchQuery, setSearchQuery] = useState('');
   const [searchChip, setSearchChip] = useState<SearchChip>('all');
   const [remoteSearchTracks, setRemoteSearchTracks] = useState<Track[]>([]);
-  const [pluginSearchTracks, setPluginSearchTracks] = useState<Track[]>([]);
   const [isSearching, setIsSearching] = useState(false);
 
   // Library UI State
@@ -1879,46 +1877,6 @@ export default function App() {
     };
   }, [searchQuery, platform]);
 
-  // Plugin sources (Yandex, VK, ...) search independently so a failing YouTube search never hides them
-  useEffect(() => {
-    const q = String(searchQuery || '').trim();
-    if (!q) {
-      setPluginSearchTracks([]);
-      return;
-    }
-    let cancelled = false;
-    const timer = window.setTimeout(async () => {
-      const { tracks, errors } = await searchPlugins(q);
-      if (cancelled) return;
-      setPluginSearchTracks(tracks);
-      if (errors.length) showToast(errors[0].slice(0, 90));
-    }, 450);
-    return () => {
-      cancelled = true;
-      window.clearTimeout(timer);
-    };
-  }, [searchQuery, showToast]);
-
-  // Plugin library sync (requested from Settings → Plugins): stored as one playlist per plugin
-  useEffect(() => {
-    const handler = (e: Event) => {
-      const d = (e as CustomEvent<{ pluginId: string; name: string; tracks: Track[] }>).detail;
-      if (!d?.tracks) return;
-      const plId = `pl_plg_${d.pluginId}`;
-      const name = `${d.name} · ${resolveLanguage(lang) === 'es' ? 'Mi música' : 'My music'}`;
-      setPlaylists((prev) => {
-        const exists = prev.some((p) => p.id === plId);
-        const next = exists
-          ? prev.map((p) => (p.id === plId ? { ...p, name, tracks: d.tracks } : p))
-          : [{ id: plId, name, desc: '', tracks: d.tracks, created: Date.now() }, ...prev];
-        void savePlaylistsToDb(next);
-        return next;
-      });
-    };
-    window.addEventListener('melodic-plugin-library', handler);
-    return () => window.removeEventListener('melodic-plugin-library', handler);
-  }, [lang]);
-
   // Last.fm: now playing on track change, scrobble after 50% (or 4 min) of a 30s+ track
   const scrobbleStateRef = useRef<{ id: string; startedAt: number; done: boolean } | null>(null);
   useEffect(() => {
@@ -1979,7 +1937,7 @@ export default function App() {
     const base = !q && platform !== 'all' ? localFiltered.filter((t) => t.platform === platform) : localFiltered;
     const seen = new Set(base.map((t) => t.youtubeId || t.id));
     const merged = [...base];
-    [...remoteSearchTracks, ...pluginSearchTracks].forEach((t) => {
+    remoteSearchTracks.forEach((t) => {
       if (!t || isTrackHidden(t, hiddenTrackIds) || isUnavailableTrack(t, unavailableVideoIds)) return;
       const k = t.youtubeId || t.id;
       if (k && !seen.has(k)) {
@@ -1988,7 +1946,7 @@ export default function App() {
       }
     });
     return merged;
-  }, [allTracks, searchQuery, searchChip, platform, remoteSearchTracks, pluginSearchTracks, hiddenTrackIds, unavailableVideoIds]);
+  }, [allTracks, searchQuery, searchChip, platform, remoteSearchTracks, hiddenTrackIds, unavailableVideoIds]);
 
   const toggleLike = useCallback(
     (track: Track) => {

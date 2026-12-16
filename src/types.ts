@@ -107,7 +107,7 @@ export interface Track {
   artist: string;
   album?: string;
   folder?: string;
-  platform: 'youtube' | 'soundcloud' | 'spotify' | 'deezer' | 'vk' | 'yandex' | 'radio' | 'local' | 'plugin';
+  platform: 'youtube' | 'soundcloud' | 'spotify' | 'deezer' | 'vk' | 'yandex' | 'radio' | 'local';
   cover?: string;
   duration: number;
   youtubeId?: string | null;
@@ -171,7 +171,6 @@ export type SettingsSubpageKey =
   | 'other_library'
   | 'lastfm'
   | 'ytmusic'
-  | 'plugins'
   | 'app_info';
 
 export interface RemoteCollection {

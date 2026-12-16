@@ -694,39 +694,6 @@ async function startServer() {
     res.json({ tracks });
   });
 
-  // Generic HTTP relay for user-installed plugins (bypasses WebView CORS, allows Cookie headers)
-  app.post('/api/plugin-fetch', async (req, res) => {
-    try {
-      const target = new URL(String(req.body?.url || ''));
-      if (!/^https?:$/.test(target.protocol) || /^(localhost|127\.|10\.|192\.168\.|169\.254\.|172\.(1[6-9]|2\d|3[01])\.|\[?::1)/i.test(target.hostname)) {
-        res.status(400).json({ error: 'URL no permitida' });
-        return;
-      }
-      const method = String(req.body?.method || 'GET').toUpperCase();
-      const headers: Record<string, string> = {};
-      for (const [k, v] of Object.entries(req.body?.headers || {})) headers[k] = String(v);
-      if (!Object.keys(headers).some((k) => k.toLowerCase() === 'user-agent')) {
-        headers['User-Agent'] = 'Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36';
-      }
-      const upstream = await fetch(target.href, {
-        method,
-        headers,
-        body: method === 'GET' || method === 'HEAD' ? undefined : String(req.body?.body ?? ''),
-        redirect: 'follow',
-        signal: AbortSignal.timeout(20000),
-      });
-      const text = await upstream.text();
-      res.json({
-        status: upstream.status,
-        url: upstream.url,
-        contentType: upstream.headers.get('content-type') || '',
-        body: text.slice(0, 8 * 1024 * 1024),
-      });
-    } catch (e) {
-      res.status(502).json({ error: e instanceof Error ? e.message : String(e) });
-    }
-  });
-
   // Signed-in YouTube Music library (cookie provided by the user, never stored server-side)
   app.post('/api/ytm-library', async (req, res) => {
     const cookie = String(req.body?.cookie || '').trim();

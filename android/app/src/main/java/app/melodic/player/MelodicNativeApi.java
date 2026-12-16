@@ -76,9 +76,6 @@ public final class MelodicNativeApi {
                 out.put("tracks", tracks);
                 return new ApiResult(200, out.toString());
             }
-            if ("/api/plugin-fetch".equals(path)) {
-                return pluginFetch(body);
-            }
             if ("/api/ytm-library".equals(path)) {
                 return ytmLibrary(body);
             }
@@ -356,52 +353,6 @@ public final class MelodicNativeApi {
             throw new Exception("Innertube " + endpoint + " HTTP " + resp.status);
         }
         return new JSONObject(resp.body);
-    }
-
-    private static ApiResult pluginFetch(String bodyText) {
-        HttpURLConnection conn = null;
-        try {
-            JSONObject req = new JSONObject(bodyText == null || bodyText.isEmpty() ? "{}" : bodyText);
-            URL target = new URL(req.optString("url", ""));
-            String proto = target.getProtocol();
-            String host = target.getHost().toLowerCase(Locale.ROOT);
-            if (!("http".equals(proto) || "https".equals(proto)) || host.matches("^(localhost|127\\..*|10\\..*|192\\.168\\..*|169\\.254\\..*|172\\.(1[6-9]|2\\d|3[01])\\..*|\\[?::1.*)$")) {
-                return new ApiResult(400, "{\"error\":\"URL no permitida\"}");
-            }
-            String method = req.optString("method", "GET").toUpperCase(Locale.ROOT);
-            conn = (HttpURLConnection) target.openConnection();
-            conn.setRequestMethod(method);
-            conn.setConnectTimeout(20000);
-            conn.setReadTimeout(20000);
-            conn.setInstanceFollowRedirects(true);
-            conn.setRequestProperty("User-Agent", MOBILE_UA);
-            JSONObject hs = req.optJSONObject("headers");
-            if (hs != null) {
-                Iterator<String> keys = hs.keys();
-                while (keys.hasNext()) {
-                    String k = keys.next();
-                    conn.setRequestProperty(k, hs.optString(k, ""));
-                }
-            }
-            if (!"GET".equals(method) && !"HEAD".equals(method)) {
-                conn.setDoOutput(true);
-                try (OutputStream os = conn.getOutputStream()) {
-                    os.write(req.optString("body", "").getBytes(StandardCharsets.UTF_8));
-                }
-            }
-            int code = conn.getResponseCode();
-            InputStream is = code >= 400 ? conn.getErrorStream() : conn.getInputStream();
-            JSONObject out = new JSONObject();
-            out.put("status", code);
-            out.put("url", conn.getURL().toString());
-            out.put("contentType", conn.getContentType() == null ? "" : conn.getContentType());
-            out.put("body", readAll(is));
-            return new ApiResult(200, out.toString());
-        } catch (Exception e) {
-            return new ApiResult(502, "{\"error\":" + JSONObject.quote(String.valueOf(e.getMessage())) + "}");
-        } finally {
-            if (conn != null) conn.disconnect();
-        }
     }
 
     private static ApiResult ytmLibrary(String bodyText) {

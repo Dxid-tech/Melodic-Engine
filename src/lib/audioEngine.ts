@@ -1,6 +1,5 @@
 import type { EqPresetId } from '../types';
 import { extractYouTubeId } from './importers';
-import { resolvePluginUrl } from './plugins';
 import { isPersistentLocalUri, resolveLocalAudioBlobUrl } from './storage';
 import {
   ensureLocalProxyOrigin,
@@ -942,19 +941,6 @@ class MelodicAudioEngine {
         this.onError?.('Archivo local no disponible; vuelve a vincular la carpeta');
         return;
       }
-    }
-
-    if (targetSrc.startsWith('plugin://')) {
-      const pluginUrl = await resolvePluginUrl(targetSrc, { title: meta?.title, artist: meta?.artist });
-      if (seq !== this.activeLoadSeq) return;
-      if (!pluginUrl) {
-        this.isPlaying = false;
-        this.onPlayStateChange?.(false);
-        this.onError?.('El plugin no pudo obtener el audio; revisa tu sesión');
-        return;
-      }
-      this.playDirectAudioUrl(pluginUrl, meta?.codec, meta?.mime, seq);
-      return;
     }
 
     if (targetSrc.startsWith('resolve://')) {
