@@ -9,6 +9,8 @@ interface CoverArtProps {
   alt?: string;
   className?: string;
   rounded?: string;
+  // When true, tapping opens the full-size cover instead of the title toast
+  zoom?: boolean;
 }
 
 export const CoverArt: React.FC<CoverArtProps> = ({
@@ -17,6 +19,7 @@ export const CoverArt: React.FC<CoverArtProps> = ({
   alt = 'Album cover',
   className = 'w-12 h-12',
   rounded = 'rounded-xl',
+  zoom = false,
 }) => {
   const ytId = useMemo(
     () => track?.youtubeId || extractYouTubeId(track?.src || '') || null,
@@ -58,11 +61,15 @@ export const CoverArt: React.FC<CoverArtProps> = ({
     }
   };
 
-  const announce = () => {
+  const announce = (e?: React.MouseEvent) => {
     const title = track?.title || alt;
     if (!title) return;
+    const canZoom = zoom && Boolean(imgSrc) && !failed;
+    if (canZoom) e?.stopPropagation();
     window.dispatchEvent(
-      new CustomEvent('melodic-cover-tap', { detail: { title, artist: track?.artist || '' } })
+      new CustomEvent('melodic-cover-tap', {
+        detail: { title, artist: track?.artist || '', src: canZoom ? imgSrc : undefined },
+      })
     );
   };
 
@@ -71,7 +78,7 @@ export const CoverArt: React.FC<CoverArtProps> = ({
       <div
         className={`${className} ${rounded} bg-gradient-to-br from-zinc-800 via-zinc-900 to-black border border-white/10 flex items-center justify-center shrink-0 overflow-hidden`}
         aria-label={alt}
-        onClick={announce}
+        onClick={(e) => announce(e)}
       >
         <Disc3 className="w-1/2 h-1/2 text-zinc-500" />
       </div>
@@ -92,7 +99,7 @@ export const CoverArt: React.FC<CoverArtProps> = ({
         }
       }}
       onError={tryNextCandidate}
-      onClick={announce}
+      onClick={(e) => announce(e)}
       className={`${className} ${rounded} object-cover bg-zinc-900 shrink-0`}
     />
   );

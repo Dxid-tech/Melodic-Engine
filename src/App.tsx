@@ -389,6 +389,7 @@ export default function App() {
   const [contextTrack, setContextTrack] = useState<Track | null>(null);
   const [importLinkError, setImportLinkError] = useState<string | null>(null);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
+  const [coverZoom, setCoverZoom] = useState<{ title: string; artist: string; src?: string } | null>(null);
   const mainScrollRef = useRef<HTMLElement | null>(null);
   const playerSwipeStartRef = useRef<{ x: number; y: number } | null>(null);
   const playerSwipeAtRef = useRef(0);
@@ -531,8 +532,9 @@ export default function App() {
 
   useEffect(() => {
     const onCoverTap = (e: Event) => {
-      const d = (e as CustomEvent<{ title: string; artist: string }>).detail;
-      showToast(d.artist ? `${d.title} · ${d.artist}` : d.title);
+      const d = (e as CustomEvent<{ title: string; artist: string; src?: string }>).detail;
+      if (d.src) setCoverZoom(d);
+      else showToast(d.artist ? `${d.title} · ${d.artist}` : d.title);
     };
     window.addEventListener('melodic-cover-tap', onCoverTap);
     return () => window.removeEventListener('melodic-cover-tap', onCoverTap);
@@ -5495,6 +5497,29 @@ export default function App() {
           </div>
         </div>
       )}
+
+      {coverZoom?.src &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            role="dialog"
+            aria-label={coverZoom.title}
+            className="fixed inset-0 z-[95] bg-black/90 backdrop-blur-sm flex flex-col items-center justify-center p-6 gap-4"
+            onClick={() => setCoverZoom(null)}
+          >
+            <img
+              src={coverZoom.src}
+              alt={coverZoom.title}
+              referrerPolicy="no-referrer"
+              className="max-w-full max-h-[70vh] w-auto h-auto rounded-2xl object-contain shadow-2xl"
+            />
+            <div className="text-center max-w-full">
+              <p className="text-base font-bold text-white truncate">{coverZoom.title}</p>
+              {coverZoom.artist && <p className="text-sm text-zinc-400 truncate">{coverZoom.artist}</p>}
+            </div>
+          </div>,
+          document.body
+        )}
 
       {/* Toast Notification */}
       {toastMsg &&

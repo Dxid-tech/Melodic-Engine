@@ -464,6 +464,7 @@ export const CollectionDetailView: React.FC<CollectionDetailViewProps> = ({
                 alt={resolved.title}
                 className="w-full h-full"
                 rounded={resolved.isRound ? 'rounded-full' : 'rounded-2xl'}
+                zoom
               />
             ) : heroCover ? (
               <img

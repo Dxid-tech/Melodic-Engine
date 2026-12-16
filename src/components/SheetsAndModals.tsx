@@ -1455,7 +1455,7 @@ export const SheetsAndModals: React.FC<SheetsAndModalsProps> = ({
       {(activeSheet === 'trackContext' || (activeSheet === 'queue' && queueMenu)) && menuTrack && (
         <div className="space-y-2">
           <div className="flex items-center gap-3 pb-3 mb-2 border-b border-white/10">
-            <CoverArt track={menuTrack} alt={menuTrack.title} className="w-12 h-12" rounded="rounded-lg" />
+            <CoverArt track={menuTrack} alt={menuTrack.title} className="w-12 h-12" rounded="rounded-lg" zoom />
             <div className="min-w-0">
               <p className="text-sm font-semibold text-white truncate">{menuTrack.title}</p>
               <p className="text-xs text-zinc-400 truncate">{menuTrack.artist}</p>
