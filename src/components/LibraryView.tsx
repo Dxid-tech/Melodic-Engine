@@ -66,6 +66,7 @@ interface LibraryViewProps {
   onRecoverLocalTracks?: () => void;
   onReauthorizeFolder?: (folderId: string) => void;
   onRemoveRegisteredFolder: (folderId: string) => void;
+  onRemoveLocalTracks: (tracks: Track[]) => void;
   onShuffleAllArtists: () => void;
   onOpenServices: () => void;
   onPlayQueue: (tracks: Track[], index: number) => void;
@@ -127,6 +128,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
   onRecoverLocalTracks,
   onReauthorizeFolder,
   onRemoveRegisteredFolder,
+  onRemoveLocalTracks,
   onShuffleAllArtists,
   onOpenServices,
   onPlayQueue,
@@ -726,7 +728,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                 ))}
             </div>
           )}
-          <FolderTree tracks={allTracks} es={es} accentColor={accentColor} onOpenCollection={onOpenCollection} />
+          <FolderTree tracks={allTracks} es={es} accentColor={accentColor} onOpenCollection={onOpenCollection} onRemoveTracks={onRemoveLocalTracks} />
         </div>
       )}
 

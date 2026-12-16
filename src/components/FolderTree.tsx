@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { ChevronRight, Folder, FolderOpen, Home } from 'lucide-react';
+import { ChevronRight, Folder, FolderOpen, Home, Trash2 } from 'lucide-react';
 import type { CollectionDetailTarget } from './CollectionDetailView';
 import type { Track } from '../types';
 
@@ -8,6 +8,7 @@ interface FolderTreeProps {
   es: boolean;
   accentColor: string;
   onOpenCollection: (target: CollectionDetailTarget) => void;
+  onRemoveTracks: (tracks: Track[]) => void;
 }
 
 interface Node {
@@ -34,7 +35,7 @@ function dirSegments(t: Track): string[] {
   return t.folder ? [t.folder] : [];
 }
 
-export const FolderTree: React.FC<FolderTreeProps> = ({ tracks, es, accentColor, onOpenCollection }) => {
+export const FolderTree: React.FC<FolderTreeProps> = ({ tracks, es, accentColor, onOpenCollection, onRemoveTracks }) => {
   const [path, setPath] = useState<string[]>([]);
 
   const root = useMemo(() => {
@@ -130,6 +131,22 @@ export const FolderTree: React.FC<FolderTreeProps> = ({ tracks, es, accentColor,
               style={{ backgroundColor: accentColor }}
             >
               {es ? 'Abrir' : 'Open'}
+            </button>
+            <button
+              type="button"
+              aria-label={es ? 'Eliminar de la biblioteca' : 'Remove from library'}
+              onClick={() => {
+                const msg = es
+                  ? `¿Eliminar ${child.total.length} pistas de "${child.name}" de la biblioteca? Los archivos del dispositivo no se borran.`
+                  : `Remove ${child.total.length} tracks in "${child.name}" from the library? Device files are not deleted.`;
+                if (window.confirm(msg)) {
+                  onRemoveTracks(child.total);
+                  setPath((p) => (p.join('/').startsWith(child.path.join('/')) ? p.slice(0, child.path.length - 1) : p));
+                }
+              }}
+              className="min-w-[34px] min-h-[34px] rounded-full bg-rose-500/15 text-rose-400 flex items-center justify-center shrink-0"
+            >
+              <Trash2 className="w-4 h-4" />
             </button>
           </div>
         ))}

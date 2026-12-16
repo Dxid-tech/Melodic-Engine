@@ -57,6 +57,7 @@ import {
   loadKv,
   saveKv,
   removeFolderHandleRecord,
+  removeLocalAudioTrack,
   resolveLocalAudioBlobUrl,
   saveCustomVisualBlob,
   saveFileHandleRecord,
@@ -1953,6 +1954,28 @@ export default function App() {
       }
     }
   }, []);
+
+  // Removes tracks from the app library only; files on the device are never touched
+  const removeLocalTracks = useCallback(
+    (tracks: Track[]) => {
+      const ids = new Set(tracks.map((t) => t.id));
+      tracks.forEach((t) => {
+        if (t.id.startsWith('local_db_')) void removeLocalAudioTrack(t.id);
+      });
+      setImportedTracks((prev) => {
+        const next = prev.filter((t) => !ids.has(t.id));
+        persistImportedCatalog(next);
+        return next;
+      });
+      setRecentHistory((prev) => prev.filter((t) => !ids.has(t.id)));
+      showToast(
+        resolveLanguage(lang) === 'es'
+          ? `${tracks.length} pistas eliminadas de la biblioteca`
+          : `${tracks.length} tracks removed from library`
+      );
+    },
+    [lang, persistImportedCatalog, showToast]
+  );
 
   const handleImportLink = async (rawUrl: string, titleOpt?: string, artistOpt?: string) => {
     const url = rawUrl.trim();
@@ -4713,6 +4736,7 @@ export default function App() {
               onRescanLocalFolders={() => void handleRescanPowerampFolders()}
               onRecoverLocalTracks={() => void handleRecoverLocalPlayback()}
               onReauthorizeFolder={(folderId) => void handleReauthorizeFolder(folderId)}
+              onRemoveLocalTracks={removeLocalTracks}
               onRemoveRegisteredFolder={(folderId) => {
                 void removeFolderHandleRecord(folderId);
                 setRegisteredFolders((prev) => {
