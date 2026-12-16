@@ -17,6 +17,7 @@ import {
   isGenericAlbumLabel,
   isGenericFallbackCover,
   parseArtistsCsvContent,
+  parseArtistsTxtContent,
   parseCsvContent,
   parseM3uContent,
   resolveTrackCover,
@@ -53,6 +54,8 @@ import {
   loadLocalAudioTracks,
   loadOfflineDownloads,
   loadPlaylistsFromDb,
+  loadKv,
+  saveKv,
   removeFolderHandleRecord,
   resolveLocalAudioBlobUrl,
   saveCustomVisualBlob,
@@ -172,7 +175,7 @@ function hashStableId(input: string): string {
 function isAudioFileCandidate(file: File): boolean {
   const mime = String(file.type || '').toLowerCase();
   if (mime.startsWith('audio/') || mime === 'application/ogg') return true;
-  return /\.(mp3|m4a|aac|flac|ogg|oga|opus|wav|weba|wma|alac|aiff|aif|dsf|dff|mka)$/i.test(file.name);
+  return /\.(mp3|m4a|aac|flac|ogg|oga|opus|wav|weba|wma|alac|aiff|aif|dsf|dff|mka|mp2|m4b|mp4|3gp|amr|ape|wv)$/i.test(file.name);
 }
 
 function isImageFileCandidate(file: File): boolean {
@@ -479,10 +482,67 @@ export default function App() {
     };
   }, []);
 
+  // Library catalog and imported artists live in IndexedDB too (localStorage quota drops large libraries)
+  const catalogHydratedRef = useRef(false);
+  useEffect(() => {
+    let active = true;
+    Promise.all([loadKv<Track[]>('imported_tracks'), loadKv<ImportedArtist[]>('imported_artists')]).then(
+      ([tracks, artists]) => {
+        if (!active) return;
+        if (tracks?.length) {
+          setImportedTracks((prev) => {
+            const ids = new Set(prev.map((t) => t.id));
+            return [...prev, ...tracks.filter((t) => !ids.has(t.id))];
+          });
+        }
+        if (artists?.length) {
+          setImportedArtists((prev) => {
+            const names = new Set(prev.map((a) => a.name.trim().toLowerCase()));
+            return [...prev, ...artists.filter((a) => !names.has(a.name.trim().toLowerCase()))];
+          });
+        }
+        catalogHydratedRef.current = true;
+      }
+    );
+    return () => {
+      active = false;
+    };
+  }, []);
+  useEffect(() => {
+    if (!catalogHydratedRef.current) return;
+    const t = window.setTimeout(() => {
+      const persistable = importedTracks
+        .filter((x) => !String(x.src || '').startsWith('blob:') || isPersistentLocalUri(x.storageUri))
+        .map((x) => (isPersistentLocalUri(x.storageUri) ? { ...x, src: x.storageUri! } : x));
+      void saveKv('imported_tracks', persistable);
+      void saveKv('imported_artists', importedArtists);
+    }, 600);
+    return () => window.clearTimeout(t);
+  }, [importedTracks, importedArtists]);
+
   const showToast = useCallback((msg: string) => {
     setToastMsg(msg);
     if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
     toastTimerRef.current = window.setTimeout(() => setToastMsg(null), 2600);
+  }, []);
+
+  useEffect(() => {
+    const onCoverTap = (e: Event) => {
+      const d = (e as CustomEvent<{ title: string; artist: string }>).detail;
+      showToast(d.artist ? `${d.title} · ${d.artist}` : d.title);
+    };
+    window.addEventListener('melodic-cover-tap', onCoverTap);
+    return () => window.removeEventListener('melodic-cover-tap', onCoverTap);
+  }, [showToast]);
+
+  const renamePlaylist = useCallback((plId: string, name: string) => {
+    const trimmed = name.trim();
+    if (!trimmed) return;
+    setPlaylists((prev) => {
+      const next = prev.map((p) => (p.id === plId ? { ...p, name: trimmed } : p));
+      void savePlaylistsToDb(next);
+      return next;
+    });
   }, []);
 
   useEffect(() => {
@@ -2288,6 +2348,8 @@ export default function App() {
                 : undefined;
             return [{ name: rawName.trim(), genre, cover }];
           });
+        } else if (name.endsWith('.txt')) {
+          parsed = parseArtistsTxtContent(content);
         } else {
           parsed = parseArtistsCsvContent(content);
         }
@@ -3465,6 +3527,7 @@ export default function App() {
             await walkDir(entry as FileSystemDirectoryHandle, `${prefix}/${entry.name}`);
           } else if (entry.kind === 'file') {
             const fh = entry as FileSystemFileHandle;
+            if (!/\.(mp3|m4a|aac|flac|ogg|oga|opus|wav|weba|wma|alac|aiff|aif|dsf|dff|mka|mp2|m4b|mp4|3gp|amr|ape|wv|jpe?g|png|webp|gif|bmp)$/i.test(entry.name)) continue;
             const file = await fh.getFile();
             if (isAudioFileCandidate(file) || isImageFileCandidate(file)) {
               collected.push({
@@ -4340,7 +4403,7 @@ export default function App() {
       <input
         ref={artistImportRef}
         type="file"
-        accept=".csv,.json,.m3u,.m3u8,text/csv,application/json,audio/x-mpegurl,application/vnd.apple.mpegurl"
+        accept=".txt,text/plain,.csv,.json,.m3u,.m3u8,text/csv,application/json,audio/x-mpegurl,application/vnd.apple.mpegurl"
         className="hidden"
         onChange={(e) => {
           if (e.target.files?.[0]) handleImportArtistsFile(e.target.files[0]);
@@ -4507,6 +4570,7 @@ export default function App() {
                   return next;
                 });
               }}
+              onRenamePlaylist={renamePlaylist}
               onDeletePlaylist={(plId) => {
                 setPlaylists((prev) => {
                   const next = prev.filter((p) => p.id !== plId);
@@ -5147,7 +5211,8 @@ export default function App() {
             return next;
           });
         }}
-        onDeletePlaylist={(plId) => {
+        onRenamePlaylist={renamePlaylist}
+              onDeletePlaylist={(plId) => {
           setPlaylists((prev) => {
             const next = prev.filter((p) => p.id !== plId);
             void savePlaylistsToDb(next);

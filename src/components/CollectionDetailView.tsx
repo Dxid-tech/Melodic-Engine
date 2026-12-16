@@ -15,6 +15,7 @@ import {
   Trash2,
   User,
   X,
+  Pencil,
 } from 'lucide-react';
 import { CoverArt } from './CoverArt';
 import { formatTime, upgradeCoverUrl } from '../lib/importers';
@@ -91,6 +92,7 @@ interface CollectionDetailViewProps {
   onOpenContext: (track: Track) => void;
   onRemoveTrackFromPlaylist: (playlistId: string, trackId: string) => void;
   onDeletePlaylist: (playlistId: string) => void;
+  onRenamePlaylist: (playlistId: string, name: string) => void;
   onCacheArtistTracks: (artistName: string, tracks: Track[]) => void;
   onToast: (msg: string) => void;
 }
@@ -130,6 +132,7 @@ export const CollectionDetailView: React.FC<CollectionDetailViewProps> = ({
   onOpenContext,
   onRemoveTrackFromPlaylist,
   onDeletePlaylist,
+  onRenamePlaylist,
   onCacheArtistTracks,
   onToast,
 }) => {
@@ -400,6 +403,24 @@ export const CollectionDetailView: React.FC<CollectionDetailViewProps> = ({
             >
               <RefreshCw className={`w-3.5 h-3.5 ${fetchingArtist ? 'animate-spin' : ''}`} />
               <span className="hidden sm:inline">{es ? 'Cargar más' : 'Load more'}</span>
+            </button>
+          )}
+
+          {target.kind === 'playlist' && activePlaylist && (
+            <button
+              type="button"
+              onClick={() => {
+                const next = window.prompt(es ? 'Nuevo nombre de la playlist' : 'New playlist name', activePlaylist.name);
+                if (next && next.trim() && next.trim() !== activePlaylist.name) {
+                  onRenamePlaylist(activePlaylist.id, next);
+                  onToast(es ? 'Playlist renombrada' : 'Playlist renamed');
+                }
+              }}
+              className="min-h-[36px] px-3 rounded-full bg-white/10 hover:bg-white/15 border border-white/10 text-xs font-semibold text-zinc-100 inline-flex items-center gap-1.5"
+              aria-label={es ? 'Renombrar playlist' : 'Rename playlist'}
+            >
+              <Pencil className="w-3.5 h-3.5" />
+              <span>{es ? 'Renombrar' : 'Rename'}</span>
             </button>
           )}
 

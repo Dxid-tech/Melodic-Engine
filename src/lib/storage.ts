@@ -760,3 +760,42 @@ export async function clearCustomVisualBlob(slot: CustomVisualSlot): Promise<voi
   }
 }
 
+
+export async function saveKv(key: string, value: unknown): Promise<void> {
+  try {
+    const db = await openDb();
+    await new Promise<void>((resolve) => {
+      const tx = db.transaction(STORE_NAME, 'readwrite');
+      tx.objectStore(STORE_NAME).put(value, key);
+      tx.oncomplete = () => {
+        db.close();
+        resolve();
+      };
+      tx.onerror = () => {
+        db.close();
+        resolve();
+      };
+    });
+  } catch {
+    // Ignore IndexedDB errors
+  }
+}
+
+export async function loadKv<T>(key: string): Promise<T | null> {
+  try {
+    const db = await openDb();
+    return await new Promise<T | null>((resolve) => {
+      const req = db.transaction(STORE_NAME, 'readonly').objectStore(STORE_NAME).get(key);
+      req.onsuccess = () => {
+        db.close();
+        resolve((req.result as T | undefined) ?? null);
+      };
+      req.onerror = () => {
+        db.close();
+        resolve(null);
+      };
+    });
+  } catch {
+    return null;
+  }
+}

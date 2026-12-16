@@ -549,6 +549,7 @@ interface SheetsAndModalsProps {
   onAddTrackToExistingPlaylist: (playlistId: string, track: Track) => void;
   onRemoveTrackFromPlaylist: (playlistId: string, trackId: string) => void;
   onDeletePlaylist: (playlistId: string) => void;
+  onRenamePlaylist: (playlistId: string, name: string) => void;
   onPlayQueue: (tracks: Track[], idx: number) => void;
   onJumpToQueueIndex: (idx: number) => void;
   onRemoveFromQueueIndex: (idx: number) => void;
@@ -617,6 +618,7 @@ export const SheetsAndModals: React.FC<SheetsAndModalsProps> = ({
   onAddTrackToExistingPlaylist,
   onRemoveTrackFromPlaylist,
   onDeletePlaylist,
+  onRenamePlaylist,
   onPlayQueue,
   onJumpToQueueIndex,
   onRemoveFromQueueIndex,
@@ -954,6 +956,20 @@ export const SheetsAndModals: React.FC<SheetsAndModalsProps> = ({
                   <span>{translate(lang, 'playAll')}</span>
                 </button>
               )}
+              <button
+                type="button"
+                onClick={() => {
+                  const next = window.prompt(
+                    lang === 'es' ? 'Nuevo nombre de la playlist' : 'New playlist name',
+                    selectedPlaylist.name
+                  );
+                  if (next && next.trim()) onRenamePlaylist(selectedPlaylist.id, next);
+                }}
+                className="min-w-[40px] min-h-[40px] rounded-xl bg-white/10 text-zinc-100 flex items-center justify-center"
+                aria-label="Rename playlist"
+              >
+                <Pencil className="w-4 h-4" />
+              </button>
               <button
                 type="button"
                 onClick={() => {

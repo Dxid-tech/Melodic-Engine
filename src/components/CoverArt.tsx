@@ -58,11 +58,20 @@ export const CoverArt: React.FC<CoverArtProps> = ({
     }
   };
 
+  const announce = () => {
+    const title = track?.title || alt;
+    if (!title) return;
+    window.dispatchEvent(
+      new CustomEvent('melodic-cover-tap', { detail: { title, artist: track?.artist || '' } })
+    );
+  };
+
   if (failed || !imgSrc) {
     return (
       <div
         className={`${className} ${rounded} bg-gradient-to-br from-zinc-800 via-zinc-900 to-black border border-white/10 flex items-center justify-center shrink-0 overflow-hidden`}
         aria-label={alt}
+        onClick={announce}
       >
         <Disc3 className="w-1/2 h-1/2 text-zinc-500" />
       </div>
@@ -83,6 +92,7 @@ export const CoverArt: React.FC<CoverArtProps> = ({
         }
       }}
       onError={tryNextCandidate}
+      onClick={announce}
       className={`${className} ${rounded} object-cover bg-zinc-900 shrink-0`}
     />
   );

@@ -58,7 +58,7 @@ jobs:
         if: ${{ inputs.preview }}
         run: |
           badging="$("$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging android/app/build/outputs/apk/debug/app-debug.apk)"
-          echo "$badging" | grep -F "package: name='app.melodic.player.preview' versionCode='2' versionName='2.0.2-preview'"
+          echo "$badging" | grep -F "package: name='app.melodic.player.preview' versionCode='4' versionName='2.0.3-preview'"
           echo "$badging" | grep -F "application-label:'Melodic Prueba'"
 
       - name: Upload Melodic Android APK
