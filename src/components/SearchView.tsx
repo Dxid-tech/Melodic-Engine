@@ -5,7 +5,7 @@ import type { CollectionDetailTarget } from './CollectionDetailView';
 import { formatTime } from '../lib/importers';
 import { createCalmTapHandler } from '../lib/touchGuard';
 import { translate } from '../i18n';
-import type { Language, PlatformId, Playlist, SearchChip, Track } from '../types';
+import type { Language, PlatformId, Playlist, RemoteCollection, SearchChip, Track } from '../types';
 
 interface SearchViewProps {
   lang: Language;
@@ -15,6 +15,8 @@ interface SearchViewProps {
   isSearching: boolean;
   tracks: Track[];
   playlists: Playlist[];
+  remoteCollections: RemoteCollection[];
+  onOpenRemoteCollection: (item: RemoteCollection) => void;
   currentTrackId?: string;
   showPlatformTag: boolean;
   accentColor: string;
@@ -35,6 +37,8 @@ export const SearchView: React.FC<SearchViewProps> = ({
   isSearching,
   tracks,
   playlists,
+  remoteCollections,
+  onOpenRemoteCollection,
   currentTrackId,
   showPlatformTag,
   accentColor,
@@ -58,6 +62,37 @@ export const SearchView: React.FC<SearchViewProps> = ({
     const timer = window.setTimeout(() => onQueryChange(inputQuery), 400);
     return () => window.clearTimeout(timer);
   }, [inputQuery, isComposing, onQueryChange, query]);
+
+
+  const remoteSection = (kind: 'playlist' | 'artist') => {
+    const items = (remoteCollections || []).filter((c) => c.kind === kind);
+    if (!items.length) return null;
+    return (
+      <div className="mt-4 divide-y divide-white/[0.05] rounded-2xl bg-[#0e0e10] border border-white/[0.06] overflow-hidden">
+        <p className="px-4 py-2 text-[11px] uppercase tracking-wider text-zinc-500">YouTube Music</p>
+        {items.map((item) => (
+          <div
+            key={`${item.kind}_${item.id}`}
+            {...createCalmTapHandler(() => onOpenRemoteCollection(item))}
+            role="button"
+            tabIndex={0}
+            className="flex items-center gap-3.5 px-4 py-3 cursor-pointer hover:bg-white/[0.04] transition-colors select-none touch-pan-y"
+          >
+            <CoverArt
+              src={item.cover}
+              alt={item.title}
+              className="w-12 h-12"
+              rounded={kind === 'artist' ? 'rounded-full' : 'rounded-lg'}
+            />
+            <div className="min-w-0 flex-1">
+              <p className="text-sm font-semibold text-white truncate">{item.title}</p>
+              <p className="text-xs text-zinc-400 mt-0.5 truncate">{item.subtitle}</p>
+            </div>
+          </div>
+        ))}
+      </div>
+    );
+  };
 
   const chips: Array<{ id: SearchChip; label: string }> = [
     { id: 'all', label: translate(lang, 'all') },
@@ -172,8 +207,13 @@ export const SearchView: React.FC<SearchViewProps> = ({
 
       {activeChip === 'playlists' ? (
         matchedPlaylists.length === 0 ? (
-          <div className="py-12 text-center text-sm text-zinc-500">{translate(lang, 'noResults')}</div>
+          remoteCollections.some((c) => c.kind === 'playlist') ? (
+            remoteSection('playlist')
+          ) : (
+            <div className="py-12 text-center text-sm text-zinc-500">{translate(lang, 'noResults')}</div>
+          )
         ) : (
+          <>
           <div className="divide-y divide-white/[0.05] rounded-2xl bg-[#0e0e10] border border-white/[0.06] overflow-hidden">
             {matchedPlaylists.map((pl) => (
               <div
@@ -193,14 +233,17 @@ export const SearchView: React.FC<SearchViewProps> = ({
               </div>
             ))}
           </div>
+          {remoteSection('playlist')}
+          </>
         )
       ) : activeChip === 'artists' ? (
-        groupedArtists.length === 0 && !isSearching ? (
+        groupedArtists.length === 0 && !isSearching && !remoteCollections.some((c) => c.kind === 'artist') ? (
           <div className="py-16 text-center flex flex-col items-center gap-3 text-zinc-500">
             <User className="w-10 h-10 text-zinc-600" />
             <p className="text-sm">{translate(lang, 'noResults')}</p>
           </div>
         ) : (
+          <>
           <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3">
             {groupedArtists.map((art) => (
               <button
@@ -226,6 +269,8 @@ export const SearchView: React.FC<SearchViewProps> = ({
               </button>
             ))}
           </div>
+          {remoteSection('artist')}
+          </>
         )
       ) : activeChip === 'albums' ? (
         groupedAlbums.length === 0 && !isSearching ? (

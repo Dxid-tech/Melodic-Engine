@@ -86,6 +86,7 @@ import type {
   Track,
   UserProfile,
   GoogleAccount,
+  RemoteCollection,
 } from './types';
 import { HomeView } from './components/HomeView';
 import { SearchView } from './components/SearchView';
@@ -242,7 +243,10 @@ export default function App() {
   const [hiddenTrackIds, setHiddenTrackIds] = useState<Set<string>>(
     () => new Set(readJson<string[]>('melodic_hidden_ids', []))
   );
-  const [unavailableVideoIds, setUnavailableVideoIds] = useState<Set<string>>(() => new Set());
+  const [unavailableVideoIds, setUnavailableVideoIds] = useState<Set<string>>(
+    () => new Set(readJson<string[]>('melodic_unavailable_ids', []))
+  );
+  const [remoteCollections, setRemoteCollections] = useState<RemoteCollection[]>([]);
   const unavailableVideoIdsRef = useRef(unavailableVideoIds);
   const [importedTracks, setImportedTracks] = useState<Track[]>(() =>
     readJson<Track[]>('melodic_imported_tracks', [])
@@ -1596,6 +1600,11 @@ export default function App() {
         unavailable.add(videoId);
         unavailableVideoIdsRef.current = unavailable;
         setUnavailableVideoIds(unavailable);
+        try {
+          localStorage.setItem('melodic_unavailable_ids', JSON.stringify(Array.from(unavailable).slice(-2000)));
+        } catch {
+          // Storage full or unavailable
+        }
         const oldActive = activeListRef.current;
         const oldIndex = currentIndexRef.current;
         const activeResult = removeUnavailableFromQueue(oldActive, videoId, oldIndex);
@@ -1617,8 +1626,8 @@ export default function App() {
           audioEngine.pause();
         }
         showToast(resolveLanguage(lang) === 'es'
-          ? 'Canción no disponible; oculta durante esta sesión'
-          : 'Unavailable track hidden for this session');
+          ? 'Canción no disponible; ocultada'
+          : 'Unavailable track hidden');
         return;
       }
       showToast(
@@ -1732,6 +1741,27 @@ export default function App() {
       controller?.abort();
     };
   }, [searchQuery, platform]);
+
+  // Playlists / artists from YouTube Music for the matching search chips
+  useEffect(() => {
+    const q = String(searchQuery || '').trim();
+    if (!q || (searchChip !== 'playlists' && searchChip !== 'artists')) {
+      setRemoteCollections([]);
+      return;
+    }
+    const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    const timer = window.setTimeout(async () => {
+      const data = await safeApiFetchJson<{ items?: RemoteCollection[] }>(
+        `/api/search-collections?q=${encodeURIComponent(q)}&type=${searchChip}`,
+        { signal: controller?.signal, timeoutMs: 6000 }
+      );
+      setRemoteCollections(Array.isArray(data?.items) ? data!.items! : []);
+    }, 350);
+    return () => {
+      window.clearTimeout(timer);
+      controller?.abort();
+    };
+  }, [searchQuery, searchChip]);
 
   const searchDisplayTracks = useMemo(() => {
     const q = String(searchQuery || '').trim().toLowerCase();
@@ -2267,6 +2297,40 @@ export default function App() {
     setDetailStack([target]);
     requestAnimationFrame(() => mainScrollRef.current?.scrollTo({ top: 0 }));
   }, []);
+
+  const handleOpenRemoteCollection = useCallback(
+    async (item: RemoteCollection) => {
+      const es = resolveLanguage(lang) === 'es';
+      let tracks: Track[] = [];
+      if (item.kind === 'playlist') {
+        const data = await safeApiFetchJson<{ tracks?: Track[] }>(
+          `/api/playlist?listId=${encodeURIComponent(item.id)}`,
+          { timeoutMs: 15000 }
+        );
+        tracks = data?.tracks || [];
+      } else {
+        const data = await safeApiFetchJson<{ tracks?: Track[] }>(
+          `/api/search?q=${encodeURIComponent(item.title)}`,
+          { timeoutMs: 8000 }
+        );
+        tracks = data?.tracks || [];
+      }
+      tracks = tracks.filter((t) => !isTrackHidden(t, hiddenTrackIds) && !isUnavailableTrack(t, unavailableVideoIdsRef.current));
+      if (!tracks.length) {
+        showToast(es ? 'No se pudo cargar esta lista' : 'Could not load this collection');
+        return;
+      }
+      openCollectionDetail({
+        kind: 'artist',
+        title: item.title,
+        subtitle: item.subtitle,
+        cover: item.cover || tracks[0]?.cover,
+        tracks,
+      });
+    },
+    [lang, hiddenTrackIds, showToast, openCollectionDetail]
+  );
+
 
   const pushCollectionDetail = useCallback((target: CollectionDetailTarget) => {
     setDetailStack((prev) => [...prev, target]);
@@ -4481,6 +4545,8 @@ export default function App() {
               isSearching={isSearching}
               tracks={searchDisplayTracks}
               playlists={visiblePlaylists}
+              remoteCollections={remoteCollections}
+              onOpenRemoteCollection={(item) => void handleOpenRemoteCollection(item)}
               currentTrackId={currentTrack?.id}
               showPlatformTag={showPlatformTag}
               accentColor={accentColor}

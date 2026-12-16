@@ -104,6 +104,8 @@ function pickLargestYtThumb(thumbContainer: unknown, youtubeId?: string): string
 
 const YTM_ORIGIN = 'https://music.youtube.com';
 const YTM_SONGS_FILTER = 'EgWKAQIIAWoKEAkQBRAKEAMQBA%3D%3D';
+const YTM_ARTISTS_FILTER = 'EgWKAQIgAWoMEA4QChADEAQQCRAF';
+const YTM_PLAYLIST_FILTERS = ['EgeKAQQoAEABagwQDhAKEAMQBBAJEAU%3D', 'EgeKAQQoADgBagwQDhAKEAMQBBAJEAU%3D'];
 const YTM_HEADERS: Record<string, string> = {
   'User-Agent':
     'Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:128.0) Gecko/20100101 Firefox/128.0',
@@ -151,6 +153,72 @@ async function searchYtMusicServer(query: string): Promise<RemoteTrack[]> {
       return [];
     }
   }
+}
+
+export interface RemoteCollection {
+  kind: 'playlist' | 'artist';
+  id: string;
+  title: string;
+  subtitle: string;
+  cover: string;
+}
+
+function extractCollectionsFromYtJson(data: unknown, kind: 'playlist' | 'artist', maxItems: number): RemoteCollection[] {
+  const out: RemoteCollection[] = [];
+  const seen = new Set<string>();
+  const runsText = (node: unknown): string => {
+    const runs = (node as { runs?: Array<{ text?: string }> } | undefined)?.runs;
+    return Array.isArray(runs) ? runs.map((r) => r.text || '').join('').trim() : '';
+  };
+  const walk = (node: unknown) => {
+    if (!node || typeof node !== 'object' || out.length >= maxItems) return;
+    if (Array.isArray(node)) {
+      for (const item of node) walk(item);
+      return;
+    }
+    const obj = node as Record<string, unknown>;
+    const mr = obj.musicResponsiveListItemRenderer as Record<string, any> | undefined;
+    if (mr && mr.musicItemRendererDisplayPolicy !== 'MUSIC_ITEM_RENDERER_DISPLAY_POLICY_GREY_OUT') {
+      const browseId: string =
+        mr.navigationEndpoint?.browseEndpoint?.browseId ||
+        mr.flexColumns?.[0]?.musicResponsiveListItemFlexColumnRenderer?.text?.runs?.[0]?.navigationEndpoint
+          ?.browseEndpoint?.browseId ||
+        '';
+      const wanted = kind === 'artist' ? /^UC[\w-]+$/.test(browseId) : /^(VL)?(PL|RDCLAK|OLAK|RDAMPL|LM)[\w-]*$/.test(browseId);
+      if (wanted && !seen.has(browseId)) {
+        seen.add(browseId);
+        const cols = Array.isArray(mr.flexColumns) ? mr.flexColumns : [];
+        const title = runsText(cols[0]?.musicResponsiveListItemFlexColumnRenderer?.text);
+        const subtitle = runsText(cols[1]?.musicResponsiveListItemFlexColumnRenderer?.text);
+        const thumbs: Array<{ url?: string }> =
+          mr.thumbnail?.musicThumbnailRenderer?.thumbnail?.thumbnails || [];
+        const cover = String(thumbs[thumbs.length - 1]?.url || '').replace(/=w\d+-h\d+[^&]*$/, '=w544-h544-l90-rj');
+        if (title) {
+          out.push({ kind, id: kind === 'playlist' ? browseId.replace(/^VL/, '') : browseId, title, subtitle, cover });
+        }
+      }
+    }
+    for (const k of Object.keys(obj)) {
+      if (k !== 'musicResponsiveListItemRenderer') walk(obj[k]);
+    }
+  };
+  walk(data);
+  return out;
+}
+
+async function searchYtMusicCollectionsServer(query: string, kind: 'playlist' | 'artist'): Promise<RemoteCollection[]> {
+  const filters = kind === 'artist' ? [YTM_ARTISTS_FILTER] : YTM_PLAYLIST_FILTERS;
+  const results = await Promise.all(
+    filters.map(async (params) => {
+      try {
+        return extractCollectionsFromYtJson(await ytmPost('search', { query, params }), kind, 20);
+      } catch {
+        return [] as RemoteCollection[];
+      }
+    })
+  );
+  const seen = new Set<string>();
+  return results.flat().filter((c) => !seen.has(c.id) && seen.add(c.id)).slice(0, 24);
 }
 
 const BROWSER_HEADERS = {
@@ -225,7 +293,8 @@ function extractTracksFromYtJson(
 
     const vr = (obj.playlistPanelVideoRenderer || obj.playlistVideoRenderer) as Record<string, unknown> | undefined;
 
-    if (vr && typeof vr.videoId === 'string' && /^[\w-]{11}$/.test(vr.videoId) && !seen.has(vr.videoId)) {
+    const vrUnplayable = Boolean(vr && (vr.unplayableText || vr.isPlayable === false));
+    if (vr && !vrUnplayable && typeof vr.videoId === 'string' && /^[\w-]{11}$/.test(vr.videoId) && !seen.has(vr.videoId)) {
       seen.add(vr.videoId);
       const title = readRuns(vr.title) || `Track ${vr.videoId}`;
       const artist =
@@ -250,7 +319,7 @@ function extractTracksFromYtJson(
     }
 
     const mr = obj.musicResponsiveListItemRenderer as Record<string, unknown> | undefined;
-    if (mr) {
+    if (mr && mr.musicItemRendererDisplayPolicy !== 'MUSIC_ITEM_RENDERER_DISPLAY_POLICY_GREY_OUT') {
       const overlayVid = (
         mr.overlay as {
           musicItemThumbnailOverlayRenderer?: {
@@ -579,6 +648,16 @@ async function startServer() {
     }
     const tracks = await searchYtMusicServer(q);
     res.json({ tracks });
+  });
+
+  app.get('/api/search-collections', async (req, res) => {
+    const q = String(req.query.q || '').trim();
+    const kind = req.query.type === 'artists' ? 'artist' : 'playlist';
+    if (!q) {
+      res.json({ items: [] });
+      return;
+    }
+    res.json({ items: await searchYtMusicCollectionsServer(q, kind) });
   });
 
   const artworkCache = new Map<

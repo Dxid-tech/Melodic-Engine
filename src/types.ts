@@ -170,3 +170,11 @@ export type SettingsSubpageKey =
   | 'network_folders'
   | 'other_library'
   | 'app_info';
+
+export interface RemoteCollection {
+  kind: 'playlist' | 'artist';
+  id: string;
+  title: string;
+  subtitle: string;
+  cover: string;
+}

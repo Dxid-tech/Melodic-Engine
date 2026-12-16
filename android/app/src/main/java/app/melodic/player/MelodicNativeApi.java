@@ -31,6 +31,7 @@ public final class MelodicNativeApi {
 
     private static final String YTM_ORIGIN = "https://music.youtube.com";
     private static final String YTM_SONGS_FILTER = "EgWKAQIIAWoKEAkQBRAKEAMQBA%3D%3D";
+    private static final String YTM_ARTISTS_FILTER = "EgWKAQIgAWoMEA4QChADEAQQCRAF";
     private static final String YTM_UA =
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:128.0) Gecko/20100101 Firefox/128.0";
 
@@ -72,6 +73,13 @@ public final class MelodicNativeApi {
                 JSONArray tracks = searchYtMusic(q);
                 JSONObject out = new JSONObject();
                 out.put("tracks", tracks);
+                return new ApiResult(200, out.toString());
+            }
+            if ("/api/search-collections".equals(path)) {
+                String q = trimOrEmpty(params.get("q"));
+                boolean artists = "artists".equals(params.get("type"));
+                JSONObject out = new JSONObject();
+                out.put("items", q.isEmpty() ? new JSONArray() : searchYtMusicCollections(q, artists));
                 return new ApiResult(200, out.toString());
             }
             if ("/api/yt-audio".equals(path)) {
@@ -311,6 +319,85 @@ public final class MelodicNativeApi {
             } catch (Exception ignored) {}
         }
         return list;
+    }
+
+    private static String browseIdOf(JSONObject mr) {
+        JSONObject nav = mr.optJSONObject("navigationEndpoint");
+        JSONObject be = nav != null ? nav.optJSONObject("browseEndpoint") : null;
+        if (be != null && !be.optString("browseId", "").isEmpty()) return be.optString("browseId");
+        return "";
+    }
+
+    private static void extractCollectionsRecursive(Object node, boolean artists, Set<String> seen, JSONArray out) throws Exception {
+        if (node == null || out.length() >= 24) return;
+        if (node instanceof JSONArray) {
+            JSONArray arr = (JSONArray) node;
+            for (int i = 0; i < arr.length(); i++) extractCollectionsRecursive(arr.opt(i), artists, seen, out);
+            return;
+        }
+        if (!(node instanceof JSONObject)) return;
+        JSONObject obj = (JSONObject) node;
+        JSONObject mr = obj.optJSONObject("musicResponsiveListItemRenderer");
+        if (mr != null && !"MUSIC_ITEM_RENDERER_DISPLAY_POLICY_GREY_OUT".equals(mr.optString("musicItemRendererDisplayPolicy", ""))) {
+            String browseId = browseIdOf(mr);
+            boolean ok = artists
+                ? browseId.matches("^UC[\\w-]+$")
+                : browseId.matches("^(VL)?(PL|RDCLAK|OLAK|RDAMPL|LM)[\\w-]*$");
+            if (ok && !seen.contains(browseId)) {
+                seen.add(browseId);
+                JSONArray cols = mr.optJSONArray("flexColumns");
+                String title = "";
+                String subtitle = "";
+                if (cols != null && cols.length() > 0 && cols.optJSONObject(0) != null) {
+                    JSONObject c0 = cols.optJSONObject(0).optJSONObject("musicResponsiveListItemFlexColumnRenderer");
+                    if (c0 != null) title = readRuns(c0.opt("text"));
+                }
+                if (cols != null && cols.length() > 1 && cols.optJSONObject(1) != null) {
+                    JSONObject c1 = cols.optJSONObject(1).optJSONObject("musicResponsiveListItemFlexColumnRenderer");
+                    if (c1 != null) subtitle = readRuns(c1.opt("text"));
+                }
+                String cover = "";
+                try {
+                    JSONArray thumbs = mr.getJSONObject("thumbnail").getJSONObject("musicThumbnailRenderer")
+                        .getJSONObject("thumbnail").getJSONArray("thumbnails");
+                    cover = thumbs.getJSONObject(thumbs.length() - 1).optString("url", "")
+                        .replaceAll("=w\\d+-h\\d+[^&]*$", "=w544-h544-l90-rj");
+                } catch (Exception ignored) {}
+                if (!title.isEmpty()) {
+                    JSONObject item = new JSONObject();
+                    item.put("kind", artists ? "artist" : "playlist");
+                    item.put("id", artists ? browseId : browseId.replaceFirst("^VL", ""));
+                    item.put("title", title);
+                    item.put("subtitle", subtitle);
+                    item.put("cover", cover);
+                    out.put(item);
+                }
+            }
+        }
+        Iterator<String> it = obj.keys();
+        while (it.hasNext()) {
+            String key = it.next();
+            if ("musicResponsiveListItemRenderer".equals(key)) continue;
+            extractCollectionsRecursive(obj.opt(key), artists, seen, out);
+        }
+    }
+
+    private static JSONArray searchYtMusicCollections(String query, boolean artists) {
+        JSONArray out = new JSONArray();
+        Set<String> seen = new HashSet<>();
+        String[] filters = artists
+            ? new String[] { YTM_ARTISTS_FILTER }
+            : new String[] { "EgeKAQQoAEABagwQDhAKEAMQBBAJEAU%3D", "EgeKAQQoADgBagwQDhAKEAMQBBAJEAU%3D" };
+        for (String params : filters) {
+            try {
+                JSONObject body = new JSONObject();
+                body.put("query", query);
+                body.put("params", params);
+                JSONObject data = ytmPost("search", body, 4500);
+                if (data != null) extractCollectionsRecursive(data, artists, seen, out);
+            } catch (Exception ignored) {}
+        }
+        return out;
     }
 
     private static JSONArray fetchSongRadio(
@@ -626,7 +713,8 @@ public final class MelodicNativeApi {
             JSONObject vr = obj.optJSONObject(k);
             if (vr != null) {
                 String vid = vr.optString("videoId", "");
-                if (vid.matches("^[\\w-]{11}$") && !seen.contains(vid)) {
+                boolean unplayable = vr.has("unplayableText") || (vr.has("isPlayable") && !vr.optBoolean("isPlayable", true));
+                if (!unplayable && vid.matches("^[\\w-]{11}$") && !seen.contains(vid)) {
                     seen.add(vid);
                     String title = readRuns(vr.opt("title"));
                     if (title.isEmpty()) title = "Track " + vid;
@@ -652,7 +740,7 @@ public final class MelodicNativeApi {
         }
 
         JSONObject mr = obj.optJSONObject("musicResponsiveListItemRenderer");
-        if (mr != null) {
+        if (mr != null && !"MUSIC_ITEM_RENDERER_DISPLAY_POLICY_GREY_OUT".equals(mr.optString("musicItemRendererDisplayPolicy", ""))) {
             JSONObject pid = mr.optJSONObject("playlistItemData");
             String vid = pid != null ? pid.optString("videoId", "") : "";
             if (vid.isEmpty()) {
