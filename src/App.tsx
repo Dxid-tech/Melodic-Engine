@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { AlertTriangle, FolderSync, Loader2, Plus, SlidersHorizontal } from 'lucide-react';
+import { AlertTriangle, FolderSync, Loader2, Pause, Play, Plus, SkipForward, SlidersHorizontal } from 'lucide-react';
+import { CoverArt } from './components/CoverArt';
 import { PLATFORM_CATALOGS } from './data/catalog';
 import { audioEngine } from './lib/audioEngine';
 import { diversifyRadioTracks, hasCompatibleRadioGenre } from './lib/radio';
@@ -4365,7 +4366,7 @@ export default function App() {
         />
         <main
           ref={mainScrollRef}
-          className="flex-1 overflow-y-auto overflow-x-hidden px-4 sm:px-8 pt-safe-top pb-24 max-w-7xl w-full mx-auto"
+          className={`flex-1 overflow-y-auto overflow-x-hidden px-4 sm:px-8 pt-safe-top ${currentTrack ? 'pb-40' : 'pb-24'} max-w-7xl w-full mx-auto`}
         >
           {detailStack.length > 0 ? (
             <CollectionDetailView
@@ -4829,14 +4830,36 @@ export default function App() {
           }}
         >
           {currentTrack && (
-            <button
-              type="button"
+            <div
+              role="button"
+              tabIndex={0}
               onClick={() => setFullPlayerOpen(true)}
-              className="pointer-events-auto self-center w-20 h-6 flex items-center justify-center touch-none"
+              onKeyDown={(e) => { if (e.key === 'Enter') setFullPlayerOpen(true); }}
+              className="pointer-events-auto mx-2 mb-1.5 flex items-center gap-3 rounded-2xl bg-zinc-900/90 backdrop-blur-xl border border-white/10 px-2.5 py-2 shadow-xl cursor-pointer active:bg-zinc-800/90"
               aria-label={resolveLanguage(lang) === 'es' ? 'Abrir reproductor' : 'Open player'}
             >
-              <span className="w-10 h-1 rounded-full bg-white/60" aria-hidden="true" />
-            </button>
+              <CoverArt track={currentTrack} className="w-11 h-11 shrink-0" rounded="rounded-lg" />
+              <div className="min-w-0 flex-1">
+                <p className="text-sm font-semibold text-white truncate">{currentTrack.title}</p>
+                <p className="text-xs text-zinc-400 truncate">{currentTrack.artist}</p>
+              </div>
+              <button
+                type="button"
+                onClick={(e) => { e.stopPropagation(); handleTogglePlay(); }}
+                className="w-10 h-10 rounded-full bg-white text-black flex items-center justify-center shrink-0"
+                aria-label={isPlaying ? 'Pause' : 'Play'}
+              >
+                {isPlaying ? <Pause className="w-5 h-5 fill-black" /> : <Play className="w-5 h-5 fill-black ml-0.5" />}
+              </button>
+              <button
+                type="button"
+                onClick={(e) => { e.stopPropagation(); playNextTrack(false); }}
+                className="w-9 h-9 rounded-full text-white flex items-center justify-center shrink-0"
+                aria-label="Next"
+              >
+                <SkipForward className="w-5 h-5 fill-white" />
+              </button>
+            </div>
           )}
 
           {/* Mobile Translucent Bottom Nav Bar (transparent glass, no active bubble) */}
@@ -4874,7 +4897,7 @@ export default function App() {
       {/* Full Screen Vertical Audio Canvas Player */}
       <FullPlayerDrawer
         open={fullPlayerOpen}
-        partial={activeTab === 'home' && detailStack.length === 0}
+        partial={false}
         lang={lang}
         track={currentTrack}
         isPlaying={isPlaying}
