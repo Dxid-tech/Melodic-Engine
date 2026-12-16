@@ -3647,19 +3647,19 @@ export default function App() {
         if (folderCounts.size > 0) {
           setRegisteredFolders((prev) => {
             const nonAndroid = prev.filter((f) => !f.id.startsWith('msfld_'));
-            const androidFolders: RegisteredFolder[] = [];
-            folderCounts.forEach((count, name) => {
-              androidFolders.push({
-                id: `msfld_${hashStableId(name.toLowerCase())}`,
-                name,
-                source: `/${name}`,
+            // Single grouped entry (like a picked folder on web); subfolders are browsed in the tree
+            const androidFolders: RegisteredFolder[] = [
+              {
+                id: 'msfld_all',
+                name: es ? 'Música del dispositivo' : 'Device music',
+                source: es ? 'Almacenamiento interno' : 'Internal storage',
                 addedAt: Date.now(),
                 lastScannedAt: Date.now(),
-                trackCount: count,
+                trackCount: scanned.length,
                 mode: 'handle',
                 needsPermission: false,
-              });
-            });
+              },
+            ];
             const next = [...androidFolders, ...nonAndroid];
             try {
               localStorage.setItem('melodic_registered_folders', JSON.stringify(next));

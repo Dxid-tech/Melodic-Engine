@@ -616,8 +616,10 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
           ) : (
             <div className="space-y-2.5">
               {registeredFolders.map((rf) => {
-                const matchedTracks = allTracks.filter(
-                  (t) =>
+                const matchedTracks = allTracks.filter((t) =>
+                  rf.id === 'msfld_all'
+                    ? String(t.storageUri || '').startsWith('mediastore://')
+                    :
                     (t.folder || t.album || '').toLowerCase() === rf.name.toLowerCase() ||
                     (t.relativePath || '').toLowerCase().startsWith(`${rf.name.toLowerCase()}/`)
                 );
