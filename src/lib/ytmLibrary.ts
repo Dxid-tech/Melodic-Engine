@@ -20,11 +20,14 @@ export const saveYtmCookie = (cookie: string) => {
 };
 
 async function call<T>(cookie: string, type: 'playlists' | 'artists' | 'songs'): Promise<T> {
-  const res = await fetch('/api/ytm-library', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ cookie, type }),
-  });
+  const res = await Promise.race([
+    fetch('/api/ytm-library', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ cookie, type }),
+    }),
+    new Promise<never>((_, reject) => window.setTimeout(() => reject(new Error('timeout')), 45000)),
+  ]);
   const data = (await res.json().catch(() => ({}))) as T & { error?: string };
   if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
   return data;
@@ -62,3 +65,5 @@ export async function fetchYtmLibrary(rawCookie: string): Promise<YtmLibrarySnap
   ]);
   return { playlists, artists, songs, errors };
 }
+
+export const YTM_STATUS_KEY = 'melodic_ytm_status';

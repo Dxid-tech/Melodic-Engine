@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   Activity,
   AudioLines,
@@ -51,7 +51,7 @@ import {
   Music2,
 } from 'lucide-react';
 import { resolveLanguage, translate } from '../i18n';
-import { fetchYtmLibrary, normalizeCookie, loadYtmCookie, saveYtmCookie } from '../lib/ytmLibrary';
+import { YTM_STATUS_KEY, normalizeCookie, loadYtmCookie, saveYtmCookie } from '../lib/ytmLibrary';
 import {
   flushLastFmQueue,
   lastFmLogin,
@@ -218,7 +218,15 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [subpage, setSubpage] = useState<SettingsSubpageKey | null>(null);
   const [ytmCookie, setYtmCookie] = useState(() => loadYtmCookie());
   const [ytmBusy, setYtmBusy] = useState(false);
-  const [ytmStatus, setYtmStatus] = useState('');
+  const [ytmStatus, setYtmStatus] = useState(() => localStorage.getItem(YTM_STATUS_KEY) || '');
+  useEffect(() => {
+    const onStatus = (e: Event) => {
+      setYtmStatus((e as CustomEvent<string>).detail);
+      setYtmBusy(false);
+    };
+    window.addEventListener('melodic-ytm-status', onStatus);
+    return () => window.removeEventListener('melodic-ytm-status', onStatus);
+  }, []);
   const [lfm, setLfm] = useState(() => loadLastFmConfig());
   const [lfmUser, setLfmUser] = useState('');
   const [lfmPass, setLfmPass] = useState('');
@@ -510,25 +518,12 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             <button
               type="button"
               disabled={ytmBusy || !ytmCookie.trim()}
-              onClick={async () => {
+              onClick={() => {
+                const cookie = normalizeCookie(ytmCookie);
+                saveYtmCookie(cookie);
                 setYtmBusy(true);
-                setYtmStatus('');
-                try {
-                  const cookie = normalizeCookie(ytmCookie);
-                  saveYtmCookie(cookie);
-                  const lib = await fetchYtmLibrary(cookie);
-                  window.dispatchEvent(new CustomEvent('melodic-ytm-sync', { detail: lib }));
-                  const summary = es
-                    ? `${lib.artists.length} artistas, ${lib.playlists.length} playlists, ${lib.songs.length} me gusta`
-                    : `${lib.artists.length} artists, ${lib.playlists.length} playlists, ${lib.songs.length} liked songs`;
-                  setYtmStatus(
-                    lib.errors.length ? `${summary} · ${lib.errors.join(' | ')}` : `${es ? 'Sincronizado' : 'Synced'}: ${summary}`
-                  );
-                } catch (err) {
-                  setYtmStatus(err instanceof Error ? err.message : 'Error');
-                } finally {
-                  setYtmBusy(false);
-                }
+                setYtmStatus(es ? 'Sincronizando… puedes salir de esta pantalla' : 'Syncing… you can leave this screen');
+                window.dispatchEvent(new CustomEvent('melodic-ytm-sync-request'));
               }}
               className="w-full h-11 rounded-xl font-semibold text-sm text-zinc-950 disabled:opacity-40"
               style={{ backgroundColor: accentColor }}

@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom';
 import { AlertTriangle, FolderSync, Loader2, Pause, Play, Plus, SkipForward, SlidersHorizontal } from 'lucide-react';
 import { CoverArt } from './components/CoverArt';
+import { YTM_STATUS_KEY, fetchYtmLibrary, loadYtmCookie } from './lib/ytmLibrary';
 import { flushLastFmQueue, lastFmNowPlaying, lastFmScrobble } from './lib/lastfm';
 import { PLATFORM_CATALOGS } from './data/catalog';
 import { audioEngine } from './lib/audioEngine';
@@ -536,10 +537,26 @@ export default function App() {
     return () => window.removeEventListener('melodic-cover-tap', onCoverTap);
   }, [showToast]);
 
-  // YouTube Music library sync (from Settings): subscriptions + liked songs playlist
+  // YouTube Music library sync (requested from Settings): subscriptions + liked songs playlist
   useEffect(() => {
-    const onSync = (e: Event) => {
-      const lib = (e as CustomEvent<{ playlists: RemoteCollection[]; artists: RemoteCollection[]; songs: Track[] }>).detail;
+    const report = (msg: string) => {
+      try {
+        localStorage.setItem(YTM_STATUS_KEY, msg);
+      } catch {
+        // Ignore storage errors
+      }
+      window.dispatchEvent(new CustomEvent('melodic-ytm-status', { detail: msg }));
+      showToast(msg);
+    };
+    const onRequest = async () => {
+      const es = resolveLanguage(lang) === 'es';
+      const cookie = loadYtmCookie();
+      if (!cookie) {
+        report(es ? 'Falta la cookie de YouTube Music' : 'YouTube Music cookie missing');
+        return;
+      }
+      showToast(es ? 'Sincronizando YouTube Music…' : 'Syncing YouTube Music…');
+      const lib = await fetchYtmLibrary(cookie);
       setSubscriptions((prev) => {
         const known = new Set(prev.map((c) => c.id));
         const next = [...prev, ...[...lib.artists, ...lib.playlists].filter((c) => !known.has(c.id))];
@@ -556,20 +573,23 @@ export default function App() {
           const existing = prev.find((p) => p.name === name);
           const next = existing
             ? prev.map((p) => (p === existing ? { ...p, tracks: lib.songs } : p))
-            : [
-                { id: `pl_ytm_liked`, name, desc: '', tracks: lib.songs, created: Date.now() },
-                ...prev,
-              ];
+            : [{ id: 'pl_ytm_liked', name, desc: '', tracks: lib.songs, created: Date.now() }, ...prev];
           void savePlaylistsToDb(next);
           return next;
         });
       }
-      showToast(
-        resolveLanguage(lang) === 'es' ? 'Biblioteca de YouTube Music sincronizada' : 'YouTube Music library synced'
+      const summary = es
+        ? `${lib.artists.length} artistas, ${lib.playlists.length} playlists, ${lib.songs.length} me gusta`
+        : `${lib.artists.length} artists, ${lib.playlists.length} playlists, ${lib.songs.length} liked songs`;
+      report(
+        lib.errors.length
+          ? `${summary} · ${lib.errors.join(' | ')}`
+          : `${es ? 'Sincronizado' : 'Synced'}: ${summary}`
       );
     };
-    window.addEventListener('melodic-ytm-sync', onSync);
-    return () => window.removeEventListener('melodic-ytm-sync', onSync);
+    const handler = () => void onRequest();
+    window.addEventListener('melodic-ytm-sync-request', handler);
+    return () => window.removeEventListener('melodic-ytm-sync-request', handler);
   }, [lang, showToast]);
 
   const renamePlaylist = useCallback((plId: string, name: string) => {
