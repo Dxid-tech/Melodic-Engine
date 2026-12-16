@@ -358,7 +358,7 @@ class MelodicAudioEngine {
       }
     }
 
-    if (this.mediaSessionEnabled && (forceNative || now - this.lastNativeSyncAt >= 4000)) {
+    if ((this.mediaSessionEnabled || isAndroidApkRuntime()) && (forceNative || now - this.lastNativeSyncAt >= 4000)) {
       this.lastNativeSyncAt = now;
       syncNativeBackgroundPlayback({
         title: this.currentMeta.title || 'Melodic',
@@ -1054,7 +1054,8 @@ class MelodicAudioEngine {
     this.audio.pause();
     this.plainAudio.removeAttribute('crossorigin');
     const normGain = localStorage.getItem('melodic_norm') === '1' ? 0.78 : 1.0;
-    this.plainAudio.volume = this.volume * normGain;
+    const duckGain = this.focusDucked ? 0.35 : 1.0;
+    this.plainAudio.volume = this.volume * normGain * duckGain;
     this.plainAudio.src = src;
     this.plainAudio.load();
     if (seekTime > 0) {
@@ -1162,7 +1163,7 @@ class MelodicAudioEngine {
     const normGain = localStorage.getItem('melodic_norm') === '1' ? 0.78 : 1.0;
     const duckGain = this.focusDucked ? 0.35 : 1.0;
 
-    if (this.preferredDriver === 'html5' && isLocalOrSameOrigin) {
+    if (this.preferredDriver === 'html5') {
       this.playOnPlainAudio(src);
       return;
     }

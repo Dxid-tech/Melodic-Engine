@@ -78,7 +78,6 @@ import type {
   ImportedArtist,
   Language,
   LibrarySubtab,
-  MiniPlayerStyle,
   NavTab,
   PlatformId,
   PlayerBackground,
@@ -100,7 +99,6 @@ import { LibraryView } from './components/LibraryView';
 import { CollectionDetailTarget, CollectionDetailView } from './components/CollectionDetailView';
 import { StreamingView } from './components/StreamingView';
 import { SettingsView } from './components/SettingsView';
-import { MiniPlayer } from './components/MiniPlayer';
 import { FullPlayerDrawer } from './components/FullPlayerDrawer';
 import { ActiveSheet, SheetsAndModals } from './components/SheetsAndModals';
 import { VisualizerCanvas } from './components/VisualizerCanvas';
@@ -268,6 +266,7 @@ export default function App() {
   );
   const [audioSettings, setAudioSettings] = useState<AudioEngineSettings>(() => ({
     ...DEFAULT_AUDIO_SETTINGS,
+    audioDriver: isAndroidApkRuntime() ? 'html5' : DEFAULT_AUDIO_SETTINGS.audioDriver,
     ...readJson<Partial<AudioEngineSettings>>('melodic_audio_settings', {}),
   }));
   const [displaySettings, setDisplaySettings] = useState<DisplaySettings>(() => ({
@@ -312,9 +311,6 @@ export default function App() {
     const saved = localStorage.getItem('melodic_home_hero') || '';
     return saved.startsWith('customvisual://') ? '' : saved;
   });
-  const [miniStyle, setMiniStyle] = useState<MiniPlayerStyle>(
-    () => (localStorage.getItem('melodic_mini_style') as MiniPlayerStyle) || 'pill'
-  );
   const [playerLayout, setPlayerLayout] = useState<PlayerLayout>(
     () => (localStorage.getItem('melodic_player_layout') as PlayerLayout) || 'standard'
   );
@@ -4045,7 +4041,6 @@ export default function App() {
       settings: {
         lang,
         accentColor,
-        miniStyle,
         playerLayout,
         playerBg,
         visualizerEnabled,
@@ -4246,8 +4241,6 @@ export default function App() {
         setResolvedHomeHero('');
         localStorage.removeItem('melodic_home_hero');
         void clearCustomVisualBlob('home_hero');
-        setMiniStyle('pill');
-        localStorage.setItem('melodic_mini_style', 'pill');
         setPlayerBg('tint');
         localStorage.setItem('melodic_player_bg', 'tint');
         setVisualizerEnabled(true);
@@ -4629,9 +4622,7 @@ export default function App() {
       <div className="relative z-10 flex-1 flex flex-col min-w-0 overflow-hidden">
         <main
           ref={mainScrollRef}
-          className={`flex-1 overflow-y-auto overflow-x-hidden px-4 sm:px-8 pt-safe-top ${
-            forcePhone ? 'pb-40' : 'pb-40 lg:pb-24'
-          } max-w-7xl w-full mx-auto`}
+          className="flex-1 overflow-y-auto overflow-x-hidden px-4 sm:px-8 pt-safe-top pb-24 max-w-7xl w-full mx-auto"
         >
           {detailStack.length > 0 ? (
             <CollectionDetailView
@@ -4867,7 +4858,6 @@ export default function App() {
               accentColor={accentColor}
               customBg={resolvedCustomBg}
               homeHeroImage={resolvedHomeHero}
-              miniStyle={miniStyle}
               playerLayout={playerLayout}
               playerBg={playerBg}
               visualizerEnabled={visualizerEnabled}
@@ -4942,10 +4932,6 @@ export default function App() {
                   localStorage.setItem('melodic_taste_genres', JSON.stringify(next));
                   return next;
                 });
-              }}
-              onSetMiniStyle={(s) => {
-                setMiniStyle(s);
-                localStorage.setItem('melodic_mini_style', s);
               }}
               onSetPlayerLayout={(l) => {
                 setPlayerLayout(l);
@@ -5078,28 +5064,12 @@ export default function App() {
           )}
         </main>
 
-        {/* Translucent Overlaid MiniPlayer + Docked Glass Bottom Bar (Stack Positioned bottom:0) */}
+        {/* Docked Glass Bottom Bar */}
         <div
           className={`fixed ${
             forcePhone ? '' : 'lg:absolute'
-          } bottom-0 left-0 right-0 z-30 flex flex-col gap-2 pt-2 pointer-events-none`}
+          } bottom-0 left-0 right-0 z-30 pointer-events-none`}
         >
-          <div className={`pointer-events-auto ${forcePhone ? '' : 'lg:pb-4'}`}>
-            <MiniPlayer
-              track={currentTrack}
-              isPlaying={isPlaying}
-              isLiked={!!(currentTrack && likedTrackIds.has(currentTrack.id))}
-              currentTime={currentTime}
-              duration={duration}
-              styleMode={miniStyle}
-              accentColor={accentColor}
-              onExpand={() => setFullPlayerOpen(true)}
-              onTogglePlay={handleTogglePlay}
-              onNext={() => playNextTrack(false)}
-              onToggleLike={() => currentTrack && toggleLike(currentTrack)}
-            />
-          </div>
-
           {/* Mobile Translucent Bottom Nav Bar (transparent glass, no active bubble) */}
           <nav
             className={`${

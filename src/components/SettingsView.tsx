@@ -30,7 +30,6 @@ import {
   Info,
   Layers,
   Palette,
-  PlaySquare,
   Radio,
   RefreshCw,
   RotateCcw,
@@ -61,7 +60,6 @@ import type {
   AudioEngineSettings,
   DisplaySettings,
   Language,
-  MiniPlayerStyle,
   PlatformId,
   PlayerBackground,
   PlayerLayout,
@@ -91,7 +89,6 @@ interface SettingsViewProps {
   accentColor: string;
   customBg: string;
   homeHeroImage: string;
-  miniStyle: MiniPlayerStyle;
   playerLayout: PlayerLayout;
   playerBg: PlayerBackground;
   visualizerEnabled: boolean;
@@ -112,7 +109,6 @@ interface SettingsViewProps {
   onTogglePref: (key: string) => void;
   onUpdateProfile: (p: UserProfile) => void;
   onToggleTasteGenre: (g: string) => void;
-  onSetMiniStyle: (s: MiniPlayerStyle) => void;
   onSetPlayerLayout: (l: PlayerLayout) => void;
   onSetPlayerBg: (bg: PlayerBackground) => void;
   onSetVisualizer: (v: boolean) => void;
@@ -160,7 +156,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   accentColor,
   customBg,
   homeHeroImage,
-  miniStyle,
   playerLayout,
   playerBg,
   visualizerEnabled,
@@ -181,7 +176,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   onTogglePref,
   onUpdateProfile,
   onToggleTasteGenre,
-  onSetMiniStyle,
   onSetPlayerLayout,
   onSetPlayerBg,
   onSetVisualizer,
@@ -344,7 +338,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       proxy: translate(lang, 'proxy'),
       view: translate(lang, 'view'),
       player: translate(lang, 'playerSettings'),
-      miniplayer: translate(lang, 'miniplayer'),
       customization: translate(lang, 'customization'),
       import_menu: translate(lang, 'import'),
       network_folders: es ? 'Carpetas indexadas de red' : 'Network indexing folders',
@@ -681,22 +674,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 onClick={() => onSetShowPlatformTag(!showPlatformTag)}
               />
             </div>
-          </div>
-        )}
-
-        {subpage === 'miniplayer' && (
-          <div className="divide-y divide-white/5 rounded-2xl bg-zinc-900/70 border border-white/10 overflow-hidden">
-            {(['pill', 'standard', 'minimal', 'deck'] as const).map((s) => (
-              <button
-                key={s}
-                type="button"
-                onClick={() => onSetMiniStyle(s)}
-                className="w-full flex items-center justify-between px-4 py-3.5 hover:bg-white/[0.04]"
-              >
-                <span className="text-sm font-semibold text-white capitalize">{s}</span>
-                {miniStyle === s && <span style={{ color: accentColor }}>✓</span>}
-              </button>
-            ))}
           </div>
         )}
 
@@ -1826,7 +1803,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           />
           <Row icon={Eye} label={translate(lang, 'view')} onClick={() => openSub('view')} />
           <Row icon={Disc} label={translate(lang, 'playerSettings')} detail={playerLayout} onClick={() => openSub('player')} />
-          <Row icon={PlaySquare} label={translate(lang, 'miniplayer')} detail={miniStyle} onClick={() => openSub('miniplayer')} />
           <Row icon={Sparkles} label={translate(lang, 'yourServices')} onClick={onOpenServices} />
         </div>
       </div>
