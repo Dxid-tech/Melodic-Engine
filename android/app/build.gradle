@@ -18,6 +18,15 @@ android {
             ignoreAssetsPattern '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
         }
     }
+    signingConfigs {
+        debug {
+            // Fixed key so every CI build can be installed over the previous one
+            storeFile file('melodic-debug.keystore')
+            storePassword 'android'
+            keyAlias 'melodicdebug'
+            keyPassword 'android'
+        }
+    }
     buildTypes {
         debug {
             if (project.findProperty("melodicPreview") == "true") {
