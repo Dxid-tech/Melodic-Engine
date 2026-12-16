@@ -536,6 +536,42 @@ export default function App() {
     return () => window.removeEventListener('melodic-cover-tap', onCoverTap);
   }, [showToast]);
 
+  // YouTube Music library sync (from Settings): subscriptions + liked songs playlist
+  useEffect(() => {
+    const onSync = (e: Event) => {
+      const lib = (e as CustomEvent<{ playlists: RemoteCollection[]; artists: RemoteCollection[]; songs: Track[] }>).detail;
+      setSubscriptions((prev) => {
+        const known = new Set(prev.map((c) => c.id));
+        const next = [...prev, ...[...lib.artists, ...lib.playlists].filter((c) => !known.has(c.id))];
+        try {
+          localStorage.setItem('melodic_subscriptions', JSON.stringify(next));
+        } catch {
+          // Storage full or unavailable
+        }
+        return next;
+      });
+      if (lib.songs.length) {
+        setPlaylists((prev) => {
+          const name = 'YouTube Music · Me gusta';
+          const existing = prev.find((p) => p.name === name);
+          const next = existing
+            ? prev.map((p) => (p === existing ? { ...p, tracks: lib.songs } : p))
+            : [
+                { id: `pl_ytm_liked`, name, desc: '', tracks: lib.songs, created: Date.now() },
+                ...prev,
+              ];
+          void savePlaylistsToDb(next);
+          return next;
+        });
+      }
+      showToast(
+        resolveLanguage(lang) === 'es' ? 'Biblioteca de YouTube Music sincronizada' : 'YouTube Music library synced'
+      );
+    };
+    window.addEventListener('melodic-ytm-sync', onSync);
+    return () => window.removeEventListener('melodic-ytm-sync', onSync);
+  }, [lang, showToast]);
+
   const renamePlaylist = useCallback((plId: string, name: string) => {
     const trimmed = name.trim();
     if (!trimmed) return;

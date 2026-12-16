@@ -51,6 +51,7 @@ import {
   Music2,
 } from 'lucide-react';
 import { resolveLanguage, translate } from '../i18n';
+import { fetchYtmLibrary, loadYtmCookie, saveYtmCookie } from '../lib/ytmLibrary';
 import {
   flushLastFmQueue,
   lastFmLogin,
@@ -215,6 +216,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   onToast,
 }) => {
   const [subpage, setSubpage] = useState<SettingsSubpageKey | null>(null);
+  const [ytmCookie, setYtmCookie] = useState(() => loadYtmCookie());
+  const [ytmBusy, setYtmBusy] = useState(false);
+  const [ytmStatus, setYtmStatus] = useState('');
   const [lfm, setLfm] = useState(() => loadLastFmConfig());
   const [lfmUser, setLfmUser] = useState('');
   const [lfmPass, setLfmPass] = useState('');
@@ -348,6 +352,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       network_folders: es ? 'Carpetas indexadas de red' : 'Network indexing folders',
       other_library: es ? 'Otros ajustes de biblioteca' : 'Other library settings',
       lastfm: 'Last.fm',
+      ytmusic: 'YouTube Music',
       app_info: es ? 'Información de la app' : 'App Info',
     };
 
@@ -484,6 +489,64 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             >
               {translate(lang, 'yourServices')}
             </button>
+          </div>
+        )}
+
+        {subpage === 'ytmusic' && (
+          <div className="rounded-2xl bg-zinc-900/70 border border-white/10 p-4 space-y-3">
+            <p className="text-xs text-zinc-400">
+              {es
+                ? 'Abre music.youtube.com con tu sesión, copia el valor de la cabecera "Cookie" de cualquier petición (herramientas de desarrollo → Red) y pégalo aquí. Debe incluir SAPISID. Solo se guarda en este dispositivo.'
+                : 'Open music.youtube.com signed in, copy the "Cookie" request header value (dev tools → Network) and paste it here. It must include SAPISID. It is stored on this device only.'}
+            </p>
+            <textarea
+              value={ytmCookie}
+              onChange={(e) => setYtmCookie(e.target.value)}
+              rows={4}
+              placeholder="SID=...; SAPISID=...; __Secure-3PAPISID=..."
+              className="w-full rounded-xl bg-zinc-950 border border-white/10 px-3 py-2 text-xs text-white font-mono"
+            />
+            {ytmStatus && <p className="text-xs text-zinc-300">{ytmStatus}</p>}
+            <button
+              type="button"
+              disabled={ytmBusy || !ytmCookie.trim()}
+              onClick={async () => {
+                setYtmBusy(true);
+                setYtmStatus('');
+                try {
+                  const cookie = ytmCookie.trim();
+                  saveYtmCookie(cookie);
+                  const lib = await fetchYtmLibrary(cookie);
+                  window.dispatchEvent(new CustomEvent('melodic-ytm-sync', { detail: lib }));
+                  setYtmStatus(
+                    es
+                      ? `Sincronizado: ${lib.artists.length} artistas, ${lib.playlists.length} playlists, ${lib.songs.length} me gusta`
+                      : `Synced: ${lib.artists.length} artists, ${lib.playlists.length} playlists, ${lib.songs.length} liked songs`
+                  );
+                } catch (err) {
+                  setYtmStatus(err instanceof Error ? err.message : 'Error');
+                } finally {
+                  setYtmBusy(false);
+                }
+              }}
+              className="w-full h-11 rounded-xl font-semibold text-sm text-zinc-950 disabled:opacity-40"
+              style={{ backgroundColor: accentColor }}
+            >
+              {ytmBusy ? '…' : es ? 'Conectar y sincronizar' : 'Connect & sync'}
+            </button>
+            {loadYtmCookie() && (
+              <button
+                type="button"
+                onClick={() => {
+                  saveYtmCookie('');
+                  setYtmCookie('');
+                  setYtmStatus(es ? 'Sesión eliminada' : 'Session removed');
+                }}
+                className="w-full h-11 rounded-xl bg-zinc-800 text-white text-sm font-semibold"
+              >
+                {es ? 'Cerrar sesión' : 'Sign out'}
+              </button>
+            )}
           </div>
         )}
 
@@ -1958,6 +2021,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           <Row icon={Heart} label={translate(lang, 'taste')} onClick={() => openSub('taste')} />
           <Row icon={Activity} label={translate(lang, 'statistics')} onClick={() => openSub('statistics')} />
           <Row icon={Bell} label={translate(lang, 'notifications')} onClick={() => openSub('notifications')} />
+          <Row icon={Music2} label="YouTube Music" detail={loadYtmCookie() ? (es ? 'Conectado' : 'Connected') : undefined} onClick={() => openSub('ytmusic')} />
           <Row icon={Music2} label="Last.fm" detail={lfm.sessionKey ? lfm.username : undefined} onClick={() => openSub('lastfm')} />
         </div>
       </div>
