@@ -838,13 +838,11 @@ class MelodicAudioEngine {
     }
     if (this.ytHomeTarget) {
       window.removeEventListener('resize', this.updateYtHomePosition);
-      document.removeEventListener('scroll', this.updateYtHomePosition, true);
       this.ytHomeTargetResizeObserver?.disconnect();
     }
     this.ytHomeTarget = target;
     if (target) {
       window.addEventListener('resize', this.updateYtHomePosition);
-      document.addEventListener('scroll', this.updateYtHomePosition, true);
       if (typeof ResizeObserver !== 'undefined') {
         this.ytHomeTargetResizeObserver = new ResizeObserver(this.updateYtHomePosition);
         this.ytHomeTargetResizeObserver.observe(target);

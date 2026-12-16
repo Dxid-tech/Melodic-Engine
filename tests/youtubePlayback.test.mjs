@@ -68,15 +68,19 @@ test('plays the selected video through the visible YouTube player', async () => 
   assert.equal(audioEngine.ytMode, true);
   assert.equal(elements.get('melodic-yt-host').style.display, 'block');
   assert.ok(classes.has('melodic-yt-active'));
-  audioEngine.setYtHomeTarget({
+  let ytHomeTop = 410;
+  const ytHomeTarget = {
     isConnected: true,
-    getBoundingClientRect: () => ({ top: 410, left: 18, width: 324, height: 202 }),
-  });
+    getBoundingClientRect: () => ({ top: ytHomeTop, left: 18, width: 324, height: 202 }),
+  };
+  audioEngine.setYtHomeTarget(ytHomeTarget);
   assert.equal(elements.get('melodic-yt-host').style.top, '410px');
   assert.equal(elements.get('melodic-yt-host').style.left, '18px');
   assert.equal(elements.get('melodic-yt-host').style.width, '324px');
   assert.equal(elements.get('melodic-yt-host').style.height, '202px');
   assert.ok(classes.has('melodic-yt-home'));
+  ytHomeTop = 150;
+  assert.equal(elements.get('melodic-yt-host').style.top, '410px');
   audioEngine.setYtHomeTarget(null);
   assert.equal(elements.get('melodic-yt-host').style.position, '');
   assert.ok(!classes.has('melodic-yt-home'));
