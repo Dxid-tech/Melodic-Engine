@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom';
 import { AlertTriangle, FolderSync, Loader2, Pause, Play, Plus, SkipForward, SlidersHorizontal } from 'lucide-react';
 import { CoverArt } from './components/CoverArt';
+import { searchPlugins } from './lib/plugins';
 import { YTM_STATUS_KEY, fetchYtmLibrary, loadYtmCookie } from './lib/ytmLibrary';
 import { flushLastFmQueue, lastFmNowPlaying, lastFmScrobble } from './lib/lastfm';
 import { PLATFORM_CATALOGS } from './data/catalog';
@@ -1858,6 +1859,10 @@ export default function App() {
           if (reqSeq !== searchRequestSeqRef.current) return;
         }
         setRemoteSearchTracks(sanitizeSearchTracks(foundTracks));
+        setIsSearching(false);
+        const pluginTracks = await searchPlugins(q);
+        if (reqSeq !== searchRequestSeqRef.current || !pluginTracks.length) return;
+        setRemoteSearchTracks((prev) => [...prev, ...pluginTracks]);
       } catch {
         // Ignore aborted or failed remote search; keep local matches clean
       } finally {
