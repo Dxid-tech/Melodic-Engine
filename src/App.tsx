@@ -811,8 +811,9 @@ export default function App() {
   const shareTrackSafely = useCallback(
     async (t: Track) => {
       const text = `${t.title} — ${t.artist}`;
-      const url = t.youtubeId
-        ? `https://youtu.be/${t.youtubeId}`
+      const ytId = extractYouTubeId(t.youtubeId || t.src);
+      const url = ytId
+        ? `https://music.youtube.com/watch?v=${ytId}`
         : t.src.startsWith('http')
         ? t.src
         : '';

@@ -26,7 +26,6 @@ import {
   UserPlus,
   Wand2,
   X,
-  Youtube,
 } from 'lucide-react';
 import { CoverArt } from './CoverArt';
 import { EQ_FREQUENCIES, EQ_PRESETS, formatEqFreqLabel } from '../lib/audioEngine';
@@ -1545,16 +1544,6 @@ export const SheetsAndModals: React.FC<SheetsAndModalsProps> = ({
               closeTrackMenu();
             }}
           />
-          {extractYouTubeId(menuTrack.youtubeId || menuTrack.src) && (
-            <ActionButton
-              icon={Youtube}
-              label={es ? 'Abrir en YouTube' : 'Open in YouTube'}
-              onClick={() => {
-                onContextOpenYouTube(menuTrack);
-                closeTrackMenu();
-              }}
-            />
-          )}
           <ActionButton
             icon={Ban}
             label={translate(lang, 'notInterested')}
@@ -1569,16 +1558,6 @@ export const SheetsAndModals: React.FC<SheetsAndModalsProps> = ({
 
       {activeSheet === 'playerMenu' && currentTrack && (
         <div className="space-y-1">
-          {extractYouTubeId(currentTrack.youtubeId || currentTrack.src) && (
-            <ActionButton
-              icon={Youtube}
-              label={es ? 'Abrir en YouTube' : 'Open in YouTube'}
-              onClick={() => {
-                onContextOpenYouTube(currentTrack);
-                onClose();
-              }}
-            />
-          )}
           <ActionButton
             icon={Share2}
             label={translate(lang, 'share')}
