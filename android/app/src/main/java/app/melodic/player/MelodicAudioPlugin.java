@@ -338,6 +338,7 @@ public class MelodicAudioPlugin extends Plugin {
         String album = call.getString("album", "");
         String cover = call.getString("cover", "");
         boolean isPlaying = Boolean.TRUE.equals(call.getBoolean("isPlaying", false));
+        boolean mediaControlsEnabled = Boolean.TRUE.equals(call.getBoolean("mediaControlsEnabled", true));
         double duration = call.getDouble("duration", 0.0);
         double position = call.getDouble("position", 0.0);
 
@@ -348,6 +349,7 @@ public class MelodicAudioPlugin extends Plugin {
         intent.putExtra(MediaPlaybackService.EXTRA_ALBUM, album);
         intent.putExtra(MediaPlaybackService.EXTRA_COVER, cover);
         intent.putExtra(MediaPlaybackService.EXTRA_IS_PLAYING, isPlaying);
+        intent.putExtra(MediaPlaybackService.EXTRA_MEDIA_CONTROLS_ENABLED, mediaControlsEnabled);
         intent.putExtra(MediaPlaybackService.EXTRA_DURATION, duration);
         intent.putExtra(MediaPlaybackService.EXTRA_POSITION, position);
 
@@ -357,8 +359,9 @@ public class MelodicAudioPlugin extends Plugin {
             } else {
                 getContext().startService(intent);
             }
-        } catch (Exception ignored) {
-            // Foreground service may be deferred if app is stopped without playing state
+        } catch (Exception error) {
+            call.reject("Unable to start Android playback service", error);
+            return;
         }
         call.resolve();
     }

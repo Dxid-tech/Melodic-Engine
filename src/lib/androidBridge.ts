@@ -24,6 +24,7 @@ export interface NativePlaybackPayload {
   album: string;
   cover: string;
   isPlaying: boolean;
+  mediaControlsEnabled: boolean;
   duration: number;
   position: number;
 }
@@ -272,9 +273,11 @@ export function requestNativeNotificationPermission(): void {
 export function syncNativeBackgroundPlayback(payload: NativePlaybackPayload): void {
   if (!isAndroidApkRuntime()) return;
   try {
-    void MelodicAudio.updatePlayback(payload).catch(() => {});
-  } catch {
-    // Ignore when native plugin is unavailable
+    void MelodicAudio.updatePlayback(payload).catch((error) => {
+      console.error('Unable to update Android background playback', error);
+    });
+  } catch (error) {
+    console.error('Unable to update Android background playback', error);
   }
 }
 

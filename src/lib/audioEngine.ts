@@ -211,6 +211,8 @@ class MelodicAudioEngine {
   private ytTimer: number | null = null;
   private ytStallTimer: number | null = null;
   private ytWantPlay = false;
+  private ytFullscreenVisible = false;
+  private ytOverlayHidden = false;
   private volume = 0.9;
   private mediaSessionEnabled = true;
   private activeLoadSeq = 0;
@@ -358,7 +360,7 @@ class MelodicAudioEngine {
       }
     }
 
-    if (this.mediaSessionEnabled && (forceNative || now - this.lastNativeSyncAt >= 4000)) {
+    if (forceNative || now - this.lastNativeSyncAt >= 4000) {
       this.lastNativeSyncAt = now;
       syncNativeBackgroundPlayback({
         title: this.currentMeta.title || 'Melodic',
@@ -366,6 +368,7 @@ class MelodicAudioEngine {
         album: this.currentMeta.album || '',
         cover: this.resolveAbsoluteArtworkUrl(this.currentMeta.cover),
         isPlaying: this.isPlaying,
+        mediaControlsEnabled: this.mediaSessionEnabled,
         duration: Number.isFinite(dur) && dur > 0 ? dur : 0,
         position: Number.isFinite(pos) && pos >= 0 ? pos : 0,
       });
@@ -373,9 +376,8 @@ class MelodicAudioEngine {
   }
 
   private applyMediaMetadata() {
-    if (!this.mediaSessionEnabled) return;
     const resolvedCover = this.resolveAbsoluteArtworkUrl(this.currentMeta.cover);
-    if (typeof navigator !== 'undefined' && 'mediaSession' in navigator) {
+    if (this.mediaSessionEnabled && typeof navigator !== 'undefined' && 'mediaSession' in navigator) {
       try {
         navigator.mediaSession.metadata = new MediaMetadata({
           title: this.currentMeta.title || 'Melodic',
@@ -612,8 +614,11 @@ class MelodicAudioEngine {
       this.applyMediaMetadata();
       return;
     }
+    this.syncPositionAndNative(true);
     if (typeof navigator === 'undefined' || !('mediaSession' in navigator)) return;
     try {
+      navigator.mediaSession.metadata = null;
+      navigator.mediaSession.playbackState = 'none';
       for (const action of [
         'play',
         'pause',
@@ -789,30 +794,19 @@ class MelodicAudioEngine {
     const host = document.getElementById('melodic-yt-host');
     if (!host) return;
 
-    host.classList.remove('melodic-yt-cover');
-    // Keep host mounted at compliant 320x220 opacity:1 strictly behind #root (z-index: 0)
-    // so Chromium/YouTube never throttle or break iframe playback on mode switches
+    const visible = this.ytMode && this.ytFullscreenVisible && !this.ytOverlayHidden;
+    host.classList.toggle('melodic-yt-cover', visible);
+    // Keep the player mounted when it is not shown to avoid interrupting playback.
     host.style.display = 'block';
-    host.style.position = 'fixed';
-    host.style.top = '0';
-    host.style.left = '0';
-    host.style.bottom = 'auto';
-    host.style.right = 'auto';
-    host.style.width = '320px';
-    host.style.height = '220px';
-    host.style.opacity = '1';
-    host.style.pointerEvents = 'none';
-    host.style.zIndex = '0';
-    host.style.overflow = 'hidden';
-    host.style.borderRadius = '0';
-    host.style.boxShadow = 'none';
   }
 
-  public setYtFullscreenVisible(_visible: boolean) {
+  public setYtFullscreenVisible(visible: boolean) {
+    this.ytFullscreenVisible = visible;
     this.updateYtHostLayout();
   }
 
-  public setOverlayHidden(_hidden: boolean) {
+  public setOverlayHidden(hidden: boolean) {
+    this.ytOverlayHidden = hidden;
     this.updateYtHostLayout();
   }
 
@@ -975,6 +969,7 @@ class MelodicAudioEngine {
             this.isPlaying = false;
             this.onYtAutoplayBlocked?.(false);
             this.onPlayStateChange?.(false);
+            this.syncPositionAndNative(true);
             const failedId = this.currentYtId || '';
             if (this.onYtError && failedId) {
               this.onYtError(failedId, ev?.data ?? 150);
@@ -1455,6 +1450,7 @@ class MelodicAudioEngine {
       }
       this.isPlaying = false;
       this.onPlayStateChange?.(false);
+      this.syncPositionAndNative(true);
       return;
     }
     this.audio.pause();

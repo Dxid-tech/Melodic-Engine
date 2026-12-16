@@ -1,7 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronRight, Download, Heart, ImagePlus, MoreVertical, Pause, Play, Radio, RotateCcw, Shuffle, Trash2 } from 'lucide-react';
 import { CoverArt } from './CoverArt';
-import { DotMatrixCover } from './DotMatrixCover';
 import { DotMatrixWave } from './DotMatrixWave';
 import { COVER_ARTWORKS } from '../data/catalog';
 import { formatTime, upgradeCoverUrl } from '../lib/importers';
@@ -123,6 +122,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
         avatar2: t1?.cover || COVER_ARTWORKS.velvetEcho,
         extraCount: Math.max(0, recommendationPool.length - 2),
         cover: t0?.cover || COVER_ARTWORKS.neonSynth,
+        coverTrack: t0,
         tracks: recommendationPool,
       },
       {
@@ -130,6 +130,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
         title: translate(lang, 'tasteByTrack'),
         subtitle: t1 ? `${t1.artist} - ${t1.title}` : 'Radio Mix',
         cover: t1?.cover || COVER_ARTWORKS.velvetEcho,
+        coverTrack: t1,
         tracks: [...recommendationPool].reverse(),
       },
       {
@@ -137,6 +138,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
         title: translate(lang, 'releases'),
         subtitle: t2 ? `${t2.artist} - ${t2.title}` : 'New Rotation',
         cover: t2?.cover || COVER_ARTWORKS.lofiRain,
+        coverTrack: t2,
         tracks: [...recommendationPool].slice(0, 12),
       },
       {
@@ -144,6 +146,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
         title: translate(lang, 'similarTo'),
         subtitle: t3 ? `${t3.artist} - ${t3.title}` : 'Late Night',
         cover: t3?.cover || COVER_ARTWORKS.grooveRadio,
+        coverTrack: t3,
         tracks: [...recommendationPool].sort((a, b) => a.title.localeCompare(b.title)),
       },
     ];
@@ -229,7 +232,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
                 role="button"
                 tabIndex={0}
                 {...createCalmTapHandler(() => onPlayQueue(tracks, idx))}
-                className="w-32 sm:w-36 shrink-0 snap-start rounded-2xl bg-zinc-900/65 hover:bg-zinc-900 border border-white/[0.06] p-2 transition-colors cursor-pointer group select-none touch-pan-x touch-pan-y"
+                className="w-40 sm:w-44 shrink-0 snap-start rounded-2xl bg-zinc-900/65 hover:bg-zinc-900 border border-white/[0.06] p-2 transition-colors cursor-pointer group select-none touch-pan-x touch-pan-y"
               >
                 <div className="aspect-square rounded-xl overflow-hidden mb-2 relative">
                   <CoverArt track={tr} alt={tr.title} className="w-full h-full" rounded="rounded-xl" />
@@ -484,7 +487,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
         </section>
       )}
 
-      {/* Dot-Matrix Halftone Mix Cards */}
+      {/* Mix Cards */}
       {!usePreviousUi && (
         <section>
           <div className="flex gap-3 overflow-x-auto no-scrollbar pb-1 snap-x -mx-4 px-4 sm:mx-0 sm:px-0 lg:grid lg:grid-cols-4 touch-pan-x touch-pan-y">
@@ -514,9 +517,10 @@ export const HomeView: React.FC<HomeViewProps> = ({
                   {...createCalmTapHandler(handleMixCardTap)}
                   className="group text-left w-[56%] sm:w-[44%] lg:w-auto shrink-0 snap-start focus:outline-none select-none touch-pan-x touch-pan-y cursor-pointer"
                 >
-                  <div className="relative h-36 sm:h-40 rounded-2xl overflow-hidden bg-[#0a0a0c] border border-white/[0.06] mb-2.5">
-                    <DotMatrixCover
-                      src={mix.cover}
+                  <div className="relative aspect-square rounded-2xl overflow-hidden bg-[#0a0a0c] border border-white/[0.06] mb-2.5">
+                    <CoverArt
+                      src={mix.coverTrack ? undefined : mix.cover}
+                      track={mix.coverTrack}
                       alt={mix.title}
                       className="w-full h-full"
                     />
@@ -635,7 +639,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
                   active ? 'bg-white/[0.06]' : ''
                 }`}
               >
-                <CoverArt track={track} alt={track.title} className="w-12 h-12 shrink-0" rounded="rounded-xl" />
+                <CoverArt track={track} alt={track.title} className="w-14 h-14 shrink-0" rounded="rounded-xl" />
 
                 <div className="min-w-0 flex-1">
                   <div className="flex items-center gap-1.5 min-w-0">

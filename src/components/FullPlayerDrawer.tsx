@@ -593,11 +593,10 @@ export const FullPlayerDrawer: React.FC<FullPlayerDrawerProps> = ({
     };
   }, []);
 
-  // Keep external embed engine hidden behind Melodic UI at all times
   useEffect(() => {
-    audioEngine.setYtFullscreenVisible(false);
-    audioEngine.setOverlayHidden(true);
-  }, [open, detailsOpen, overlayOpen, track?.id]);
+    audioEngine.setYtFullscreenVisible(open && !!track && !detailsOpen && !overlayOpen && !isSwipingDown && !isDismissing);
+    return () => audioEngine.setYtFullscreenVisible(false);
+  }, [open, track, detailsOpen, overlayOpen, isSwipingDown, isDismissing]);
 
   useEffect(() => {
     setCoverIdx(0);

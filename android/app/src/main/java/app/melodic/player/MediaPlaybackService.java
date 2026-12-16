@@ -22,6 +22,7 @@ import android.os.Build;
 import android.os.IBinder;
 import android.os.PowerManager;
 import android.util.Base64;
+import android.util.Log;
 import java.io.InputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
@@ -41,6 +42,7 @@ public class MediaPlaybackService extends Service {
     public static final String EXTRA_ALBUM = "album";
     public static final String EXTRA_COVER = "cover";
     public static final String EXTRA_IS_PLAYING = "isPlaying";
+    public static final String EXTRA_MEDIA_CONTROLS_ENABLED = "mediaControlsEnabled";
     public static final String EXTRA_DURATION = "duration";
     public static final String EXTRA_POSITION = "position";
 
@@ -63,18 +65,22 @@ public class MediaPlaybackService extends Service {
     private String currentCoverUrl = "";
     private Bitmap currentArtworkBitmap = null;
     private boolean currentIsPlaying = false;
+    private boolean mediaControlsEnabled = true;
     private long currentDurationMs = 0L;
     private long currentPositionMs = 0L;
     private boolean foregroundStarted = false;
+    private boolean hasAudioFocus = false;
 
     private final AudioManager.OnAudioFocusChangeListener focusListener = focusChange -> {
         if (focusChange == AudioManager.AUDIOFOCUS_LOSS) {
+            hasAudioFocus = false;
             MelodicAudioPlugin.emitMediaAction("pause", null);
         } else if (focusChange == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT) {
             MelodicAudioPlugin.emitMediaAction("pause", null);
         } else if (focusChange == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK) {
             MelodicAudioPlugin.emitMediaAction("duck", null);
         } else if (focusChange == AudioManager.AUDIOFOCUS_GAIN) {
+            hasAudioFocus = true;
             MelodicAudioPlugin.emitMediaAction("unduck", null);
         }
     };
@@ -204,6 +210,9 @@ public class MediaPlaybackService extends Service {
         if (intent.hasExtra(EXTRA_IS_PLAYING)) {
             currentIsPlaying = intent.getBooleanExtra(EXTRA_IS_PLAYING, false);
         }
+        if (intent.hasExtra(EXTRA_MEDIA_CONTROLS_ENABLED)) {
+            mediaControlsEnabled = intent.getBooleanExtra(EXTRA_MEDIA_CONTROLS_ENABLED, true);
+        }
         if (intent.hasExtra(EXTRA_DURATION)) {
             double durSec = intent.getDoubleExtra(EXTRA_DURATION, 0.0);
             currentDurationMs = durSec > 0 ? (long) (durSec * 1000.0) : 0L;
@@ -226,14 +235,14 @@ public class MediaPlaybackService extends Service {
         }
 
         isPlaybackActive = currentIsPlaying;
+        mediaSession.setActive(mediaControlsEnabled);
+        updateSessionState();
+        publishNotification();
         if (currentIsPlaying) {
             acquirePlaybackResources();
         } else {
             releasePlaybackResources();
         }
-
-        updateSessionState();
-        publishNotification();
         return START_STICKY;
     }
 
@@ -241,15 +250,20 @@ public class MediaPlaybackService extends Service {
         if (wakeLock != null && !wakeLock.isHeld()) {
             try {
                 wakeLock.acquire(4 * 60 * 60 * 1000L);
-            } catch (Exception ignored) {}
+            } catch (Exception error) {
+                Log.e("MelodicPlayback", "Unable to acquire playback wake lock", error);
+            }
         }
         if (wifiLock != null && !wifiLock.isHeld()) {
             try {
                 wifiLock.acquire();
-            } catch (Exception ignored) {}
+            } catch (Exception error) {
+                Log.e("MelodicPlayback", "Unable to acquire playback Wi-Fi lock", error);
+            }
         }
-        if (audioManager != null) {
+        if (audioManager != null && !hasAudioFocus) {
             try {
+                int result;
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                     if (audioFocusRequest == null) {
                         AudioAttributes attrs = new AudioAttributes.Builder()
@@ -258,19 +272,24 @@ public class MediaPlaybackService extends Service {
                             .build();
                         audioFocusRequest = new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
                             .setAudioAttributes(attrs)
-                            .setAcceptsDelayedFocusGain(true)
                             .setOnAudioFocusChangeListener(focusListener)
                             .build();
                     }
-                    audioManager.requestAudioFocus(audioFocusRequest);
+                    result = audioManager.requestAudioFocus(audioFocusRequest);
                 } else {
-                    audioManager.requestAudioFocus(
+                    result = audioManager.requestAudioFocus(
                         focusListener,
                         AudioManager.STREAM_MUSIC,
                         AudioManager.AUDIOFOCUS_GAIN
                     );
                 }
-            } catch (Exception ignored) {}
+                hasAudioFocus = result == AudioManager.AUDIOFOCUS_REQUEST_GRANTED;
+                if (!hasAudioFocus) {
+                    Log.w("MelodicPlayback", "Audio focus was not granted: " + result);
+                }
+            } catch (Exception error) {
+                Log.e("MelodicPlayback", "Unable to request audio focus", error);
+            }
         }
     }
 
@@ -284,6 +303,14 @@ public class MediaPlaybackService extends Service {
             try {
                 wifiLock.release();
             } catch (Exception ignored) {}
+        }
+        if (audioManager != null && hasAudioFocus) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && audioFocusRequest != null) {
+                audioManager.abandonAudioFocusRequest(audioFocusRequest);
+            } else {
+                audioManager.abandonAudioFocus(focusListener);
+            }
+            hasAudioFocus = false;
         }
     }
 
@@ -373,15 +400,18 @@ public class MediaPlaybackService extends Service {
             .setContentIntent(contentIntent)
             .setOngoing(currentIsPlaying)
             .setOnlyAlertOnce(true)
-            .setVisibility(Notification.VISIBILITY_PUBLIC)
-            .addAction(prevAction)
-            .addAction(playPauseAction)
-            .addAction(nextAction)
-            .setStyle(
+            .setVisibility(Notification.VISIBILITY_PUBLIC);
+
+        if (mediaControlsEnabled) {
+            builder.addAction(prevAction)
+                .addAction(playPauseAction)
+                .addAction(nextAction)
+                .setStyle(
                 new Notification.MediaStyle()
                     .setMediaSession(mediaSession.getSessionToken())
                     .setShowActionsInCompactView(0, 1, 2)
-            );
+                );
+        }
 
         if (currentArtworkBitmap != null && !currentArtworkBitmap.isRecycled()) {
             builder.setLargeIcon(currentArtworkBitmap);
@@ -401,7 +431,8 @@ public class MediaPlaybackService extends Service {
                     startForeground(NOTIFICATION_ID, notification);
                 }
                 foregroundStarted = true;
-            } catch (Exception ignored) {
+            } catch (Exception error) {
+                Log.e("MelodicPlayback", "Unable to start foreground playback service", error);
                 if (notificationManager != null) {
                     notificationManager.notify(NOTIFICATION_ID, notification);
                 }
@@ -507,11 +538,6 @@ public class MediaPlaybackService extends Service {
     public void onDestroy() {
         isPlaybackActive = false;
         releasePlaybackResources();
-        if (audioManager != null && audioFocusRequest != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            try {
-                audioManager.abandonAudioFocusRequest(audioFocusRequest);
-            } catch (Exception ignored) {}
-        }
         if (mediaSession != null) {
             mediaSession.setActive(false);
             mediaSession.release();

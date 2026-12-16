@@ -306,6 +306,17 @@ input[type="range"].melodic-range::-moz-range-thumb {
   box-shadow: none !important;
 }
 
+#melodic-yt-host.melodic-yt-cover {
+  top: clamp(100px, 20vh, 220px) !important;
+  left: 50% !important;
+  width: min(90vw, 480px) !important;
+  height: max(200px, min(50.625vw, 270px)) !important;
+  transform: translateX(-50%);
+  z-index: 55 !important;
+  border-radius: 20px !important;
+  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.4) !important;
+}
+
 #melodic-yt-host iframe {
   width: 100% !important;
   height: 100% !important;
