@@ -23,7 +23,6 @@ export type LibrarySubtab =
 export type SearchChip = 'all' | 'tracks' | 'albums' | 'artists' | 'playlists';
 export type SortMode = 'recent' | 'alpha' | 'count';
 export type RepeatMode = 'off' | 'all' | 'one';
-export type MiniPlayerStyle = 'pill' | 'standard' | 'minimal' | 'deck';
 export type PlayerLayout = 'standard' | 'vinyl' | 'big';
 export type PlayerBackground = 'none' | 'tint' | 'unified' | 'cover' | 'color';
 export type RestoreMode = 'nothing' | 'track';
@@ -167,7 +166,6 @@ export type SettingsSubpageKey =
   | 'proxy'
   | 'view'
   | 'player'
-  | 'miniplayer'
   | 'customization'
   | 'import_menu'
   | 'network_folders'
