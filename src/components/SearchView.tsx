@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Disc3, Globe, MoreVertical, Radio, Search, User, X } from 'lucide-react';
+import { Bell, BellRing, Disc3, Globe, MoreVertical, Radio, Search, User, X } from 'lucide-react';
 import { CoverArt } from './CoverArt';
 import type { CollectionDetailTarget } from './CollectionDetailView';
 import { formatTime } from '../lib/importers';
@@ -17,6 +17,8 @@ interface SearchViewProps {
   playlists: Playlist[];
   remoteCollections: RemoteCollection[];
   onOpenRemoteCollection: (item: RemoteCollection) => void;
+  subscribedIds: Set<string>;
+  onToggleSubscribe: (item: RemoteCollection) => void;
   currentTrackId?: string;
   showPlatformTag: boolean;
   accentColor: string;
@@ -39,6 +41,8 @@ export const SearchView: React.FC<SearchViewProps> = ({
   playlists,
   remoteCollections,
   onOpenRemoteCollection,
+  subscribedIds,
+  onToggleSubscribe,
   currentTrackId,
   showPlatformTag,
   accentColor,
@@ -88,6 +92,22 @@ export const SearchView: React.FC<SearchViewProps> = ({
               <p className="text-sm font-semibold text-white truncate">{item.title}</p>
               <p className="text-xs text-zinc-400 mt-0.5 truncate">{item.subtitle}</p>
             </div>
+            <button
+              type="button"
+              onClick={(e) => { e.stopPropagation(); onToggleSubscribe(item); }}
+              onTouchEnd={(e) => e.stopPropagation()}
+              aria-label={subscribedIds.has(item.id) ? 'Unsubscribe' : 'Subscribe'}
+              className={`shrink-0 h-9 px-3 rounded-full text-xs font-semibold flex items-center gap-1.5 border ${
+                subscribedIds.has(item.id)
+                  ? 'bg-white/10 border-white/20 text-white'
+                  : 'bg-white text-black border-white'
+              }`}
+            >
+              {subscribedIds.has(item.id) ? <BellRing className="w-3.5 h-3.5" /> : <Bell className="w-3.5 h-3.5" />}
+              {subscribedIds.has(item.id)
+                ? (lang === 'es' ? 'Suscrito' : 'Subscribed')
+                : (lang === 'es' ? 'Suscribirse' : 'Subscribe')}
+            </button>
           </div>
         ))}
       </div>

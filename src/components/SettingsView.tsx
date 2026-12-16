@@ -48,8 +48,16 @@ import {
   Waves,
   X,
   ZoomIn,
+  Music2,
 } from 'lucide-react';
 import { resolveLanguage, translate } from '../i18n';
+import {
+  flushLastFmQueue,
+  lastFmLogin,
+  lastFmLogout,
+  loadLastFmConfig,
+  saveLastFmConfig,
+} from '../lib/lastfm';
 import {
   DEFAULT_APK_API_ORIGIN,
   getAndroidApiOrigin,
@@ -207,6 +215,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   onToast,
 }) => {
   const [subpage, setSubpage] = useState<SettingsSubpageKey | null>(null);
+  const [lfm, setLfm] = useState(() => loadLastFmConfig());
+  const [lfmUser, setLfmUser] = useState('');
+  const [lfmPass, setLfmPass] = useState('');
+  const [lfmBusy, setLfmBusy] = useState(false);
   const [draftName, setDraftName] = useState(profile.name);
   const [draftHandle, setDraftHandle] = useState(profile.handle);
   const [draftTags, setDraftTags] = useState(profile.tags);
@@ -335,6 +347,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       import_menu: translate(lang, 'import'),
       network_folders: es ? 'Carpetas indexadas de red' : 'Network indexing folders',
       other_library: es ? 'Otros ajustes de biblioteca' : 'Other library settings',
+      lastfm: 'Last.fm',
       app_info: es ? 'Información de la app' : 'App Info',
     };
 
@@ -471,6 +484,100 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             >
               {translate(lang, 'yourServices')}
             </button>
+          </div>
+        )}
+
+        {subpage === 'lastfm' && (
+          <div className="rounded-2xl bg-zinc-900/70 border border-white/10 p-4 space-y-3">
+            {lfm.sessionKey ? (
+              <>
+                <p className="text-sm text-white">
+                  {es ? 'Conectado como' : 'Connected as'} <span className="font-semibold">{lfm.username}</span>
+                </p>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const next = { ...lfm, enabled: !lfm.enabled };
+                    saveLastFmConfig(next);
+                    setLfm(next);
+                  }}
+                  className="w-full h-11 rounded-xl bg-zinc-800 text-white text-sm font-semibold"
+                >
+                  {lfm.enabled
+                    ? (es ? 'Scrobbling: activado' : 'Scrobbling: on')
+                    : (es ? 'Scrobbling: desactivado' : 'Scrobbling: off')}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    lastFmLogout();
+                    setLfm(loadLastFmConfig());
+                    onToast(es ? 'Last.fm desconectado' : 'Last.fm disconnected');
+                  }}
+                  className="w-full h-11 rounded-xl bg-zinc-800 text-white text-sm font-semibold"
+                >
+                  {es ? 'Desconectar' : 'Disconnect'}
+                </button>
+              </>
+            ) : (
+              <>
+                <p className="text-xs text-zinc-400">
+                  {es
+                    ? 'Crea una API key en last.fm/api/account/create y usa tu usuario y contraseña de Last.fm. La contraseña no se guarda.'
+                    : 'Create an API key at last.fm/api/account/create and use your Last.fm username and password. The password is not stored.'}
+                </p>
+                {[
+                  { k: 'apiKey', ph: 'API key', type: 'text' },
+                  { k: 'secret', ph: 'Shared secret', type: 'password' },
+                ].map((f) => (
+                  <input
+                    key={f.k}
+                    type={f.type}
+                    placeholder={f.ph}
+                    value={lfm[f.k as 'apiKey' | 'secret']}
+                    onChange={(e) => setLfm({ ...lfm, [f.k]: e.target.value })}
+                    className="w-full h-11 rounded-xl bg-zinc-950 border border-white/10 px-3 text-sm text-white"
+                  />
+                ))}
+                <input
+                  type="text"
+                  placeholder={es ? 'Usuario' : 'Username'}
+                  value={lfmUser}
+                  onChange={(e) => setLfmUser(e.target.value)}
+                  autoCapitalize="none"
+                  className="w-full h-11 rounded-xl bg-zinc-950 border border-white/10 px-3 text-sm text-white"
+                />
+                <input
+                  type="password"
+                  placeholder={es ? 'Contraseña' : 'Password'}
+                  value={lfmPass}
+                  onChange={(e) => setLfmPass(e.target.value)}
+                  className="w-full h-11 rounded-xl bg-zinc-950 border border-white/10 px-3 text-sm text-white"
+                />
+                <button
+                  type="button"
+                  disabled={lfmBusy || !lfm.apiKey || !lfm.secret || !lfmUser || !lfmPass}
+                  onClick={async () => {
+                    setLfmBusy(true);
+                    try {
+                      const cfg = await lastFmLogin(lfm.apiKey, lfm.secret, lfmUser, lfmPass);
+                      setLfm(cfg);
+                      setLfmPass('');
+                      void flushLastFmQueue();
+                      onToast(es ? 'Last.fm conectado' : 'Last.fm connected');
+                    } catch (err) {
+                      onToast(err instanceof Error ? err.message : 'Last.fm error');
+                    } finally {
+                      setLfmBusy(false);
+                    }
+                  }}
+                  className="w-full h-11 rounded-xl font-semibold text-sm text-zinc-950 disabled:opacity-40"
+                  style={{ backgroundColor: accentColor }}
+                >
+                  {lfmBusy ? '…' : es ? 'Conectar' : 'Connect'}
+                </button>
+              </>
+            )}
           </div>
         )}
 
@@ -1851,6 +1958,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           <Row icon={Heart} label={translate(lang, 'taste')} onClick={() => openSub('taste')} />
           <Row icon={Activity} label={translate(lang, 'statistics')} onClick={() => openSub('statistics')} />
           <Row icon={Bell} label={translate(lang, 'notifications')} onClick={() => openSub('notifications')} />
+          <Row icon={Music2} label="Last.fm" detail={lfm.sessionKey ? lfm.username : undefined} onClick={() => openSub('lastfm')} />
         </div>
       </div>
 

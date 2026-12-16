@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom';
 import { AlertTriangle, FolderSync, Loader2, Pause, Play, Plus, SkipForward, SlidersHorizontal } from 'lucide-react';
 import { CoverArt } from './components/CoverArt';
+import { flushLastFmQueue, lastFmNowPlaying, lastFmScrobble } from './lib/lastfm';
 import { PLATFORM_CATALOGS } from './data/catalog';
 import { audioEngine } from './lib/audioEngine';
 import { diversifyRadioTracks, hasCompatibleRadioGenre } from './lib/radio';
@@ -246,6 +247,22 @@ export default function App() {
   const [unavailableVideoIds, setUnavailableVideoIds] = useState<Set<string>>(
     () => new Set(readJson<string[]>('melodic_unavailable_ids', []))
   );
+  const [subscriptions, setSubscriptions] = useState<RemoteCollection[]>(() =>
+    readJson<RemoteCollection[]>('melodic_subscriptions', [])
+  );
+  const subscribedIds = useMemo(() => new Set(subscriptions.map((c) => c.id)), [subscriptions]);
+  const toggleSubscription = useCallback((item: RemoteCollection) => {
+    setSubscriptions((prev) => {
+      const exists = prev.some((c) => c.id === item.id);
+      const next = exists ? prev.filter((c) => c.id !== item.id) : [item, ...prev];
+      try {
+        localStorage.setItem('melodic_subscriptions', JSON.stringify(next));
+      } catch {
+        // Storage full or unavailable
+      }
+      return next;
+    });
+  }, []);
   const [remoteCollections, setRemoteCollections] = useState<RemoteCollection[]>([]);
   const unavailableVideoIdsRef = useRef(unavailableVideoIds);
   const [importedTracks, setImportedTracks] = useState<Track[]>(() =>
@@ -1741,6 +1758,28 @@ export default function App() {
       controller?.abort();
     };
   }, [searchQuery, platform]);
+
+  // Last.fm: now playing on track change, scrobble after 50% (or 4 min) of a 30s+ track
+  const scrobbleStateRef = useRef<{ id: string; startedAt: number; done: boolean } | null>(null);
+  useEffect(() => {
+    if (!currentTrack) {
+      scrobbleStateRef.current = null;
+      return;
+    }
+    scrobbleStateRef.current = { id: currentTrack.id, startedAt: Math.floor(Date.now() / 1000), done: false };
+    void lastFmNowPlaying(currentTrack);
+    void flushLastFmQueue();
+  }, [currentTrack?.id]);
+  useEffect(() => {
+    const st = scrobbleStateRef.current;
+    if (!st || st.done || !currentTrack || st.id !== currentTrack.id) return;
+    const total = duration || currentTrack.duration || 0;
+    if (total < 30) return;
+    if (currentTime >= Math.min(total / 2, 240)) {
+      st.done = true;
+      void lastFmScrobble(currentTrack, st.startedAt);
+    }
+  }, [currentTime, duration, currentTrack]);
 
   // Playlists / artists from YouTube Music for the matching search chips
   useEffect(() => {
@@ -4482,6 +4521,8 @@ export default function App() {
 
           {detailStack.length === 0 && activeTab === 'home' && (
             <HomeView
+              subscriptions={subscriptions}
+              onOpenSubscription={(item) => void handleOpenRemoteCollection(item)}
               lang={lang}
               allTracks={allTracks}
               recentHistory={visibleRecentHistory}
@@ -4547,6 +4588,13 @@ export default function App() {
               playlists={visiblePlaylists}
               remoteCollections={remoteCollections}
               onOpenRemoteCollection={(item) => void handleOpenRemoteCollection(item)}
+              subscribedIds={subscribedIds}
+              onToggleSubscribe={(item) => {
+                toggleSubscription(item);
+                showToast(subscribedIds.has(item.id)
+                  ? (resolveLanguage(lang) === 'es' ? 'Suscripción eliminada' : 'Unsubscribed')
+                  : (resolveLanguage(lang) === 'es' ? 'Suscrito a ' + item.title : 'Subscribed to ' + item.title));
+              }}
               currentTrackId={currentTrack?.id}
               showPlatformTag={showPlatformTag}
               accentColor={accentColor}
