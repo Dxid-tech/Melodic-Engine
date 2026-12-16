@@ -349,11 +349,22 @@ public final class MelodicNativeApi {
             payload.put(k, extra.get(k));
         }
         HttpResp resp = httpPost(YTM_ORIGIN + "/youtubei/v1/" + endpoint + "?prettyPrint=false", payload.toString(), hdr, 9000);
-        if (resp.status < 200 || resp.status >= 300 || resp.body == null) return null;
+        if (resp.status < 200 || resp.status >= 300 || resp.body == null) {
+            throw new Exception("Innertube " + endpoint + " HTTP " + resp.status);
+        }
         return new JSONObject(resp.body);
     }
 
-    private static ApiResult ytmLibrary(String bodyText) throws Exception {
+    private static ApiResult ytmLibrary(String bodyText) {
+        try {
+            return ytmLibraryInner(bodyText);
+        } catch (Exception e) {
+            String msg = String.valueOf(e.getMessage()).replace("\\", "").replace("\"", "'");
+            return new ApiResult(502, "{\"error\":\"" + msg + "\"}");
+        }
+    }
+
+    private static ApiResult ytmLibraryInner(String bodyText) throws Exception {
         JSONObject req = new JSONObject(bodyText == null || bodyText.isEmpty() ? "{}" : bodyText);
         String cookie = req.optString("cookie", "").trim();
         String type = req.optString("type", "");

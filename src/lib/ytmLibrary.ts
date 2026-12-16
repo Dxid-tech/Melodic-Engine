@@ -34,13 +34,31 @@ export interface YtmLibrarySnapshot {
   playlists: RemoteCollection[];
   artists: RemoteCollection[];
   songs: Track[];
+  errors: string[];
 }
 
-export async function fetchYtmLibrary(cookie: string): Promise<YtmLibrarySnapshot> {
+export const normalizeCookie = (raw: string): string =>
+  raw
+    .replace(/^\s*cookie\s*:\s*/i, '')
+    .replace(/[\r\n]+/g, ' ')
+    .replace(/^["']|["']$/g, '')
+    .trim();
+
+export async function fetchYtmLibrary(rawCookie: string): Promise<YtmLibrarySnapshot> {
+  const cookie = normalizeCookie(rawCookie);
+  const errors: string[] = [];
+  const safe = async <T>(label: string, fn: () => Promise<T>, fallback: T): Promise<T> => {
+    try {
+      return await fn();
+    } catch (err) {
+      errors.push(`${label}: ${err instanceof Error ? err.message : 'error'}`);
+      return fallback;
+    }
+  };
   const [playlists, artists, songs] = await Promise.all([
-    call<{ items: RemoteCollection[] }>(cookie, 'playlists'),
-    call<{ items: RemoteCollection[] }>(cookie, 'artists'),
-    call<{ tracks: Track[] }>(cookie, 'songs').catch(() => ({ tracks: [] as Track[] })),
+    safe('playlists', async () => (await call<{ items: RemoteCollection[] }>(cookie, 'playlists')).items || [], []),
+    safe('artists', async () => (await call<{ items: RemoteCollection[] }>(cookie, 'artists')).items || [], []),
+    safe('songs', async () => (await call<{ tracks: Track[] }>(cookie, 'songs')).tracks || [], []),
   ]);
-  return { playlists: playlists.items || [], artists: artists.items || [], songs: songs.tracks || [] };
+  return { playlists, artists, songs, errors };
 }

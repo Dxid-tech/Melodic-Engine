@@ -51,7 +51,7 @@ import {
   Music2,
 } from 'lucide-react';
 import { resolveLanguage, translate } from '../i18n';
-import { fetchYtmLibrary, loadYtmCookie, saveYtmCookie } from '../lib/ytmLibrary';
+import { fetchYtmLibrary, normalizeCookie, loadYtmCookie, saveYtmCookie } from '../lib/ytmLibrary';
 import {
   flushLastFmQueue,
   lastFmLogin,
@@ -514,14 +514,15 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 setYtmBusy(true);
                 setYtmStatus('');
                 try {
-                  const cookie = ytmCookie.trim();
+                  const cookie = normalizeCookie(ytmCookie);
                   saveYtmCookie(cookie);
                   const lib = await fetchYtmLibrary(cookie);
                   window.dispatchEvent(new CustomEvent('melodic-ytm-sync', { detail: lib }));
+                  const summary = es
+                    ? `${lib.artists.length} artistas, ${lib.playlists.length} playlists, ${lib.songs.length} me gusta`
+                    : `${lib.artists.length} artists, ${lib.playlists.length} playlists, ${lib.songs.length} liked songs`;
                   setYtmStatus(
-                    es
-                      ? `Sincronizado: ${lib.artists.length} artistas, ${lib.playlists.length} playlists, ${lib.songs.length} me gusta`
-                      : `Synced: ${lib.artists.length} artists, ${lib.playlists.length} playlists, ${lib.songs.length} liked songs`
+                    lib.errors.length ? `${summary} · ${lib.errors.join(' | ')}` : `${es ? 'Sincronizado' : 'Synced'}: ${summary}`
                   );
                 } catch (err) {
                   setYtmStatus(err instanceof Error ? err.message : 'Error');
