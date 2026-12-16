@@ -736,9 +736,6 @@ export default function App() {
             if (!active) return;
             if (granted) {
               void syncAndroidDeviceAudioRef.current?.(false);
-            } else if (!localStorage.getItem('melodic_android_audio_prompted')) {
-              localStorage.setItem('melodic_android_audio_prompted', '1');
-              void syncAndroidDeviceAudioRef.current?.(true);
             }
           });
         }
@@ -3490,10 +3487,15 @@ export default function App() {
     files: FileList | File[],
     options?: { recoverOnly?: boolean; autoPlay?: boolean }
   ) => {
-    const fileArr = Array.from(files).map((file) => ({
-      file,
-      relativePath: (file as File & { webkitRelativePath?: string }).webkitRelativePath || file.name,
-    }));
+    const groupName = isAndroidApkRuntime()
+      ? resolveLanguage(lang) === 'es'
+        ? 'Música seleccionada'
+        : 'Selected music'
+      : '';
+    const fileArr = Array.from(files).map((file) => {
+      const rel = (file as File & { webkitRelativePath?: string }).webkitRelativePath;
+      return { file, relativePath: rel || (groupName ? `${groupName}/${file.name}` : file.name) };
+    });
     await ingestLocalFileEntries(fileArr, {
       recoverOnly: options?.recoverOnly,
       mode: options?.recoverOnly ? 'recover' : 'import',
@@ -3695,7 +3697,8 @@ export default function App() {
 
   const handlePowerampFolderImport = async () => {
     if (isAndroidApkRuntime()) {
-      await syncAndroidDeviceAudio(true);
+      // User picks the files manually; they are grouped into one folder
+      audioImportRef.current?.click();
       return;
     }
 
@@ -3727,7 +3730,7 @@ export default function App() {
 
   const handleRescanPowerampFolders = async () => {
     if (isAndroidApkRuntime()) {
-      await syncAndroidDeviceAudio(true);
+      audioImportRef.current?.click();
       return;
     }
 
@@ -3860,10 +3863,8 @@ export default function App() {
 
     // Step 2: Try mounted Poweramp directory handles or Android MediaStore scan
     if (isAndroidApkRuntime()) {
-      const scanRes = await syncAndroidDeviceAudio(true);
-      if (scanRes.granted && scanRes.count > 0) {
-        return;
-      }
+      audioRecoverRef.current?.click();
+      return;
     }
 
     if (folderRecords.length) {
@@ -4050,7 +4051,7 @@ export default function App() {
 
   const handleRescanLibrary = useCallback(() => {
     if (isAndroidApkRuntime()) {
-      void syncAndroidDeviceAudio(true);
+      audioImportRef.current?.click();
       return;
     }
     setImportedTracks((prev) => {
