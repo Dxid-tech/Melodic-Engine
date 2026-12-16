@@ -3,7 +3,6 @@ import { createPortal } from 'react-dom';
 import {
   Ban,
   ChevronDown,
-  ChevronUp,
   Clock,
   Download,
   Heart,
@@ -35,6 +34,7 @@ import type { Language, PlayerBackground, RepeatMode, Track } from '../types';
 
 interface FullPlayerDrawerProps {
   open: boolean;
+  partial: boolean;
   lang: Language;
   track: Track | null;
   isPlaying: boolean;
@@ -346,7 +346,10 @@ const WaveformSeekBar: React.FC<{
           ctx.shadowColor = `${accent}88`;
           ctx.shadowBlur = scrubbingRef.current ? 10 : 6;
         }
-        ctx.strokeStyle = accent;
+        const waveGradient = ctx.createLinearGradient(padX, midY, thumbX, midY);
+        waveGradient.addColorStop(0, '#38bdf8');
+        waveGradient.addColorStop(1, '#f59e0b');
+        ctx.strokeStyle = waveGradient;
         ctx.lineWidth = 3;
         ctx.lineCap = 'round';
         ctx.lineJoin = 'round';
@@ -499,6 +502,7 @@ function resolveFallbackCodec(track: Track): string {
 
 export const FullPlayerDrawer: React.FC<FullPlayerDrawerProps> = ({
   open,
+  partial,
   lang,
   track,
   isPlaying,
@@ -593,12 +597,6 @@ export const FullPlayerDrawer: React.FC<FullPlayerDrawerProps> = ({
     };
   }, []);
 
-  // Keep external embed engine hidden behind Melodic UI at all times
-  useEffect(() => {
-    audioEngine.setYtFullscreenVisible(false);
-    audioEngine.setOverlayHidden(true);
-  }, [open, detailsOpen, overlayOpen, track?.id]);
-
   useEffect(() => {
     setCoverIdx(0);
     setCoverFailed(false);
@@ -620,6 +618,8 @@ export const FullPlayerDrawer: React.FC<FullPlayerDrawerProps> = ({
 
   const handleTouchStart = (e: React.TouchEvent<HTMLDivElement>) => {
     if (detailsOpen || overlayOpen || isDismissing || e.touches.length !== 1) return;
+    const footer = e.currentTarget.querySelector<HTMLElement>('.melodic-full-player-footer');
+    if (footer?.contains(e.target as Node) && footer.scrollHeight > footer.clientHeight) return;
     if (
       e.target instanceof HTMLElement &&
       e.target.closest('input, textarea, select, [data-no-swipe="true"]')
@@ -751,8 +751,8 @@ export const FullPlayerDrawer: React.FC<FullPlayerDrawerProps> = ({
 
   const hudLayer = (
     <div
-      className={`fixed inset-0 z-[56] flex flex-col justify-between overflow-hidden text-white select-none overscroll-none ${
-        detailsOpen ? 'touch-pan-y' : 'touch-none'
+      className={`fixed ${partial ? 'inset-x-0 bottom-0 top-[12dvh] rounded-t-3xl melodic-player-panel' : 'inset-0'} ${detailsOpen ? 'z-[101]' : 'z-[56]'} flex flex-col justify-between overflow-hidden text-white select-none overscroll-none ${
+        detailsOpen || partial ? 'touch-pan-y' : 'touch-none'
       }`}
       style={swipeTransformStyle}
       onTouchStart={handleTouchStart}
@@ -760,7 +760,7 @@ export const FullPlayerDrawer: React.FC<FullPlayerDrawerProps> = ({
       onTouchEnd={handleTouchEnd}
       onTouchCancel={handleTouchEnd}
       role="dialog"
-      aria-modal="true"
+      aria-modal={partial ? undefined : true}
       aria-label={es ? 'Reproductor de audio Melodic' : 'Melodic audio player'}
     >
       {/* Audio Canvas Overlay */}
@@ -772,7 +772,7 @@ export const FullPlayerDrawer: React.FC<FullPlayerDrawerProps> = ({
       />
 
       {/* Top Scrim & Controls */}
-      <header className="relative z-20 flex flex-col px-4 pt-safe-top pb-8 bg-gradient-to-b from-black/80 via-black/35 to-transparent shrink-0">
+      <header className={`relative z-20 flex flex-col px-4 ${partial ? 'pt-1 pb-1' : 'pt-safe-top pb-8'} bg-gradient-to-b from-black/80 via-black/35 to-transparent shrink-0`}>
         <div className="w-10 h-1 rounded-full bg-white/30 mx-auto mt-1.5 mb-2" aria-hidden="true" />
         <div className="flex items-center justify-between">
           <button
@@ -808,11 +808,13 @@ export const FullPlayerDrawer: React.FC<FullPlayerDrawerProps> = ({
       </header>
 
       {/* Open Center Zone: Full-bleed animated Melodic cover & reactive canvas */}
-      <div className="flex-1" />
+      <div className="flex-1 min-h-0" />
 
       {/* Bottom Scrim & Transport Controls */}
       <footer
-        className="relative z-20 px-5 sm:px-8 pb-5 pt-10 bg-gradient-to-t from-black via-black/85 to-transparent shrink-0"
+        className={`melodic-full-player-footer relative z-20 px-5 sm:px-8 bg-gradient-to-t from-black via-black/85 to-transparent ${
+          partial ? 'min-h-0 overflow-y-auto pb-safe pt-2' : 'pb-5 pt-10 shrink-0'
+        }`}
         style={footerLiftStyle}
       >
         <div className="max-w-xl mx-auto space-y-4">
@@ -916,27 +918,22 @@ export const FullPlayerDrawer: React.FC<FullPlayerDrawerProps> = ({
               onClick={onToggleLike}
               className="min-w-[44px] min-h-[44px] flex items-center justify-center rounded-full text-zinc-300 hover:text-white hover:bg-white/10 transition-colors"
               aria-label={translate(lang, 'favorites')}
+              aria-pressed={isLiked}
             >
-              <Heart
+              <Radio
                 className="w-5 h-5"
-                style={isLiked ? { color: accentColor, fill: accentColor } : undefined}
+                style={isLiked ? { color: accentColor } : undefined}
               />
             </button>
 
             <button
               type="button"
-              onClick={onOpenQueue}
-              className={`min-h-[44px] px-3.5 flex items-center justify-center gap-1.5 rounded-full transition-colors text-xs font-mono-tabular ${
-                isSwipingUp
-                  ? 'bg-white/20 text-white'
-                  : 'text-zinc-300 hover:text-white hover:bg-white/10'
-              }`}
-              aria-label={translate(lang, 'queue')}
-              title={es ? 'Desliza hacia arriba para abrir la cola' : 'Swipe up to open queue'}
+              onClick={onShare}
+              className="ml-auto mr-2 min-w-[44px] min-h-[44px] flex items-center justify-center rounded-full text-zinc-300 hover:text-white hover:bg-white/10 transition-colors"
+              aria-label={translate(lang, 'share')}
+              title={translate(lang, 'share')}
             >
-              <ChevronUp className="w-3.5 h-3.5 opacity-75" />
-              <ListMusic className="w-4 h-4" />
-              <span>{queueCount}</span>
+              <Share2 className="w-5 h-5" />
             </button>
 
             <button
@@ -1240,7 +1237,10 @@ export const FullPlayerDrawer: React.FC<FullPlayerDrawerProps> = ({
   return (
     <>
       {/* Full-Bleed Backdrop Layer (z-50) */}
-      <div className="fixed inset-0 z-50 overflow-hidden bg-black" style={swipeTransformStyle}>
+      <div
+        className={`fixed ${partial ? 'inset-x-0 bottom-0 top-[12dvh] rounded-t-3xl melodic-player-panel' : 'inset-0'} z-50 overflow-hidden bg-black`}
+        style={swipeTransformStyle}
+      >
         {!coverFailed ? (
           <img
             src={coverUrl}

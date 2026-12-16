@@ -1,6 +1,7 @@
 package app.melodic.player;
 
 import android.Manifest;
+import android.content.ActivityNotFoundException;
 import android.content.ContentResolver;
 import android.content.Intent;
 import android.database.Cursor;
@@ -91,6 +92,29 @@ public class MelodicAudioPlugin extends Plugin {
         JSObject ret = new JSObject();
         ret.put("origin", ensureLoopbackOrigin());
         call.resolve(ret);
+    }
+
+    @PluginMethod
+    public void openYouTube(PluginCall call) {
+        String videoId = call.getString("videoId", "");
+        if (!videoId.matches("^[A-Za-z0-9_-]{11}$")) {
+            call.reject("Invalid YouTube video ID");
+            return;
+        }
+        Uri uri = Uri.parse("https://www.youtube.com/watch?v=" + videoId);
+        Intent intent = new Intent(Intent.ACTION_VIEW, uri);
+        intent.setPackage("com.google.android.youtube");
+        try {
+            getActivity().startActivity(intent);
+            call.resolve();
+        } catch (ActivityNotFoundException e) {
+            try {
+                getActivity().startActivity(new Intent(Intent.ACTION_VIEW, uri));
+                call.resolve();
+            } catch (ActivityNotFoundException fallbackError) {
+                call.reject("No app can open the YouTube link", fallbackError);
+            }
+        }
     }
 
     @PluginMethod

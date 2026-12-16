@@ -30,7 +30,6 @@ import {
   Info,
   Layers,
   Palette,
-  PlaySquare,
   Radio,
   RefreshCw,
   RotateCcw,
@@ -61,7 +60,6 @@ import type {
   AudioEngineSettings,
   DisplaySettings,
   Language,
-  MiniPlayerStyle,
   PlatformId,
   PlayerBackground,
   PlayerLayout,
@@ -91,7 +89,6 @@ interface SettingsViewProps {
   accentColor: string;
   customBg: string;
   homeHeroImage: string;
-  miniStyle: MiniPlayerStyle;
   playerLayout: PlayerLayout;
   playerBg: PlayerBackground;
   visualizerEnabled: boolean;
@@ -99,7 +96,6 @@ interface SettingsViewProps {
   restoreMode: RestoreMode;
   insertPos: 'start' | 'end';
   continueQueue: boolean;
-  proxyHost: string;
   stats: { plays: number; liked: number; playlists: number; downloads: number; catalog: number; recent: number; hidden?: number };
   prefs: Record<string, boolean>;
   tasteGenres: string[];
@@ -112,7 +108,6 @@ interface SettingsViewProps {
   onTogglePref: (key: string) => void;
   onUpdateProfile: (p: UserProfile) => void;
   onToggleTasteGenre: (g: string) => void;
-  onSetMiniStyle: (s: MiniPlayerStyle) => void;
   onSetPlayerLayout: (l: PlayerLayout) => void;
   onSetPlayerBg: (bg: PlayerBackground) => void;
   onSetVisualizer: (v: boolean) => void;
@@ -120,7 +115,6 @@ interface SettingsViewProps {
   onSetRestoreMode: (m: RestoreMode) => void;
   onToggleInsertPos: () => void;
   onSetContinueQueue: (v: boolean) => void;
-  onSetProxyHost: (h: string) => void;
   onSetAccentColor: (c: string) => void;
   onSetCustomBg: (url: string) => void;
   onUploadCustomBg: (file: File) => void;
@@ -160,7 +154,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   accentColor,
   customBg,
   homeHeroImage,
-  miniStyle,
   playerLayout,
   playerBg,
   visualizerEnabled,
@@ -168,7 +161,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   restoreMode,
   insertPos,
   continueQueue,
-  proxyHost,
   stats,
   prefs,
   tasteGenres,
@@ -181,7 +173,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   onTogglePref,
   onUpdateProfile,
   onToggleTasteGenre,
-  onSetMiniStyle,
   onSetPlayerLayout,
   onSetPlayerBg,
   onSetVisualizer,
@@ -189,7 +180,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   onSetRestoreMode,
   onToggleInsertPos,
   onSetContinueQueue,
-  onSetProxyHost,
   onSetAccentColor,
   onSetCustomBg,
   onUploadCustomBg,
@@ -220,7 +210,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [draftName, setDraftName] = useState(profile.name);
   const [draftHandle, setDraftHandle] = useState(profile.handle);
   const [draftTags, setDraftTags] = useState(profile.tags);
-  const [draftProxy, setDraftProxy] = useState(proxyHost);
   const [draftApiOrigin, setDraftApiOrigin] = useState(() => getAndroidApiOrigin());
   const [draftBg, setDraftBg] = useState(() => (customBg.startsWith('http') ? customBg : ''));
   const [draftHero, setDraftHero] = useState(() => (homeHeroImage.startsWith('http') ? homeHeroImage : ''));
@@ -286,7 +275,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       setDraftHandle(profile.handle);
       setDraftTags(profile.tags);
     }
-    if (k === 'proxy') setDraftProxy(proxyHost);
     if (k === 'customization') {
       setDraftBg(customBg.startsWith('http') ? customBg : '');
       setDraftHero(homeHeroImage.startsWith('http') ? homeHeroImage : '');
@@ -341,10 +329,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       general: translate(lang, 'general'),
       audio: translate(lang, 'audio'),
       cache: translate(lang, 'cache'),
-      proxy: translate(lang, 'proxy'),
       view: translate(lang, 'view'),
       player: translate(lang, 'playerSettings'),
-      miniplayer: translate(lang, 'miniplayer'),
       customization: translate(lang, 'customization'),
       import_menu: translate(lang, 'import'),
       network_folders: es ? 'Carpetas indexadas de red' : 'Network indexing folders',
@@ -459,7 +445,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             >
               <div>
                 <p className="text-sm font-semibold text-white">{es ? 'Cerrar sesiones conectadas' : 'Sign out of connected services'}</p>
-                <p className="text-xs text-zinc-400">{es ? 'Desconectar YouTube y otras cuentas' : 'Disconnect YouTube and other accounts'}</p>
+                <p className="text-xs text-zinc-400">{es ? 'Desconectar Google y otras cuentas' : 'Disconnect Google and other accounts'}</p>
               </div>
               <ChevronRight className="w-4 h-4 text-zinc-500" />
             </button>
@@ -473,8 +459,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               <h3 className="font-display text-lg font-bold text-white">Melodic Open Edition</h3>
               <p className="text-xs text-zinc-400 mt-1">
                 {es
-                  ? 'Todas las funciones desbloqueadas localmente (EQ 32 bandas, YouTube, M3U/CSV).'
-                  : 'All local features unlocked (32-band EQ, YouTube, M3U/CSV import).'}
+                  ? 'Todas las funciones desbloqueadas localmente (EQ 32 bandas, YouTube Music, M3U/CSV).'
+                  : 'All local features unlocked (32-band EQ, YouTube Music, M3U/CSV import).'}
               </p>
             </div>
             <button
@@ -628,41 +614,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           </div>
         )}
 
-        {subpage === 'proxy' && (
-          <div className="rounded-2xl bg-zinc-900/70 border border-white/10 p-5 space-y-4">
-            <div className="flex items-center justify-between">
-              <span className="text-sm font-semibold text-white">
-                {es ? 'Usar instancia Piped propia' : 'Custom Piped / Proxy host'}
-              </span>
-              <Toggle
-                active={!!prefs.use_proxy}
-                label={es ? 'Usar instancia Piped propia' : 'Use a custom Piped instance'}
-                onClick={() => onTogglePref('use_proxy')}
-              />
-            </div>
-            <div>
-              <label className="block text-xs text-zinc-400 mb-1.5">URL</label>
-              <input
-                value={draftProxy}
-                onChange={(e) => setDraftProxy(e.target.value)}
-                placeholder="https://pipedapi.kavin.rocks"
-                className="w-full h-11 px-3.5 rounded-xl bg-zinc-950 border border-white/10 text-sm text-white"
-              />
-            </div>
-            <button
-              type="button"
-              onClick={() => {
-                onSetProxyHost(draftProxy.trim());
-                onToast(translate(lang, 'save'));
-              }}
-              className="w-full h-11 rounded-xl font-semibold text-sm text-zinc-950"
-              style={{ backgroundColor: accentColor }}
-            >
-              {translate(lang, 'save')}
-            </button>
-          </div>
-        )}
-
         {subpage === 'view' && (
           <div className="divide-y divide-white/5 rounded-2xl bg-zinc-900/70 border border-white/10 overflow-hidden">
             <div className="flex items-center justify-between px-4 py-3.5">
@@ -681,22 +632,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 onClick={() => onSetShowPlatformTag(!showPlatformTag)}
               />
             </div>
-          </div>
-        )}
-
-        {subpage === 'miniplayer' && (
-          <div className="divide-y divide-white/5 rounded-2xl bg-zinc-900/70 border border-white/10 overflow-hidden">
-            {(['pill', 'standard', 'minimal', 'deck'] as const).map((s) => (
-              <button
-                key={s}
-                type="button"
-                onClick={() => onSetMiniStyle(s)}
-                className="w-full flex items-center justify-between px-4 py-3.5 hover:bg-white/[0.04]"
-              >
-                <span className="text-sm font-semibold text-white capitalize">{s}</span>
-                {miniStyle === s && <span style={{ color: accentColor }}>✓</span>}
-              </button>
-            ))}
           </div>
         )}
 
@@ -1740,7 +1675,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               onUpdateDisplaySettings({ showNetworkAlbumArt: !displaySettings.showNetworkAlbumArt })
             }
           />
-          <Row icon={Database} label={translate(lang, 'proxy')} onClick={() => openSub('proxy')} />
         </div>
       </div>
 
@@ -1826,7 +1760,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           />
           <Row icon={Eye} label={translate(lang, 'view')} onClick={() => openSub('view')} />
           <Row icon={Disc} label={translate(lang, 'playerSettings')} detail={playerLayout} onClick={() => openSub('player')} />
-          <Row icon={PlaySquare} label={translate(lang, 'miniplayer')} detail={miniStyle} onClick={() => openSub('miniplayer')} />
           <Row icon={Sparkles} label={translate(lang, 'yourServices')} onClick={onOpenServices} />
         </div>
       </div>

@@ -23,7 +23,6 @@ export type LibrarySubtab =
 export type SearchChip = 'all' | 'tracks' | 'albums' | 'artists' | 'playlists';
 export type SortMode = 'recent' | 'alpha' | 'count';
 export type RepeatMode = 'off' | 'all' | 'one';
-export type MiniPlayerStyle = 'pill' | 'standard' | 'minimal' | 'deck';
 export type PlayerLayout = 'standard' | 'vinyl' | 'big';
 export type PlayerBackground = 'none' | 'tint' | 'unified' | 'cover' | 'color';
 export type RestoreMode = 'nothing' | 'track';
@@ -146,7 +145,7 @@ export interface UserProfile {
   tags: string;
 }
 
-export interface YouTubeAccount {
+export interface GoogleAccount {
   email?: string;
   name?: string;
   photoUrl?: string;
@@ -164,12 +163,18 @@ export type SettingsSubpageKey =
   | 'general'
   | 'audio'
   | 'cache'
-  | 'proxy'
   | 'view'
   | 'player'
-  | 'miniplayer'
   | 'customization'
   | 'import_menu'
   | 'network_folders'
   | 'other_library'
   | 'app_info';
+
+export interface RemoteCollection {
+  kind: 'playlist' | 'artist';
+  id: string;
+  title: string;
+  subtitle: string;
+  cover: string;
+}

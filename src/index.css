@@ -46,7 +46,7 @@
   }
 
   .pt-safe-top {
-    padding-top: max(1.25rem, calc(env(safe-area-inset-top, 0px) + 0.75rem));
+    padding-top: max(2.25rem, calc(env(safe-area-inset-top, 0px) + 0.75rem));
   }
 
   .pb-safe {
@@ -288,29 +288,19 @@ input[type="range"].melodic-range::-moz-range-thumb {
   box-shadow: 0 1px 4px rgba(0, 0, 0, 0.5);
 }
 
-#melodic-yt-host,
-#melodic-yt-host iframe {
-  pointer-events: none !important;
+@keyframes melodic-player-panel-in {
+  from { transform: translateY(100%); }
+  to { transform: translateY(0); }
 }
 
-#melodic-yt-host {
-  position: fixed !important;
-  top: 0 !important;
-  left: 0 !important;
-  width: 320px !important;
-  height: 220px !important;
-  opacity: 1 !important;
-  z-index: 0 !important;
-  overflow: hidden !important;
-  border-radius: 0 !important;
-  box-shadow: none !important;
+.melodic-player-panel {
+  animation: melodic-player-panel-in 200ms ease-out;
 }
 
-#melodic-yt-host iframe {
-  width: 100% !important;
-  height: 100% !important;
-  display: block !important;
-  border: 0 !important;
+@media (prefers-reduced-motion: reduce) {
+  .melodic-player-panel {
+    animation: none;
+  }
 }
 
 .melodic-reduce-effects,

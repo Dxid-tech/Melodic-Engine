@@ -47,6 +47,7 @@ export interface AndroidScannedTrack {
 }
 
 interface MelodicAudioNativePlugin {
+  openYouTube(options: { videoId: string }): Promise<void>;
   ensureNotificationPermission(): Promise<{ granted?: boolean }>;
   checkAudioPermission(): Promise<{ granted?: boolean }>;
   ensureAudioPermission(): Promise<{ granted?: boolean }>;
@@ -71,6 +72,17 @@ interface MelodicAudioNativePlugin {
 }
 
 const MelodicAudio = registerPlugin<MelodicAudioNativePlugin>('MelodicAudio');
+
+export async function openYouTubeVideo(videoId: string): Promise<void> {
+  if (!/^[A-Za-z0-9_-]{11}$/.test(videoId)) throw new Error('Invalid YouTube video ID');
+  if (isAndroidApkRuntime()) {
+    await MelodicAudio.openYouTube({ videoId });
+  } else {
+    const opened = window.open(`https://www.youtube.com/watch?v=${videoId}`, '_blank');
+    if (!opened) throw new Error('YouTube window was blocked');
+    opened.opener = null;
+  }
+}
 
 export function isAndroidApkRuntime(): boolean {
   if (typeof window === 'undefined') return false;
@@ -347,15 +359,21 @@ async function callNativeApiFallback(
     const method = (init?.method || 'GET').toUpperCase();
     const headers = normalizeHeadersRecord(init?.headers);
     const body = typeof init?.body === 'string' ? init.body : '';
-    const res = await MelodicAudio.apiRequest({
+    const request = MelodicAudio.apiRequest({
       path: pathWithQuery,
       method,
       headers,
       body,
     });
-    if (init?.signal?.aborted) {
-      throw new DOMException('Aborted', 'AbortError');
-    }
+    const signal = init?.signal;
+    const res = signal
+      ? await new Promise<Awaited<typeof request>>((resolve, reject) => {
+          const onAbort = () => reject(new DOMException('Aborted', 'AbortError'));
+          signal.addEventListener('abort', onAbort, { once: true });
+          if (signal.aborted) onAbort();
+          request.then(resolve, reject).finally(() => signal.removeEventListener('abort', onAbort));
+        })
+      : await request;
     return new Response(res.body || '{}', {
       status: res.status || 200,
       headers: { 'Content-Type': 'application/json' },

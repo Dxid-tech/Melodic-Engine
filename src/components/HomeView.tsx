@@ -32,6 +32,7 @@ interface HomeViewProps {
   onSeeAllLibrary: (subtab?: 'songs' | 'favorites') => void;
   onOpenContext: (track: Track) => void;
   homeHeroImage?: string;
+  youtubeActive?: boolean;
   customBgActive?: boolean;
   onUploadHomeHero?: (file: File) => void;
   onResetHomeHero?: () => void;
@@ -62,6 +63,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
   onSeeAllLibrary,
   onOpenContext,
   homeHeroImage,
+  youtubeActive = false,
   customBgActive = false,
   onUploadHomeHero,
   onResetHomeHero,
@@ -329,9 +331,15 @@ export const HomeView: React.FC<HomeViewProps> = ({
       {/* Hero Visual (Wider Custom Image/GIF or Dot-Matrix Wave) + My Vibe CTA */}
       {!usePreviousUi && (
         <section className="pt-1 sm:pt-2">
-          {(!reduceEffects || Boolean(homeHeroImage)) && (
+          {(!reduceEffects || Boolean(homeHeroImage) || youtubeActive) && (
             <div className="relative flex items-center justify-center w-full">
-              {homeHeroImage ? (
+              {youtubeActive ? (
+                <div
+                  id="melodic-yt-home-target"
+                  className="w-full max-w-[520px] min-h-[200px] aspect-video bg-black"
+                  aria-label={es ? 'Vídeo en reproducción' : 'Video playback'}
+                />
+              ) : homeHeroImage ? (
                 <div className="relative w-full h-64 sm:h-80 md:h-96 rounded-3xl overflow-hidden border border-white/10 bg-zinc-950 shadow-2xl">
                   <img
                     src={homeHeroImage}
@@ -352,7 +360,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
                 />
               )}
 
-              {(onUploadHomeHero || onUploadCustomBg) && (
+              {!youtubeActive && (onUploadHomeHero || onUploadCustomBg) && (
                 <div ref={heroMenuRef} className="absolute top-3 right-3 z-20">
                   <button
                     type="button"

@@ -248,30 +248,8 @@ public class MediaPlaybackService extends Service {
                 wifiLock.acquire();
             } catch (Exception ignored) {}
         }
-        if (audioManager != null) {
-            try {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                    if (audioFocusRequest == null) {
-                        AudioAttributes attrs = new AudioAttributes.Builder()
-                            .setUsage(AudioAttributes.USAGE_MEDIA)
-                            .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
-                            .build();
-                        audioFocusRequest = new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
-                            .setAudioAttributes(attrs)
-                            .setAcceptsDelayedFocusGain(true)
-                            .setOnAudioFocusChangeListener(focusListener)
-                            .build();
-                    }
-                    audioManager.requestAudioFocus(audioFocusRequest);
-                } else {
-                    audioManager.requestAudioFocus(
-                        focusListener,
-                        AudioManager.STREAM_MUSIC,
-                        AudioManager.AUDIOFOCUS_GAIN
-                    );
-                }
-            } catch (Exception ignored) {}
-        }
+        // Audio focus is owned by the WebView media element; a second request here makes the
+        // WebView lose focus and pause the track about a second after it starts.
     }
 
     private void releasePlaybackResources() {
