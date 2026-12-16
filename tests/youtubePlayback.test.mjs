@@ -35,6 +35,7 @@ globalThis.document = {
 };
 globalThis.window = {
   location: { protocol: 'https:', hostname: 'example.test', port: '', origin: 'https://example.test' },
+  innerHeight: 844,
   addEventListener() {},
   removeEventListener() {},
   setTimeout,
@@ -71,7 +72,13 @@ test('plays the selected video through the visible YouTube player', async () => 
   let ytHomeTop = 410;
   const ytHomeTarget = {
     isConnected: true,
-    getBoundingClientRect: () => ({ top: ytHomeTop, left: 18, width: 324, height: 202 }),
+    getBoundingClientRect: () => ({
+      top: ytHomeTop,
+      bottom: ytHomeTop + 202,
+      left: 18,
+      width: 324,
+      height: 202,
+    }),
   };
   audioEngine.setYtHomeTarget(ytHomeTarget);
   assert.equal(elements.get('melodic-yt-host').style.top, '410px');
@@ -79,8 +86,13 @@ test('plays the selected video through the visible YouTube player', async () => 
   assert.equal(elements.get('melodic-yt-host').style.width, '324px');
   assert.equal(elements.get('melodic-yt-host').style.height, '202px');
   assert.ok(classes.has('melodic-yt-home'));
-  ytHomeTop = 150;
-  assert.equal(elements.get('melodic-yt-host').style.top, '410px');
+  ytHomeTop = -40;
+  audioEngine.updateYtHostLayout();
+  assert.ok(!classes.has('melodic-yt-home'));
+  assert.equal(elements.get('melodic-yt-host').style.position, '');
+  ytHomeTop = 410;
+  audioEngine.updateYtHostLayout();
+  assert.ok(classes.has('melodic-yt-home'));
   audioEngine.setYtHomeTarget(null);
   assert.equal(elements.get('melodic-yt-host').style.position, '');
   assert.ok(!classes.has('melodic-yt-home'));

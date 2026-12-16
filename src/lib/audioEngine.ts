@@ -798,7 +798,10 @@ class MelodicAudioEngine {
     const target = this.ytHomeTarget;
     if (this.ytMode && target?.isConnected) {
       const rect = target.getBoundingClientRect();
-      if (rect.width >= 200 && rect.height >= 200) {
+      const safeTop = Math.max(72, window.innerHeight * 0.08);
+      const targetIsVisible =
+        rect.top >= safeTop && rect.bottom <= window.innerHeight && rect.width >= 200 && rect.height >= 200;
+      if (targetIsVisible) {
         Object.assign(host.style, {
           position: 'fixed',
           top: `${rect.top}px`,
@@ -838,11 +841,13 @@ class MelodicAudioEngine {
     }
     if (this.ytHomeTarget) {
       window.removeEventListener('resize', this.updateYtHomePosition);
+      document.removeEventListener('scroll', this.updateYtHomePosition, true);
       this.ytHomeTargetResizeObserver?.disconnect();
     }
     this.ytHomeTarget = target;
     if (target) {
       window.addEventListener('resize', this.updateYtHomePosition);
+      document.addEventListener('scroll', this.updateYtHomePosition, true);
       if (typeof ResizeObserver !== 'undefined') {
         this.ytHomeTargetResizeObserver = new ResizeObserver(this.updateYtHomePosition);
         this.ytHomeTargetResizeObserver.observe(target);

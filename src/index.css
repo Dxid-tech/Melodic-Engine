@@ -307,11 +307,11 @@ input[type="range"].melodic-range::-moz-range-thumb {
 }
 
 .melodic-yt-active:not(.melodic-yt-home):not(.melodic-yt-expanded) #melodic-yt-host {
-  top: calc(env(safe-area-inset-top, 0px) + 8px);
+  top: max(72px, calc(env(safe-area-inset-top, 0px) + 8px));
   left: 50%;
   right: auto;
   width: min(240px, calc(100vw - 24px));
-  height: 200px;
+  height: 160px;
   transform: translateX(-50%);
   border-radius: 50%;
 }
