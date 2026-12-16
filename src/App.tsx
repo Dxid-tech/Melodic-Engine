@@ -1865,6 +1865,15 @@ export default function App() {
     }
   }, []);
 
+  useEffect(() => {
+    const showHomeVideo =
+      youtubeActive && activeTab === 'home' && !fullPlayerOpen && detailStack.length === 0;
+    audioEngine.setYtHomeTarget(
+      showHomeVideo ? document.getElementById('melodic-yt-home-target') : null
+    );
+    return () => audioEngine.setYtHomeTarget(null);
+  }, [activeTab, detailStack.length, fullPlayerOpen, youtubeActive]);
+
   const handleImportLink = async (rawUrl: string, titleOpt?: string, artistOpt?: string) => {
     const url = rawUrl.trim();
     setImportLinkError(null);
@@ -4356,9 +4365,7 @@ export default function App() {
     <div
       className={`melodic-app-shell h-screen w-full overflow-hidden flex ${
         forcePhone ? 'flex-col' : 'flex-col lg:flex-row'
-      } ${displaySettings.reduceEffects ? 'melodic-reduce-effects' : ''} ${
-        youtubeActive ? 'melodic-youtube-active' : ''
-      } bg-black text-zinc-100 relative`}
+      } ${displaySettings.reduceEffects ? 'melodic-reduce-effects' : ''} bg-black text-zinc-100 relative`}
       onDragOver={(e) => {
         if (e.dataTransfer?.types?.includes('Files')) {
           e.preventDefault();
@@ -4636,6 +4643,7 @@ export default function App() {
                 setActiveSheet('trackContext');
               }}
               homeHeroImage={resolvedHomeHero}
+              youtubeActive={youtubeActive}
               customBgActive={Boolean(resolvedCustomBg)}
               onUploadHomeHero={(file) => void handleUploadHomeHero(file)}
               onResetHomeHero={handleResetHomeHero}

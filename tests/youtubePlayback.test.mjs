@@ -18,8 +18,15 @@ globalThis.Audio = FakeAudio;
 globalThis.localStorage = { getItem: () => null };
 globalThis.document = {
   hidden: false,
-  documentElement: { classList: { toggle(name, enabled) { enabled ? classes.add(name) : classes.delete(name); } } },
+  documentElement: {
+    classList: {
+      toggle(name, enabled) { enabled ? classes.add(name) : classes.delete(name); },
+      add(name) { classes.add(name); },
+      remove(name) { classes.delete(name); },
+    },
+  },
   addEventListener() {},
+  removeEventListener() {},
   getElementById: (id) => elements.get(id) || null,
   querySelector: () => null,
   createElement: () => ({ id: '', style: {} }),
@@ -28,6 +35,8 @@ globalThis.document = {
 };
 globalThis.window = {
   location: { protocol: 'https:', hostname: 'example.test', port: '', origin: 'https://example.test' },
+  addEventListener() {},
+  removeEventListener() {},
   setTimeout,
   clearTimeout,
   setInterval,
@@ -59,6 +68,18 @@ test('plays the selected video through the visible YouTube player', async () => 
   assert.equal(audioEngine.ytMode, true);
   assert.equal(elements.get('melodic-yt-host').style.display, 'block');
   assert.ok(classes.has('melodic-yt-active'));
+  audioEngine.setYtHomeTarget({
+    isConnected: true,
+    getBoundingClientRect: () => ({ top: 410, left: 18, width: 324, height: 202 }),
+  });
+  assert.equal(elements.get('melodic-yt-host').style.top, '410px');
+  assert.equal(elements.get('melodic-yt-host').style.left, '18px');
+  assert.equal(elements.get('melodic-yt-host').style.width, '324px');
+  assert.equal(elements.get('melodic-yt-host').style.height, '202px');
+  assert.ok(classes.has('melodic-yt-home'));
+  audioEngine.setYtHomeTarget(null);
+  assert.equal(elements.get('melodic-yt-host').style.position, '');
+  assert.ok(!classes.has('melodic-yt-home'));
   audioEngine.setOverlayHidden(true);
   assert.ok(classes.has('melodic-yt-sheet-open'));
   assert.equal(elements.get('melodic-yt-host').style.display, 'block');

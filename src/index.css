@@ -61,10 +61,6 @@
     linear-gradient(180deg, #09090b, #050506 72%);
 }
 
-.melodic-app-shell.melodic-youtube-active {
-  padding-top: 300px;
-}
-
 .melodic-app-shell button {
   -webkit-tap-highlight-color: transparent;
 }

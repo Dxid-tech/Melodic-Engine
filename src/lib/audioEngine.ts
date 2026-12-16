@@ -172,6 +172,9 @@ class MelodicAudioEngine {
   private plainAudio: HTMLAudioElement;
   private usingPlainAudio = false;
   private fallbackDirectUrl: string | null = null;
+  private ytHomeTarget: HTMLElement | null = null;
+  private ytHomeTargetResizeObserver: ResizeObserver | null = null;
+  private readonly updateYtHomePosition = () => this.updateYtHostLayout();
 
   public ytMode = false;
   public ytDuration = 0;
@@ -792,7 +795,64 @@ class MelodicAudioEngine {
     const host = document.getElementById('melodic-yt-host');
     if (!host) return;
 
+    const target = this.ytHomeTarget;
+    if (this.ytMode && target?.isConnected) {
+      const rect = target.getBoundingClientRect();
+      if (rect.width >= 200 && rect.height >= 200) {
+        Object.assign(host.style, {
+          position: 'fixed',
+          top: `${rect.top}px`,
+          left: `${rect.left}px`,
+          right: 'auto',
+          bottom: 'auto',
+          width: `${rect.width}px`,
+          height: `${rect.height}px`,
+          zIndex: '20',
+          borderRadius: '0',
+        });
+        host.style.display = 'block';
+        document.documentElement.classList.add('melodic-yt-home');
+        return;
+      }
+    }
+
+    document.documentElement.classList.remove('melodic-yt-home');
+    Object.assign(host.style, {
+      position: '',
+      top: '',
+      left: '',
+      right: '',
+      bottom: '',
+      width: '',
+      height: '',
+      zIndex: '',
+      borderRadius: '',
+    });
     host.style.display = this.ytMode ? 'block' : 'none';
+  }
+
+  public setYtHomeTarget(target: HTMLElement | null) {
+    if (this.ytHomeTarget === target) {
+      this.updateYtHostLayout();
+      return;
+    }
+    if (this.ytHomeTarget) {
+      window.removeEventListener('resize', this.updateYtHomePosition);
+      document.removeEventListener('scroll', this.updateYtHomePosition, true);
+      this.ytHomeTargetResizeObserver?.disconnect();
+    }
+    this.ytHomeTarget = target;
+    if (target) {
+      window.addEventListener('resize', this.updateYtHomePosition);
+      document.addEventListener('scroll', this.updateYtHomePosition, true);
+      if (typeof ResizeObserver !== 'undefined') {
+        this.ytHomeTargetResizeObserver = new ResizeObserver(this.updateYtHomePosition);
+        this.ytHomeTargetResizeObserver.observe(target);
+      }
+    } else {
+      this.ytHomeTargetResizeObserver = null;
+    }
+    this.updateYtHostLayout();
   }
 
   public setYtFullscreenVisible(visible: boolean) {
