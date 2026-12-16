@@ -209,53 +209,76 @@ public final class MelodicNativeApi {
     }
 
     private static String resolveYtAudioUrl(String videoId) {
-        String visitorData = fetchVisitorData();
-        // YouTube Music Innertube clients, called directly from the device's own IP
-        String[][] clients = new String[][] {
-            { "ANDROID_MUSIC", "7.27.52", "com.google.android.apps.youtube.music/7.27.52 (Linux; U; Android 14; en_US) gzip", "21" },
+        final String visitorData = fetchVisitorData();
+        // YouTube Music Innertube clients, called in parallel from the device's own IP
+        final String[][] clients = new String[][] {
             { "ANDROID_VR", "1.56.21", "com.google.android.apps.youtube.vr.oculus/1.56.21 (Linux; U; Android 12L) gzip", "28" },
             { "IOS_MUSIC", "7.27.0", "com.google.ios.youtubemusic/7.27.0 (iPhone16,2; U; CPU iOS 17_5_1 like Mac OS X;)", "26" },
+            { "ANDROID_MUSIC", "7.27.52", "com.google.android.apps.youtube.music/7.27.52 (Linux; U; Android 14; en_US) gzip", "21" },
         };
-        for (String[] c : clients) {
-            try {
-                JSONObject clientObj = new JSONObject();
-                clientObj.put("clientName", c[0]);
-                clientObj.put("clientVersion", c[1]);
-                clientObj.put("hl", "en");
-                clientObj.put("gl", "US");
-                if (c[0].startsWith("ANDROID")) {
-                    clientObj.put("androidSdkVersion", 34);
-                }
-                JSONObject ctx = new JSONObject();
-                ctx.put("client", clientObj);
-                JSONObject payload = new JSONObject();
-                payload.put("videoId", videoId);
-                payload.put("context", ctx);
-                payload.put("contentCheckOk", true);
-                payload.put("racyCheckOk", true);
-
-                Map<String, String> hdr = new HashMap<>();
-                hdr.put("Content-Type", "application/json");
-                hdr.put("User-Agent", c[2]);
-                hdr.put("X-YouTube-Client-Name", c[3]);
-                hdr.put("X-YouTube-Client-Version", c[1]);
-                if (!visitorData.isEmpty()) {
-                    hdr.put("X-Goog-Visitor-Id", visitorData);
-                }
-                HttpResp resp = httpPost(YTM_ORIGIN + "/youtubei/v1/player?prettyPrint=false", payload.toString(), hdr, 2500);
-                if (resp.status >= 200 && resp.status < 300 && resp.body != null) {
-                    JSONObject data = new JSONObject(resp.body);
-                    JSONObject streamingData = data.optJSONObject("streamingData");
-                    if (streamingData != null) {
-                        String best = pickBestAudioUrl(streamingData.optJSONArray("adaptiveFormats"));
-                        if (best == null) {
-                            best = pickBestAudioUrl(streamingData.optJSONArray("formats"));
-                        }
-                        if (best != null) return best;
-                    }
-                }
-            } catch (Exception ignored) {}
+        java.util.concurrent.ExecutorService pool = java.util.concurrent.Executors.newFixedThreadPool(clients.length);
+        java.util.concurrent.ExecutorCompletionService<String> done = new java.util.concurrent.ExecutorCompletionService<>(pool);
+        try {
+            for (final String[] c : clients) {
+                done.submit(() -> resolveYtAudioWithClient(videoId, c, visitorData));
+            }
+            long deadline = System.currentTimeMillis() + 9000L;
+            for (int i = 0; i < clients.length; i++) {
+                long left = deadline - System.currentTimeMillis();
+                if (left <= 0) break;
+                java.util.concurrent.Future<String> f = done.poll(left, java.util.concurrent.TimeUnit.MILLISECONDS);
+                if (f == null) break;
+                try {
+                    String url = f.get();
+                    if (url != null) return url;
+                } catch (Exception ignored) {}
+            }
+        } catch (Exception ignored) {
+        } finally {
+            pool.shutdownNow();
         }
+        return null;
+    }
+
+    private static String resolveYtAudioWithClient(String videoId, String[] c, String visitorData) {
+        try {
+            JSONObject clientObj = new JSONObject();
+            clientObj.put("clientName", c[0]);
+            clientObj.put("clientVersion", c[1]);
+            clientObj.put("hl", "en");
+            clientObj.put("gl", "US");
+            if (c[0].startsWith("ANDROID")) {
+                clientObj.put("androidSdkVersion", 34);
+            }
+            JSONObject ctx = new JSONObject();
+            ctx.put("client", clientObj);
+            JSONObject payload = new JSONObject();
+            payload.put("videoId", videoId);
+            payload.put("context", ctx);
+            payload.put("contentCheckOk", true);
+            payload.put("racyCheckOk", true);
+
+            Map<String, String> hdr = new HashMap<>();
+            hdr.put("Content-Type", "application/json");
+            hdr.put("User-Agent", c[2]);
+            hdr.put("X-YouTube-Client-Name", c[3]);
+            hdr.put("X-YouTube-Client-Version", c[1]);
+            if (!visitorData.isEmpty()) {
+                hdr.put("X-Goog-Visitor-Id", visitorData);
+            }
+            HttpResp resp = httpPost(YTM_ORIGIN + "/youtubei/v1/player?prettyPrint=false", payload.toString(), hdr, 8000);
+            if (resp.status >= 200 && resp.status < 300 && resp.body != null) {
+                JSONObject data = new JSONObject(resp.body);
+                JSONObject streamingData = data.optJSONObject("streamingData");
+                if (streamingData != null) {
+                    String best = pickBestAudioUrl(streamingData.optJSONArray("adaptiveFormats"));
+                    if (best == null) {
+                        best = pickBestAudioUrl(streamingData.optJSONArray("formats"));
+                    }
+                    return best;
+                }
+            }
+        } catch (Exception ignored) {}
         return null;
     }
 

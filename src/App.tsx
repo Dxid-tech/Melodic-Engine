@@ -249,9 +249,15 @@ export default function App() {
   const [hiddenTrackIds, setHiddenTrackIds] = useState<Set<string>>(
     () => new Set(readJson<string[]>('melodic_hidden_ids', []))
   );
-  const [unavailableVideoIds, setUnavailableVideoIds] = useState<Set<string>>(
-    () => new Set(readJson<string[]>('melodic_unavailable_ids', []))
-  );
+  const [unavailableVideoIds, setUnavailableVideoIds] = useState<Set<string>>(() => {
+    // One-time reset: earlier versions hid songs after a single transient failure
+    if (!localStorage.getItem('melodic_unavail_reset_v2')) {
+      localStorage.setItem('melodic_unavail_reset_v2', '1');
+      localStorage.removeItem('melodic_unavailable_ids');
+      return new Set<string>();
+    }
+    return new Set(readJson<string[]>('melodic_unavailable_ids', []));
+  });
   const [subscriptions, setSubscriptions] = useState<RemoteCollection[]>(() =>
     readJson<RemoteCollection[]>('melodic_subscriptions', [])
   );
@@ -270,6 +276,7 @@ export default function App() {
   }, []);
   const [remoteCollections, setRemoteCollections] = useState<RemoteCollection[]>([]);
   const unavailableVideoIdsRef = useRef(unavailableVideoIds);
+  const ytFailureRef = useRef({ at: 0, count: 0 });
   const [importedTracks, setImportedTracks] = useState<Track[]>(() =>
     readJson<Track[]>('melodic_imported_tracks', [])
   );
@@ -1730,38 +1737,19 @@ export default function App() {
     audioEngine.onYtError = (videoId, code) => {
       const current = currentTrackRef.current;
       if (isUnavailableYouTubeError(code) && current && isUnavailableTrack(current, new Set([videoId]))) {
-        const unavailable = new Set(unavailableVideoIdsRef.current);
-        unavailable.add(videoId);
-        unavailableVideoIdsRef.current = unavailable;
-        setUnavailableVideoIds(unavailable);
-        try {
-          localStorage.setItem('melodic_unavailable_ids', JSON.stringify(Array.from(unavailable).slice(-2000)));
-        } catch {
-          // Storage full or unavailable
-        }
-        const oldActive = activeListRef.current;
-        const oldIndex = currentIndexRef.current;
-        const activeResult = removeUnavailableFromQueue(oldActive, videoId, oldIndex);
-        const nextQueue = removeUnavailableFromQueue(queueRef.current, videoId, oldIndex).remaining;
-        const nextShuffled = removeUnavailableFromQueue(shuffledQueueRef.current, videoId, oldIndex).remaining;
-        queueRef.current = nextQueue;
-        shuffledQueueRef.current = nextShuffled;
-        activeListRef.current = activeResult.remaining;
-        setQueue(nextQueue);
-        setShuffledQueue(nextShuffled);
-        currentIndexRef.current = activeResult.nextIndex;
-        if (activeResult.nextIndex >= 0) {
-          playTrackFromList(activeResult.remaining, activeResult.nextIndex);
-        } else {
-          currentTrackRef.current = null;
-          setCurrentIndex(-1);
-          setCurrentTrack(null);
-          setIsPlaying(false);
-          audioEngine.pause();
+        // Transient failures are common, so never hide the song: just move on to the next one
+        const now = Date.now();
+        ytFailureRef.current = now - ytFailureRef.current.at < 6000
+          ? { at: now, count: ytFailureRef.current.count + 1 }
+          : { at: now, count: 1 };
+        const list = activeListRef.current;
+        const nextIdx = currentIndexRef.current + 1;
+        if (ytFailureRef.current.count <= 3 && nextIdx < list.length) {
+          playTrackFromList(list, nextIdx);
         }
         showToast(resolveLanguage(lang) === 'es'
-          ? 'Canción no disponible; ocultada'
-          : 'Unavailable track hidden');
+          ? 'No se pudo reproducir esta canción; revisa tu conexión'
+          : 'Could not play this song; check your connection');
         return;
       }
       showToast(

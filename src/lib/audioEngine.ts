@@ -963,7 +963,7 @@ class MelodicAudioEngine {
       const ytData = await safeApiFetchJson<{ url?: string | null }>(
         `/api/yt-audio?${params.toString()}`,
         {
-          timeoutMs: isAndroidApkRuntime() ? 3000 : 2200,
+          timeoutMs: isAndroidApkRuntime() ? 12000 : 8000,
         }
       );
       if (seq !== this.activeLoadSeq) return;
