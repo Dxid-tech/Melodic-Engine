@@ -145,7 +145,7 @@ export interface UserProfile {
   tags: string;
 }
 
-export interface YouTubeAccount {
+export interface GoogleAccount {
   email?: string;
   name?: string;
   photoUrl?: string;
@@ -163,7 +163,6 @@ export type SettingsSubpageKey =
   | 'general'
   | 'audio'
   | 'cache'
-  | 'proxy'
   | 'view'
   | 'player'
   | 'customization'

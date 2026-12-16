@@ -61,16 +61,7 @@ import {
   savePlaylistsToDb,
   updateLocalAudioTrackMetadata,
 } from './lib/storage';
-import {
-  fetchMyYouTubeLikedWithToken,
-  fetchMyYouTubePlaylistsWithToken,
-  getYouTubeAccessToken,
-  initYouTubeAuth,
-  searchYouTubeWithToken,
-  signInWithYouTubeGoogle,
-  signOutYouTubeGoogle,
-  YouTubeApiError,
-} from './lib/youtubeAuth';
+import { initGoogleAuth, signInWithGoogle, signOutGoogle } from './lib/googleAuth';
 import { resolveLanguage, translate } from './i18n';
 import type {
   AudioEngineSettings,
@@ -93,7 +84,7 @@ import type {
   StreamingSettings,
   Track,
   UserProfile,
-  YouTubeAccount,
+  GoogleAccount,
 } from './types';
 import { HomeView } from './components/HomeView';
 import { SearchView } from './components/SearchView';
@@ -224,7 +215,6 @@ export default function App() {
   const [duration, setDuration] = useState(0);
   const [volume, setVolume] = useState(0.9);
   const [fullPlayerOpen, setFullPlayerOpen] = useState(false);
-  const [youtubeActive, setYoutubeActive] = useState(audioEngine.ytMode);
   const [activeStationLabel, setActiveStationLabel] = useState<string | null>(null);
   const [stationLoading, setStationLoading] = useState(false);
   const [infinityQueue, setInfinityQueue] = useState<boolean>(() => localStorage.getItem('melodic_infinity') !== '0');
@@ -334,7 +324,6 @@ export default function App() {
     () => (localStorage.getItem('melodic_insert_pos') as 'start' | 'end') || 'end'
   );
   const [continueQueue, setContinueQueue] = useState(() => localStorage.getItem('melodic_continue') === '1');
-  const [proxyHost, setProxyHost] = useState(() => localStorage.getItem('melodic_proxy_host') || '');
   const [tasteGenres, setTasteGenres] = useState<string[]>(() =>
     readJson<string[]>('melodic_taste_genres', ['Lo-Fi', 'Synthwave', 'Electronic'])
   );
@@ -342,20 +331,17 @@ export default function App() {
     incognito: localStorage.getItem('melodic_incognito') === '1',
     notif_media: localStorage.getItem('melodic_notif_media') !== '0',
     norm: localStorage.getItem('melodic_norm') === '1',
-    use_proxy: localStorage.getItem('melodic_use_proxy') === '1',
   }));
 
   // Services
   const [connectedServices, setConnectedServices] = useState<string[]>(() =>
     readJson<string[]>('melodic_services', [])
   );
-  const [youtubeAccount, setYoutubeAccount] = useState<YouTubeAccount | null>(() =>
-    readJson<YouTubeAccount | null>('melodic_yt_account', null)
+  const [googleAccount, setGoogleAccount] = useState<GoogleAccount | null>(() =>
+    readJson<GoogleAccount | null>('melodic_yt_account', null)
   );
-  const [youtubeSignedIn, setYoutubeSignedIn] = useState<boolean>(() => !!getYouTubeAccessToken());
-  const [youtubeSyncing, setYoutubeSyncing] = useState(false);
-  const [youtubeSyncError, setYoutubeSyncError] = useState<string | null>(null);
-  const [youtubeApiKey, setYoutubeApiKey] = useState(() => localStorage.getItem('melodic_yt_api_key') || '');
+  const [googleSignedIn, setGoogleSignedIn] = useState<boolean>(false);
+  const [googleAuthError, setGoogleAuthError] = useState<string | null>(null);
 
   // EQ State
   const [eqEnabled, setEqEnabled] = useState(audioEngine.eqEnabled);
@@ -880,23 +866,23 @@ export default function App() {
     }
   }, []);
 
-  // Sync Google / YouTube OAuth state
+  // Sync Google account state
   useEffect(() => {
-    return initYouTubeAuth(
+    return initGoogleAuth(
       (user) => {
-        setYoutubeSignedIn(true);
-        const acc: YouTubeAccount = {
+        setGoogleSignedIn(true);
+        const acc: GoogleAccount = {
           email: user.email || undefined,
           name: user.displayName || undefined,
           photoUrl: user.photoURL || undefined,
           provider: 'google',
           connectedAt: Date.now(),
         };
-        setYoutubeAccount(acc);
+        setGoogleAccount(acc);
         localStorage.setItem('melodic_yt_account', JSON.stringify(acc));
       },
       () => {
-        setYoutubeSignedIn(false);
+        setGoogleSignedIn(false);
       }
     );
   }, []);
@@ -1089,14 +1075,11 @@ export default function App() {
         .slice(-180);
       if (excludeList.length) params.set('exclude', excludeList.join(','));
 
-      const headers: Record<string, string> = {};
-      if (youtubeApiKey) headers['x-youtube-key'] = youtubeApiKey;
-      if (prefs.use_proxy && proxyHost) headers['x-proxy-host'] = proxyHost;
 
       let remoteTracks: Track[] = [];
       const radioData = await safeApiFetchJson<{ tracks?: Track[] }>(
         `/api/radio?${params.toString()}`,
-        { headers, timeoutMs: 10000 }
+        { timeoutMs: 10000 }
       );
       if (radioData?.tracks?.length) {
         remoteTracks = radioData.tracks.filter((t) => !isTrackHidden(t, hiddenTrackIds));
@@ -1126,7 +1109,7 @@ export default function App() {
       }
       return diversifyRadioTracks(merged, seed).slice(0, limit);
     },
-    [getLocalSimilarTracks, hiddenTrackIds, unavailableVideoIds, prefs.use_proxy, proxyHost, youtubeApiKey]
+    [getLocalSimilarTracks, hiddenTrackIds, unavailableVideoIds]
   );
 
   const extendInfinityQueue = useCallback(
@@ -1552,7 +1535,6 @@ export default function App() {
       }
     };
     audioEngine.onYtAutoplayBlocked = (blocked) => setYtBlocked(blocked);
-    audioEngine.onYtModeChange = setYoutubeActive;
     audioEngine.onCodecChange = (codec) => setCurrentCodec(codec);
     audioEngine.onTimeUpdate = (t, d) => {
       setCurrentTime(t);
@@ -1631,7 +1613,7 @@ export default function App() {
           setCurrentIndex(-1);
           setCurrentTrack(null);
           setIsPlaying(false);
-          audioEngine.stopYouTube();
+          audioEngine.pause();
         }
         showToast(resolveLanguage(lang) === 'es'
           ? 'Canción no disponible; oculta durante esta sesión'
@@ -1657,10 +1639,6 @@ export default function App() {
     }
     audioEngine.togglePlay();
   }, [activeList, allTracks, currentIndex, currentTrack, playTrackFromList, startPlaybackQueue]);
-
-  useEffect(() => {
-    audioEngine.setOverlayHidden(activeSheet !== null);
-  }, [activeSheet]);
 
   // Sleep Timer Countdown
   useEffect(() => {
@@ -1715,8 +1693,8 @@ export default function App() {
           ...t,
           id: String(t.id || t.youtubeId || `sr_${reqSeq}_${idx}`),
           title: String(t.title || 'Track'),
-          artist: String(t.artist || 'YouTube'),
-          album: String(t.album || 'YouTube'),
+          artist: String(t.artist || 'YouTube Music'),
+          album: String(t.album || 'YouTube Music'),
           platform: t.platform || 'youtube',
           duration: Number(t.duration) || 0,
           src: String(t.src || t.youtubeId || ''),
@@ -1725,22 +1703,9 @@ export default function App() {
 
     const timer = window.setTimeout(async () => {
       try {
-        const oauthToken = getYouTubeAccessToken();
-        if (oauthToken && (platform === 'youtube' || platform === 'all')) {
-          const authTracks = await searchYouTubeWithToken(q, oauthToken);
-          if (reqSeq !== searchRequestSeqRef.current) return;
-          if (authTracks.length) {
-            setRemoteSearchTracks(sanitizeSearchTracks(authTracks));
-            return;
-          }
-        }
-        const headers: Record<string, string> = {};
-        if (youtubeApiKey) headers['x-youtube-key'] = youtubeApiKey;
-        if (prefs.use_proxy && proxyHost) headers['x-proxy-host'] = proxyHost;
         const apiData = await safeApiFetchJson<{ tracks?: Track[] }>(
           `/api/search?q=${encodeURIComponent(q)}`,
           {
-            headers,
             signal: controller?.signal,
             timeoutMs: 2600,
           }
@@ -1765,7 +1730,7 @@ export default function App() {
       window.clearTimeout(timer);
       controller?.abort();
     };
-  }, [searchQuery, platform, youtubeApiKey, youtubeSignedIn, prefs.use_proxy, proxyHost]);
+  }, [searchQuery, platform]);
 
   const searchDisplayTracks = useMemo(() => {
     const q = String(searchQuery || '').trim().toLowerCase();
@@ -1862,15 +1827,6 @@ export default function App() {
     }
   }, []);
 
-  useEffect(() => {
-    const showHomeVideo =
-      youtubeActive && activeTab === 'home' && detailStack.length === 0;
-    audioEngine.setYtHomeTarget(
-      showHomeVideo ? document.getElementById('melodic-yt-home-target') : null
-    );
-    return () => audioEngine.setYtHomeTarget(null);
-  }, [activeTab, detailStack.length, fullPlayerOpen, youtubeActive]);
-
   const handleImportLink = async (rawUrl: string, titleOpt?: string, artistOpt?: string) => {
     const url = rawUrl.trim();
     setImportLinkError(null);
@@ -1881,17 +1837,12 @@ export default function App() {
       return;
     }
 
-    const headers: Record<string, string> = {};
-    const oauthToken = getYouTubeAccessToken();
-    if (oauthToken) headers.Authorization = `Bearer ${oauthToken}`;
-    if (youtubeApiKey) headers['x-youtube-key'] = youtubeApiKey;
-    if (prefs.use_proxy && proxyHost) headers['x-proxy-host'] = proxyHost;
 
     // 1. Public Spotify playlist or album
     const isSpotifyCollection = /open\.spotify\.com\/(?:intl-[a-z-]+\/)?(playlist|album)\//i.test(url);
     if (isSpotifyCollection) {
       try {
-        const res = await fetch(`/api/playlist?url=${encodeURIComponent(url)}`, { headers });
+        const res = await fetch(`/api/playlist?url=${encodeURIComponent(url)}`);
         if (!res.ok) {
           const msg = resolveLanguage(lang) === 'es' ? 'No se pudo leer la lista de Spotify' : 'Could not read Spotify playlist';
           setImportLinkError(msg);
@@ -1922,7 +1873,7 @@ export default function App() {
       }
     }
 
-    // 2. YouTube / YouTube Music playlist (handles both /playlist?list=... and watch?v=...&list=...)
+    // 2. YouTube Music playlist (handles both /playlist?list=... and watch?v=...&list=...)
     const listMatch = url.match(/[?&]list=([\w-]+)/i);
     const ytId = extractYouTubeId(url);
 
@@ -1931,7 +1882,7 @@ export default function App() {
       try {
         const params = new URLSearchParams({ listId });
         if (ytId) params.set('videoId', ytId);
-        const res = await fetch(`/api/playlist?${params.toString()}`, { headers });
+        const res = await fetch(`/api/playlist?${params.toString()}`);
         if (res.ok) {
           const data = (await res.json()) as { title?: string; tracks?: Track[] };
           const tracks = data.tracks || [];
@@ -1962,10 +1913,10 @@ export default function App() {
       }
     }
 
-    // 3. Single YouTube video
+    // 3. Single YouTube Music track
     if (ytId) {
-      let title = titleOpt?.trim() || `YouTube ${ytId}`;
-      let artist = artistOpt?.trim() || 'YouTube';
+      let title = titleOpt?.trim() || `YouTube Music ${ytId}`;
+      let artist = artistOpt?.trim() || 'YouTube Music';
       const oe = await safeApiFetchJson<{ title?: string; author_name?: string }>(
         `/api/oembed?videoId=${encodeURIComponent(ytId)}`,
         { timeoutMs: 2200 }
@@ -1982,7 +1933,7 @@ export default function App() {
         id: `link_yt_${ytId}_${Date.now()}`,
         title,
         artist,
-        album: 'YouTube',
+        album: 'YouTube Music',
         platform: 'youtube',
         youtubeId: ytId,
         src: ytId,
@@ -2105,9 +2056,6 @@ export default function App() {
       if (!pending.length) return;
       pending.forEach((n) => prewarmedArtistsRef.current.add(n.toLowerCase()));
 
-      const headers: Record<string, string> = {};
-      if (youtubeApiKey) headers['x-youtube-key'] = youtubeApiKey;
-      if (prefs.use_proxy && proxyHost) headers['x-proxy-host'] = proxyHost;
 
       const BATCH_SIZE = 3;
       for (let i = 0; i < pending.length; i += BATCH_SIZE) {
@@ -2117,14 +2065,14 @@ export default function App() {
             try {
               const data = await safeApiFetchJson<{ tracks?: Track[] }>(
                 `/api/search?q=${encodeURIComponent(artistName)}`,
-                { headers, timeoutMs: 2800 }
+                { timeoutMs: 2800 }
               );
               const rawFound = data?.tracks?.length
                 ? data.tracks
                 : await searchMusicDirectClient(artistName, 6);
               const found = rawFound.slice(0, 6).map((t) => ({
                 ...t,
-                artist: t.artist && t.artist !== 'YouTube' ? t.artist : artistName,
+                artist: t.artist && !/^YouTube( Music)?$/.test(t.artist) ? t.artist : artistName,
               }));
               if (!found.length) return;
               setImportedTracks((prev) => {
@@ -2163,7 +2111,7 @@ export default function App() {
         );
       }
     },
-    [persistImportedCatalog, prefs.use_proxy, proxyHost, youtubeApiKey]
+    [persistImportedCatalog]
   );
 
   // Pre-warm uncached CSV-imported artists in the background so tapping or shuffling starts instantaneously
@@ -2458,9 +2406,6 @@ export default function App() {
 
     if (!uncachedArtists.length) return;
 
-    const headers: Record<string, string> = {};
-    if (youtubeApiKey) headers['x-youtube-key'] = youtubeApiKey;
-    if (prefs.use_proxy && proxyHost) headers['x-proxy-host'] = proxyHost;
 
     const targets = uncachedArtists.slice(0, 18);
     const BATCH_SIZE = 3;
@@ -2477,14 +2422,14 @@ export default function App() {
             try {
               const data = await safeApiFetchJson<{ tracks?: Track[] }>(
                 `/api/search?q=${encodeURIComponent(artistName)}`,
-                { headers, timeoutMs: 2800 }
+                { timeoutMs: 2800 }
               );
               const rawTracks = data?.tracks?.length
                 ? data.tracks
                 : await searchMusicDirectClient(artistName, 4);
               const tracks = rawTracks.slice(0, 4).map((t) => ({
                 ...t,
-                artist: t.artist && t.artist !== 'YouTube' ? t.artist : artistName,
+                artist: t.artist && !/^YouTube( Music)?$/.test(t.artist) ? t.artist : artistName,
               }));
               if (!tracks.length) return;
 
@@ -2573,10 +2518,7 @@ export default function App() {
     lang,
     persistImportedCatalog,
     playTrackFromList,
-    prefs.use_proxy,
-    proxyHost,
     showToast,
-    youtubeApiKey,
   ]);
 
   const handleImportFile = (file: File) => {
@@ -2667,141 +2609,21 @@ export default function App() {
     reader.readAsArrayBuffer(file);
   };
 
-  const describeYtSyncError = useCallback(
-    (err: unknown): string => {
-      if (err instanceof YouTubeApiError) {
-        if (err.status === 401) {
-          setYoutubeSignedIn(false);
-          return resolveLanguage(lang) === 'es'
-            ? 'Tu sesión de Google expiró. Inicia sesión de nuevo para sincronizar.'
-            : 'Your Google session expired. Please sign in again.';
-        }
-        if (
-          err.reason === 'accessNotConfigured' ||
-          /has not been used in project|is disabled/i.test(err.message)
-        ) {
-          return resolveLanguage(lang) === 'es'
-            ? 'La API de YouTube Data v3 aún está desactivada en este proyecto de Google Cloud. Puedes importar cualquier playlist pública pegando su enlace o activarla en Google Cloud.'
-            : 'YouTube Data API v3 is not enabled yet on this Google Cloud project. You can still import any public playlist by URL.';
-        }
-        if (err.reason === 'channelNotFound' || err.reason === 'youtubeSignupRequired') {
-          return resolveLanguage(lang) === 'es'
-            ? 'Esta cuenta de Google aún no tiene un canal de YouTube creado.'
-            : 'This Google account does not have a YouTube channel yet.';
-        }
-        if (err.reason === 'insufficientPermissions' || err.status === 403) {
-          return resolveLanguage(lang) === 'es'
-            ? `Permiso denegado por YouTube (${err.reason || err.status}): ${err.message}`
-            : `YouTube permission error (${err.reason || err.status}): ${err.message}`;
-        }
-        return err.message;
-      }
-      if (err instanceof Error && err.message) return err.message;
-      return resolveLanguage(lang) === 'es' ? 'No se pudo sincronizar con YouTube.' : 'Could not sync with YouTube.';
-    },
-    [lang]
-  );
-
-  const handleSyncYouTubeLibrary = useCallback(
-    async (explicitToken?: string) => {
-      const token = explicitToken || getYouTubeAccessToken();
-      if (!token) {
-        const msg =
-          resolveLanguage(lang) === 'es'
-            ? 'Inicia sesión con Google primero para sincronizar.'
-            : 'Sign in with Google first to sync.';
-        setYoutubeSyncError(msg);
-        showToast(msg);
-        return;
-      }
-      setYoutubeSyncing(true);
-      setYoutubeSyncError(null);
-      try {
-        const [plRes, likedRes] = await Promise.allSettled([
-          fetchMyYouTubePlaylistsWithToken(token),
-          fetchMyYouTubeLikedWithToken(token),
-        ]);
-
-        const ytPlaylists = plRes.status === 'fulfilled' ? plRes.value : [];
-        const ytLiked = likedRes.status === 'fulfilled' ? likedRes.value : [];
-
-        if (plRes.status === 'rejected' && likedRes.status === 'rejected') {
-          const msg = describeYtSyncError(plRes.reason || likedRes.reason);
-          setYoutubeSyncError(msg);
-          showToast(resolveLanguage(lang) === 'es' ? 'Error al sincronizar YouTube' : 'YouTube sync error');
-          return;
-        }
-
-        const nextPlaylists = [...ytPlaylists];
-        if (ytLiked.length) {
-          nextPlaylists.unshift({
-            id: 'yt_my_liked_videos',
-            name: resolveLanguage(lang) === 'es' ? 'Me gusta de YouTube' : 'YouTube Liked',
-            desc: 'YouTube',
-            tracks: ytLiked,
-            created: Date.now(),
-          });
-        }
-
-        if (nextPlaylists.length) {
-          setPlaylists((prev) => {
-            const incomingMap = new Map(nextPlaylists.map((p) => [p.id, p]));
-            const updatedPrev = prev.map((p) => incomingMap.get(p.id) || p);
-            const existingIds = new Set(prev.map((p) => p.id));
-            const brandNew = nextPlaylists.filter((p) => !existingIds.has(p.id));
-            const merged = [...brandNew, ...updatedPrev];
-            void savePlaylistsToDb(merged);
-            return merged;
-          });
-        }
-
-        const collected = [...ytLiked, ...ytPlaylists.flatMap((p) => p.tracks)];
-        if (collected.length) {
-          setImportedTracks((prev) => {
-            const seen = new Set(prev.map((t) => t.youtubeId || t.id));
-            const fresh = collected.filter((t) => !seen.has(t.youtubeId || t.id));
-            const next = [...fresh, ...prev];
-            persistImportedCatalog(next);
-            return next;
-          });
-        }
-
-        if (plRes.status === 'rejected' || likedRes.status === 'rejected') {
-          const partialErr = plRes.status === 'rejected' ? plRes.reason : (likedRes as PromiseRejectedResult).reason;
-          setYoutubeSyncError(describeYtSyncError(partialErr));
-        }
-
-        showToast(
-          resolveLanguage(lang) === 'es'
-            ? `YouTube: ${ytPlaylists.length} playlists · ${ytLiked.length} gustos`
-            : `YouTube: ${ytPlaylists.length} playlists · ${ytLiked.length} likes`
-        );
-      } catch (err) {
-        const msg = describeYtSyncError(err);
-        setYoutubeSyncError(msg);
-        showToast(resolveLanguage(lang) === 'es' ? 'Error al sincronizar YouTube' : 'YouTube sync error');
-      } finally {
-        setYoutubeSyncing(false);
-      }
-    },
-    [describeYtSyncError, lang, persistImportedCatalog, showToast]
-  );
-
-  const handleGoogleSignInYouTube = useCallback(async () => {
-    setYoutubeSyncError(null);
+  const handleGoogleSignIn = useCallback(async () => {
+    setGoogleAuthError(null);
     try {
-      const res = await signInWithYouTubeGoogle();
+      const res = await signInWithGoogle();
       if (!res) return; // Redirect flow initiated
-      const { user, accessToken } = res;
-      setYoutubeSignedIn(true);
-      const acc: YouTubeAccount = {
+      const { user } = res;
+      setGoogleSignedIn(true);
+      const acc: GoogleAccount = {
         email: user.email || undefined,
         name: user.displayName || undefined,
         photoUrl: user.photoURL || undefined,
         provider: 'google',
         connectedAt: Date.now(),
       };
-      setYoutubeAccount(acc);
+      setGoogleAccount(acc);
       localStorage.setItem('melodic_yt_account', JSON.stringify(acc));
       if (pendingCloudDriveRef.current && user.email) {
         pendingCloudDriveRef.current = false;
@@ -2827,8 +2649,7 @@ export default function App() {
           return next;
         });
       }
-      showToast(`YouTube: ${user.displayName || user.email || 'OK'}`);
-      await handleSyncYouTubeLibrary(accessToken);
+      showToast(`Google: ${user.displayName || user.email || 'OK'}`);
     } catch (err: unknown) {
       const code = (err as { code?: string })?.code || '';
       const rawMsg = err instanceof Error ? err.message : '';
@@ -2849,10 +2670,10 @@ export default function App() {
       } else if (rawMsg) {
         msg = rawMsg;
       }
-      setYoutubeSyncError(msg);
+      setGoogleAuthError(msg);
       showToast(msg);
     }
-  }, [handleSyncYouTubeLibrary, lang, showToast]);
+  }, [lang, showToast]);
 
   const patchTrackEverywhere = useCallback(
     (trackId: string, patch: Partial<Track>) => {
@@ -4555,9 +4376,6 @@ export default function App() {
               offlineDownloads={offlineDownloads}
               importedArtists={importedArtists}
               currentTrackId={currentTrack?.id}
-              youtubeApiKey={youtubeApiKey}
-              useProxy={prefs.use_proxy}
-              proxyHost={proxyHost}
               onBack={popCollectionDetail}
               onOpenTarget={pushCollectionDetail}
               onPlayQueue={startPlaybackQueue}
@@ -4635,7 +4453,6 @@ export default function App() {
                 setActiveSheet('trackContext');
               }}
               homeHeroImage={resolvedHomeHero}
-              youtubeActive={youtubeActive}
               customBgActive={Boolean(resolvedCustomBg)}
               onUploadHomeHero={(file) => void handleUploadHomeHero(file)}
               onResetHomeHero={handleResetHomeHero}
@@ -4748,7 +4565,7 @@ export default function App() {
               lang={lang}
               accentColor={accentColor}
               streaming={streamingSettings}
-              youtubeAccount={youtubeAccount}
+              googleAccount={googleAccount}
               onUpdateStreaming={(patch) => {
                 setStreamingSettings((prev) => {
                   const next = { ...prev, ...patch };
@@ -4763,7 +4580,7 @@ export default function App() {
               onOpenBrowserLinkImport={() => setActiveSheet('importLink')}
               onOpenGoogleLogin={() => {
                 pendingCloudDriveRef.current = true;
-                setActiveSheet('youtubeLogin');
+                setActiveSheet('googleLogin');
               }}
               onImportStreamUrl={handleImportLink}
               onToast={showToast}
@@ -4785,7 +4602,6 @@ export default function App() {
               restoreMode={restoreMode}
               insertPos={insertPos}
               continueQueue={continueQueue}
-              proxyHost={proxyHost}
               stats={{
                 plays: totalPlays,
                 liked: likedTrackIds.size,
@@ -4882,10 +4698,6 @@ export default function App() {
                 setContinueQueue(v);
                 localStorage.setItem('melodic_continue', v ? '1' : '0');
               }}
-              onSetProxyHost={(h) => {
-                setProxyHost(h);
-                localStorage.setItem('melodic_proxy_host', h);
-              }}
               onSetAccentColor={setAccentColor}
               onSetCustomBg={(url) => {
                 const clean = url.trim();
@@ -4965,10 +4777,10 @@ export default function App() {
               onRescanLibrary={() => void handleRescanPowerampFolders()}
               onCleanupLibrary={handleCleanupLibrary}
               onSignOutAll={() => {
-                signOutYouTubeGoogle().catch(() => {});
+                signOutGoogle().catch(() => {});
                 setConnectedServices([]);
-                setYoutubeSignedIn(false);
-                setYoutubeAccount(null);
+                setGoogleSignedIn(false);
+                setGoogleAccount(null);
                 localStorage.setItem('melodic_services', '[]');
                 localStorage.removeItem('melodic_yt_account');
                 showToast(resolveLanguage(lang) === 'es' ? 'Sesión cerrada' : 'Signed out');
@@ -5154,11 +4966,9 @@ export default function App() {
         infinityLoading={infinityLoading}
         likedTrackIds={likedTrackIds}
         connectedServices={connectedServices}
-        youtubeAccount={youtubeAccount}
-        youtubeSignedIn={youtubeSignedIn}
-        youtubeSyncing={youtubeSyncing}
-        youtubeSyncError={youtubeSyncError}
-        youtubeApiKey={youtubeApiKey}
+        googleAccount={googleAccount}
+        googleSignedIn={googleSignedIn}
+        googleAuthError={googleAuthError}
         sleepLabel={sleepLabel}
         eqEnabled={eqEnabled}
         eqPreset={eqPreset}
@@ -5281,19 +5091,13 @@ export default function App() {
             return next;
           });
         }}
-        onGoogleSignInYouTube={handleGoogleSignInYouTube}
-        onSyncYouTubeLibrary={() => handleSyncYouTubeLibrary()}
-        onSignOutYoutube={() => {
-          signOutYouTubeGoogle().catch(() => {});
-          setYoutubeSignedIn(false);
-          setYoutubeAccount(null);
+        onGoogleSignIn={handleGoogleSignIn}
+        onSignOutGoogle={() => {
+          signOutGoogle().catch(() => {});
+          setGoogleSignedIn(false);
+          setGoogleAccount(null);
           localStorage.removeItem('melodic_yt_account');
           showToast(resolveLanguage(lang) === 'es' ? 'Sesión cerrada' : 'Signed out');
-        }}
-        onSaveYoutubeApiKey={(k) => {
-          setYoutubeApiKey(k);
-          localStorage.setItem('melodic_yt_api_key', k);
-          showToast(k ? 'API key saved' : 'API key cleared');
         }}
         onContextPlayNext={(t) => {
           setQueue((prev) => {

@@ -597,12 +597,6 @@ export const FullPlayerDrawer: React.FC<FullPlayerDrawerProps> = ({
     };
   }, []);
 
-  const hasTrack = !!track;
-  useEffect(() => {
-    audioEngine.setYtFullscreenVisible(open && hasTrack && !partial);
-    return () => audioEngine.setYtFullscreenVisible(false);
-  }, [open, hasTrack, partial]);
-
   useEffect(() => {
     setCoverIdx(0);
     setCoverFailed(false);

@@ -288,7 +288,7 @@ export const SearchView: React.FC<SearchViewProps> = ({
                   </p>
                   <p className="text-xs text-zinc-400 truncate mt-0.5">
                     {track.artist || 'Unknown'}
-                    {showPlatformTag ? ` · ${String(track.platform || 'youtube').toUpperCase()}` : ''}
+                    {showPlatformTag ? ` · ${(track.platform === 'youtube' ? 'YT MUSIC' : String(track.platform || 'youtube').toUpperCase())}` : ''}
                     {track.album ? ` · ${track.album}` : ''}
                   </p>
                 </div>
