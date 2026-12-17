@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Activity,
   AudioLines,
@@ -51,6 +51,7 @@ import {
   Music2,
 } from 'lucide-react';
 import { resolveLanguage, translate } from '../i18n';
+import { YTM_STATUS_KEY, normalizeCookie, loadYtmCookie, saveYtmCookie } from '../lib/ytmLibrary';
 import {
   flushLastFmQueue,
   lastFmLogin,
@@ -215,6 +216,41 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   onToast,
 }) => {
   const [subpage, setSubpage] = useState<SettingsSubpageKey | null>(null);
+  const [settingsQuery, setSettingsQuery] = useState('');
+  const settingsRootRef = useRef<HTMLDivElement | null>(null);
+  const [ytmCookie, setYtmCookie] = useState(() => loadYtmCookie());
+  const [ytmBusy, setYtmBusy] = useState(false);
+  const [ytmStatus, setYtmStatus] = useState(() => localStorage.getItem(YTM_STATUS_KEY) || '');
+  // Filter the settings list by text: hides non-matching rows and empty groups
+  useEffect(() => {
+    const root = settingsRootRef.current;
+    if (!root) return;
+    const norm = (t: string) => t.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+    const q = norm(settingsQuery.trim());
+    root.querySelectorAll<HTMLElement>('.settings-group').forEach((group) => {
+      const title = group.querySelector('.settings-group-title');
+      const card = title?.nextElementSibling as HTMLElement | null;
+      if (!card) return;
+      const titleHit = !!q && norm(title?.textContent || '').includes(q);
+      let visible = 0;
+      Array.from(card.children).forEach((item) => {
+        const el = item as HTMLElement;
+        const hit = !q || titleHit || norm(el.textContent || '').includes(q);
+        el.style.display = hit ? '' : 'none';
+        if (hit) visible++;
+      });
+      group.style.display = visible ? '' : 'none';
+    });
+  });
+
+  useEffect(() => {
+    const onStatus = (e: Event) => {
+      setYtmStatus((e as CustomEvent<string>).detail);
+      setYtmBusy(false);
+    };
+    window.addEventListener('melodic-ytm-status', onStatus);
+    return () => window.removeEventListener('melodic-ytm-status', onStatus);
+  }, []);
   const [lfm, setLfm] = useState(() => loadLastFmConfig());
   const [lfmUser, setLfmUser] = useState('');
   const [lfmPass, setLfmPass] = useState('');
@@ -348,6 +384,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       network_folders: es ? 'Carpetas indexadas de red' : 'Network indexing folders',
       other_library: es ? 'Otros ajustes de biblioteca' : 'Other library settings',
       lastfm: 'Last.fm',
+      ytmusic: 'YouTube Music',
       app_info: es ? 'Información de la app' : 'App Info',
     };
 
@@ -484,6 +521,52 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             >
               {translate(lang, 'yourServices')}
             </button>
+          </div>
+        )}
+
+        {subpage === 'ytmusic' && (
+          <div className="rounded-2xl bg-zinc-900/70 border border-white/10 p-4 space-y-3">
+            <p className="text-xs text-zinc-400">
+              {es
+                ? 'Abre music.youtube.com con tu sesión, copia el valor de la cabecera "Cookie" de cualquier petición (herramientas de desarrollo → Red) y pégalo aquí. Debe incluir SAPISID. Solo se guarda en este dispositivo.'
+                : 'Open music.youtube.com signed in, copy the "Cookie" request header value (dev tools → Network) and paste it here. It must include SAPISID. It is stored on this device only.'}
+            </p>
+            <textarea
+              value={ytmCookie}
+              onChange={(e) => setYtmCookie(e.target.value)}
+              rows={4}
+              placeholder="SID=...; SAPISID=...; __Secure-3PAPISID=..."
+              className="w-full rounded-xl bg-zinc-950 border border-white/10 px-3 py-2 text-xs text-white font-mono"
+            />
+            {ytmStatus && <p className="text-xs text-zinc-300">{ytmStatus}</p>}
+            <button
+              type="button"
+              disabled={ytmBusy || !ytmCookie.trim()}
+              onClick={() => {
+                const cookie = normalizeCookie(ytmCookie);
+                saveYtmCookie(cookie);
+                setYtmBusy(true);
+                setYtmStatus(es ? 'Sincronizando… puedes salir de esta pantalla' : 'Syncing… you can leave this screen');
+                window.dispatchEvent(new CustomEvent('melodic-ytm-sync-request'));
+              }}
+              className="w-full h-11 rounded-xl font-semibold text-sm text-zinc-950 disabled:opacity-40"
+              style={{ backgroundColor: accentColor }}
+            >
+              {ytmBusy ? '…' : es ? 'Conectar y sincronizar' : 'Connect & sync'}
+            </button>
+            {loadYtmCookie() && (
+              <button
+                type="button"
+                onClick={() => {
+                  saveYtmCookie('');
+                  setYtmCookie('');
+                  setYtmStatus(es ? 'Sesión eliminada' : 'Session removed');
+                }}
+                className="w-full h-11 rounded-xl bg-zinc-800 text-white text-sm font-semibold"
+              >
+                {es ? 'Cerrar sesión' : 'Sign out'}
+              </button>
+            )}
           </div>
         )}
 
@@ -1319,7 +1402,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   );
 
   return (
-    <div className="settings-view space-y-7 pb-8 max-w-3xl">
+    <div ref={settingsRootRef} className="settings-view space-y-7 pb-8 max-w-3xl">
       <header className="settings-hero">
         <div className="min-w-0">
           <p className="settings-kicker">{es ? 'TU ESPACIO MUSICAL' : 'YOUR MUSIC SPACE'}</p>
@@ -1334,6 +1417,18 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           <Sparkles className="w-6 h-6" />
         </div>
       </header>
+
+      <div className="relative">
+        <Search className="w-4 h-4 text-zinc-400 absolute left-4 top-1/2 -translate-y-1/2 pointer-events-none" />
+        <input
+          type="search"
+          value={settingsQuery}
+          onChange={(e) => setSettingsQuery(e.target.value)}
+          placeholder={es ? 'Buscar ajustes' : 'Search settings'}
+          aria-label={es ? 'Buscar ajustes' : 'Search settings'}
+          className="w-full h-11 rounded-full bg-zinc-900/80 border border-white/10 pl-10 pr-4 text-sm text-white placeholder:text-zinc-500 focus:outline-none focus:border-white/30"
+        />
+      </div>
 
       {/* Profile Header Card */}
       <div className="settings-profile-card rounded-2xl bg-zinc-900/70 border border-white/10 p-5 flex items-center justify-between gap-4">
@@ -1958,6 +2053,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           <Row icon={Heart} label={translate(lang, 'taste')} onClick={() => openSub('taste')} />
           <Row icon={Activity} label={translate(lang, 'statistics')} onClick={() => openSub('statistics')} />
           <Row icon={Bell} label={translate(lang, 'notifications')} onClick={() => openSub('notifications')} />
+          <Row icon={Music2} label="YouTube Music" detail={loadYtmCookie() ? (es ? 'Conectado' : 'Connected') : undefined} onClick={() => openSub('ytmusic')} />
           <Row icon={Music2} label="Last.fm" detail={lfm.sessionKey ? lfm.username : undefined} onClick={() => openSub('lastfm')} />
         </div>
       </div>
@@ -1986,7 +2082,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 {apkRuntime ? 'APK Native' : 'Capacitor Ready'}
               </span>
             </div>
-            <p className="text-xs text-zinc-300">Version 2.0.1 · app.melodic.player</p>
+            <p className="text-xs text-zinc-300">Version 2.0.3 · app.melodic.player</p>
             <p className="text-xs text-zinc-500">Android Capacitor Shell · 32-Band DSP</p>
           </div>
           <Row

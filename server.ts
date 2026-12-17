@@ -1,6 +1,7 @@
 import express from 'express';
 import fs from 'fs';
 import path from 'path';
+import crypto from 'crypto';
 import { Readable } from 'stream';
 import { fileURLToPath } from 'url';
 
@@ -137,6 +138,33 @@ async function ytmPost(endpoint: string, body: Record<string, unknown>, timeoutM
   return res.json();
 }
 
+function ytmAuthHeaders(cookie: string): Record<string, string> | null {
+  const sapisid =
+    /(?:^|;\s*)SAPISID=([^;]+)/.exec(cookie)?.[1] || /(?:^|;\s*)__Secure-3PAPISID=([^;]+)/.exec(cookie)?.[1];
+  if (!sapisid) return null;
+  const ts = Math.floor(Date.now() / 1000);
+  const hash = crypto.createHash('sha1').update(`${ts} ${sapisid} ${YTM_ORIGIN}`).digest('hex');
+  return {
+    ...YTM_HEADERS,
+    Cookie: cookie,
+    Authorization: `SAPISIDHASH ${ts}_${hash}`,
+    'X-Goog-AuthUser': '0',
+    'X-Origin': YTM_ORIGIN,
+  };
+}
+
+async function ytmPostAuth(endpoint: string, body: Record<string, unknown>, cookie: string): Promise<unknown> {
+  const headers = ytmAuthHeaders(cookie);
+  if (!headers) throw new Error('Cookie has no SAPISID');
+  const res = await fetchWithTimeout(
+    `${YTM_ORIGIN}/youtubei/v1/${endpoint}?prettyPrint=false`,
+    { method: 'POST', headers, body: JSON.stringify({ context: ytmContext(), ...body }) },
+    9000
+  );
+  if (!res.ok) throw new Error(`Innertube ${endpoint} HTTP ${res.status}`);
+  return res.json();
+}
+
 async function searchYtMusicServer(query: string): Promise<RemoteTrack[]> {
   const attempt = async (params?: string): Promise<RemoteTrack[]> => {
     const data = await ytmPost('search', { query, ...(params ? { params } : {}) });
@@ -198,8 +226,24 @@ function extractCollectionsFromYtJson(data: unknown, kind: 'playlist' | 'artist'
         }
       }
     }
+    const mt = obj.musicTwoRowItemRenderer as Record<string, any> | undefined;
+    if (mt) {
+      const browseId: string = mt.navigationEndpoint?.browseEndpoint?.browseId || '';
+      const wanted = kind === 'artist' ? /^UC[\w-]+$/.test(browseId) : /^(VL)?(PL|RDCLAK|OLAK|RDAMPL|LM)[\w-]*$/.test(browseId);
+      if (wanted && !seen.has(browseId)) {
+        seen.add(browseId);
+        const title = runsText(mt.title) || (/^(VL)?LM$/.test(browseId) ? 'Me gusta' : '');
+        const subtitle = runsText(mt.subtitle);
+        const thumbs: Array<{ url?: string }> =
+          mt.thumbnailRenderer?.musicThumbnailRenderer?.thumbnail?.thumbnails || [];
+        const cover = String(thumbs[thumbs.length - 1]?.url || '').replace(/=w\d+-h\d+[^&]*$/, '=w544-h544-l90-rj');
+        if (title) {
+          out.push({ kind, id: kind === 'playlist' ? browseId.replace(/^VL/, '') : browseId, title, subtitle, cover });
+        }
+      }
+    }
     for (const k of Object.keys(obj)) {
-      if (k !== 'musicResponsiveListItemRenderer') walk(obj[k]);
+      if (k !== 'musicResponsiveListItemRenderer' && k !== 'musicTwoRowItemRenderer') walk(obj[k]);
     }
   };
   walk(data);
@@ -648,6 +692,39 @@ async function startServer() {
     }
     const tracks = await searchYtMusicServer(q);
     res.json({ tracks });
+  });
+
+  // Signed-in YouTube Music library (cookie provided by the user, never stored server-side)
+  app.post('/api/ytm-library', async (req, res) => {
+    const cookie = String(req.body?.cookie || '').trim();
+    const type = String(req.body?.type || '');
+    if (!cookie || !ytmAuthHeaders(cookie)) {
+      res.status(400).json({ error: 'Cookie inválida: falta SAPISID' });
+      return;
+    }
+    try {
+      if (type === 'songs') {
+        const tracks: RemoteTrack[] = [];
+        let data = await ytmPostAuth('browse', { browseId: 'VLLM' }, cookie);
+        const seenToken = new Set<string>();
+        for (let page = 0; page < 100; page++) {
+          tracks.push(...extractTracksFromYtJson(data, 'ytliked', 'YouTube Music', Infinity));
+          const token = extractYtContinuationToken(data);
+          if (!token || seenToken.has(token)) break;
+          seenToken.add(token);
+          data = await ytmPostAuth('browse', { continuation: token }, cookie);
+        }
+        const seen = new Set<string>();
+        res.json({ tracks: tracks.filter((t) => !seen.has(t.id) && seen.add(t.id)) });
+        return;
+      }
+      const kind = type === 'artists' ? 'artist' : 'playlist';
+      const browseId = kind === 'artist' ? 'FEmusic_library_corpus_artists' : 'FEmusic_liked_playlists';
+      const data = await ytmPostAuth('browse', { browseId }, cookie);
+      res.json({ items: extractCollectionsFromYtJson(data, kind, 300) });
+    } catch (err) {
+      res.status(502).json({ error: err instanceof Error ? err.message : 'YouTube Music error' });
+    }
   });
 
   app.get('/api/search-collections', async (req, res) => {
@@ -1412,18 +1489,8 @@ async function startServer() {
       }
     };
 
-    const [ytDirect, musicDirect] = await Promise.all([
-      tryYtMusicExtractors(),
-      resolveDirectMusicStream({
-        videoId,
-        title,
-        artist,
-        durationHint,
-        allowPreviewFallback: false,
-      }),
-    ]);
-
-    const picked = ytDirect || musicDirect;
+    // Never substitute audio found by title search: it can be a different recording
+    const picked = await tryYtMusicExtractors();
     if (audioResolutionCache.size >= 400) {
       const oldestKey = audioResolutionCache.keys().next().value;
       if (oldestKey !== undefined) audioResolutionCache.delete(oldestKey);

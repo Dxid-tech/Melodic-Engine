@@ -8,6 +8,7 @@ import java.net.URL;
 import java.net.URLDecoder;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -74,6 +75,9 @@ public final class MelodicNativeApi {
                 JSONObject out = new JSONObject();
                 out.put("tracks", tracks);
                 return new ApiResult(200, out.toString());
+            }
+            if ("/api/ytm-library".equals(path)) {
+                return ytmLibrary(body);
             }
             if ("/api/search-collections".equals(path)) {
                 String q = trimOrEmpty(params.get("q"));
@@ -205,53 +209,76 @@ public final class MelodicNativeApi {
     }
 
     private static String resolveYtAudioUrl(String videoId) {
-        String visitorData = fetchVisitorData();
-        // YouTube Music Innertube clients, called directly from the device's own IP
-        String[][] clients = new String[][] {
-            { "ANDROID_MUSIC", "7.27.52", "com.google.android.apps.youtube.music/7.27.52 (Linux; U; Android 14; en_US) gzip", "21" },
+        final String visitorData = fetchVisitorData();
+        // YouTube Music Innertube clients, called in parallel from the device's own IP
+        final String[][] clients = new String[][] {
             { "ANDROID_VR", "1.56.21", "com.google.android.apps.youtube.vr.oculus/1.56.21 (Linux; U; Android 12L) gzip", "28" },
             { "IOS_MUSIC", "7.27.0", "com.google.ios.youtubemusic/7.27.0 (iPhone16,2; U; CPU iOS 17_5_1 like Mac OS X;)", "26" },
+            { "ANDROID_MUSIC", "7.27.52", "com.google.android.apps.youtube.music/7.27.52 (Linux; U; Android 14; en_US) gzip", "21" },
         };
-        for (String[] c : clients) {
-            try {
-                JSONObject clientObj = new JSONObject();
-                clientObj.put("clientName", c[0]);
-                clientObj.put("clientVersion", c[1]);
-                clientObj.put("hl", "en");
-                clientObj.put("gl", "US");
-                if (c[0].startsWith("ANDROID")) {
-                    clientObj.put("androidSdkVersion", 34);
-                }
-                JSONObject ctx = new JSONObject();
-                ctx.put("client", clientObj);
-                JSONObject payload = new JSONObject();
-                payload.put("videoId", videoId);
-                payload.put("context", ctx);
-                payload.put("contentCheckOk", true);
-                payload.put("racyCheckOk", true);
-
-                Map<String, String> hdr = new HashMap<>();
-                hdr.put("Content-Type", "application/json");
-                hdr.put("User-Agent", c[2]);
-                hdr.put("X-YouTube-Client-Name", c[3]);
-                hdr.put("X-YouTube-Client-Version", c[1]);
-                if (!visitorData.isEmpty()) {
-                    hdr.put("X-Goog-Visitor-Id", visitorData);
-                }
-                HttpResp resp = httpPost(YTM_ORIGIN + "/youtubei/v1/player?prettyPrint=false", payload.toString(), hdr, 2500);
-                if (resp.status >= 200 && resp.status < 300 && resp.body != null) {
-                    JSONObject data = new JSONObject(resp.body);
-                    JSONObject streamingData = data.optJSONObject("streamingData");
-                    if (streamingData != null) {
-                        String best = pickBestAudioUrl(streamingData.optJSONArray("adaptiveFormats"));
-                        if (best == null) {
-                            best = pickBestAudioUrl(streamingData.optJSONArray("formats"));
-                        }
-                        if (best != null) return best;
-                    }
-                }
-            } catch (Exception ignored) {}
+        java.util.concurrent.ExecutorService pool = java.util.concurrent.Executors.newFixedThreadPool(clients.length);
+        java.util.concurrent.ExecutorCompletionService<String> done = new java.util.concurrent.ExecutorCompletionService<>(pool);
+        try {
+            for (final String[] c : clients) {
+                done.submit(() -> resolveYtAudioWithClient(videoId, c, visitorData));
+            }
+            long deadline = System.currentTimeMillis() + 9000L;
+            for (int i = 0; i < clients.length; i++) {
+                long left = deadline - System.currentTimeMillis();
+                if (left <= 0) break;
+                java.util.concurrent.Future<String> f = done.poll(left, java.util.concurrent.TimeUnit.MILLISECONDS);
+                if (f == null) break;
+                try {
+                    String url = f.get();
+                    if (url != null) return url;
+                } catch (Exception ignored) {}
+            }
+        } catch (Exception ignored) {
+        } finally {
+            pool.shutdownNow();
         }
+        return null;
+    }
+
+    private static String resolveYtAudioWithClient(String videoId, String[] c, String visitorData) {
+        try {
+            JSONObject clientObj = new JSONObject();
+            clientObj.put("clientName", c[0]);
+            clientObj.put("clientVersion", c[1]);
+            clientObj.put("hl", "en");
+            clientObj.put("gl", "US");
+            if (c[0].startsWith("ANDROID")) {
+                clientObj.put("androidSdkVersion", 34);
+            }
+            JSONObject ctx = new JSONObject();
+            ctx.put("client", clientObj);
+            JSONObject payload = new JSONObject();
+            payload.put("videoId", videoId);
+            payload.put("context", ctx);
+            payload.put("contentCheckOk", true);
+            payload.put("racyCheckOk", true);
+
+            Map<String, String> hdr = new HashMap<>();
+            hdr.put("Content-Type", "application/json");
+            hdr.put("User-Agent", c[2]);
+            hdr.put("X-YouTube-Client-Name", c[3]);
+            hdr.put("X-YouTube-Client-Version", c[1]);
+            if (!visitorData.isEmpty()) {
+                hdr.put("X-Goog-Visitor-Id", visitorData);
+            }
+            HttpResp resp = httpPost(YTM_ORIGIN + "/youtubei/v1/player?prettyPrint=false", payload.toString(), hdr, 8000);
+            if (resp.status >= 200 && resp.status < 300 && resp.body != null) {
+                JSONObject data = new JSONObject(resp.body);
+                JSONObject streamingData = data.optJSONObject("streamingData");
+                if (streamingData != null) {
+                    String best = pickBestAudioUrl(streamingData.optJSONArray("adaptiveFormats"));
+                    if (best == null) {
+                        best = pickBestAudioUrl(streamingData.optJSONArray("formats"));
+                    }
+                    return best;
+                }
+            }
+        } catch (Exception ignored) {}
         return null;
     }
 
@@ -303,6 +330,101 @@ public final class MelodicNativeApi {
         return new JSONObject(resp.body);
     }
 
+    private static Map<String, String> ytmAuthHeaders(String cookie) throws Exception {
+        Matcher m = Pattern.compile("(?:^|;\\s*)SAPISID=([^;]+)").matcher(cookie);
+        String sapisid = m.find() ? m.group(1) : null;
+        if (sapisid == null) {
+            Matcher m3 = Pattern.compile("(?:^|;\\s*)__Secure-3PAPISID=([^;]+)").matcher(cookie);
+            sapisid = m3.find() ? m3.group(1) : null;
+        }
+        if (sapisid == null) return null;
+        long ts = System.currentTimeMillis() / 1000L;
+        byte[] digest = MessageDigest.getInstance("SHA-1")
+            .digest((ts + " " + sapisid + " " + YTM_ORIGIN).getBytes(StandardCharsets.UTF_8));
+        StringBuilder hex = new StringBuilder();
+        for (byte b : digest) hex.append(String.format("%02x", b));
+        Map<String, String> hdr = new HashMap<>();
+        hdr.put("Content-Type", "application/json");
+        hdr.put("User-Agent", YTM_UA);
+        hdr.put("Accept-Language", "en-US,en;q=0.9,es;q=0.8");
+        hdr.put("Origin", YTM_ORIGIN);
+        hdr.put("Referer", YTM_ORIGIN + "/");
+        hdr.put("Cookie", cookie);
+        hdr.put("Authorization", "SAPISIDHASH " + ts + "_" + hex);
+        hdr.put("X-Goog-AuthUser", "0");
+        hdr.put("X-Origin", YTM_ORIGIN);
+        return hdr;
+    }
+
+    private static JSONObject ytmPostAuth(String endpoint, JSONObject extra, String cookie) throws Exception {
+        Map<String, String> hdr = ytmAuthHeaders(cookie);
+        if (hdr == null) return null;
+        JSONObject client = new JSONObject();
+        client.put("clientName", "WEB_REMIX");
+        client.put("clientVersion", "1.20241127.01.00");
+        client.put("hl", "en");
+        client.put("gl", "US");
+        JSONObject payload = new JSONObject();
+        payload.put("context", new JSONObject().put("client", client));
+        Iterator<String> keys = extra.keys();
+        while (keys.hasNext()) {
+            String k = keys.next();
+            payload.put(k, extra.get(k));
+        }
+        HttpResp resp = httpPost(YTM_ORIGIN + "/youtubei/v1/" + endpoint + "?prettyPrint=false", payload.toString(), hdr, 9000);
+        if (resp.status < 200 || resp.status >= 300 || resp.body == null) {
+            throw new Exception("Innertube " + endpoint + " HTTP " + resp.status);
+        }
+        return new JSONObject(resp.body);
+    }
+
+    private static ApiResult ytmLibrary(String bodyText) {
+        try {
+            return ytmLibraryInner(bodyText);
+        } catch (Exception e) {
+            String msg = String.valueOf(e.getMessage()).replace("\\", "").replace("\"", "'");
+            return new ApiResult(502, "{\"error\":\"" + msg + "\"}");
+        }
+    }
+
+    private static ApiResult ytmLibraryInner(String bodyText) throws Exception {
+        JSONObject req = new JSONObject(bodyText == null || bodyText.isEmpty() ? "{}" : bodyText);
+        String cookie = req.optString("cookie", "").trim();
+        String type = req.optString("type", "");
+        if (cookie.isEmpty() || ytmAuthHeaders(cookie) == null) {
+            return new ApiResult(400, "{\"error\":\"Cookie inv\u00e1lida: falta SAPISID\"}");
+        }
+        JSONObject out = new JSONObject();
+        Set<String> seen = new HashSet<>();
+        if ("songs".equals(type)) {
+            JSONArray tracks = new JSONArray();
+            JSONObject b = new JSONObject();
+            b.put("browseId", "VLLM");
+            JSONObject data = ytmPostAuth("browse", b, cookie);
+            Set<String> tokens = new HashSet<>();
+            for (int page = 0; page < 100 && data != null; page++) {
+                extractYtTracksRecursive(data, "ytliked", "YouTube Music", Integer.MAX_VALUE, seen, tracks);
+                String token = findContinuationToken(data);
+                if (token == null || tokens.contains(token)) break;
+                tokens.add(token);
+                JSONObject cb = new JSONObject();
+                cb.put("continuation", token);
+                data = ytmPostAuth("browse", cb, cookie);
+            }
+            out.put("tracks", tracks);
+            return new ApiResult(200, out.toString());
+        }
+        boolean artists = "artists".equals(type);
+        JSONObject b = new JSONObject();
+        b.put("browseId", artists ? "FEmusic_library_corpus_artists" : "FEmusic_liked_playlists");
+        JSONObject data = ytmPostAuth("browse", b, cookie);
+        if (data == null) return new ApiResult(502, "{\"error\":\"YouTube Music rechaz\u00f3 la sesi\u00f3n\"}");
+        JSONArray items = new JSONArray();
+        extractCollectionsRecursive(data, artists, seen, items, 300);
+        out.put("items", items);
+        return new ApiResult(200, out.toString());
+    }
+
     private static JSONArray searchYtMusic(String query) {
         JSONArray list = new JSONArray();
         String[] filters = new String[] { YTM_SONGS_FILTER, "" };
@@ -329,10 +451,14 @@ public final class MelodicNativeApi {
     }
 
     private static void extractCollectionsRecursive(Object node, boolean artists, Set<String> seen, JSONArray out) throws Exception {
-        if (node == null || out.length() >= 24) return;
+        extractCollectionsRecursive(node, artists, seen, out, 24);
+    }
+
+    private static void extractCollectionsRecursive(Object node, boolean artists, Set<String> seen, JSONArray out, int max) throws Exception {
+        if (node == null || out.length() >= max) return;
         if (node instanceof JSONArray) {
             JSONArray arr = (JSONArray) node;
-            for (int i = 0; i < arr.length(); i++) extractCollectionsRecursive(arr.opt(i), artists, seen, out);
+            for (int i = 0; i < arr.length(); i++) extractCollectionsRecursive(arr.opt(i), artists, seen, out, max);
             return;
         }
         if (!(node instanceof JSONObject)) return;
@@ -374,11 +500,44 @@ public final class MelodicNativeApi {
                 }
             }
         }
+        JSONObject mt = obj.optJSONObject("musicTwoRowItemRenderer");
+        if (mt != null) {
+            String browseId = "";
+            JSONObject ne = mt.optJSONObject("navigationEndpoint");
+            if (ne != null && ne.optJSONObject("browseEndpoint") != null) {
+                browseId = ne.optJSONObject("browseEndpoint").optString("browseId", "");
+            }
+            boolean ok = artists
+                ? browseId.matches("^UC[\\w-]+$")
+                : browseId.matches("^(VL)?(PL|RDCLAK|OLAK|RDAMPL|LM)[\\w-]*$");
+            if (ok && !seen.contains(browseId)) {
+                seen.add(browseId);
+                String title = readRuns(mt.opt("title"));
+                if (title.isEmpty() && browseId.matches("^(VL)?LM$")) title = "Me gusta";
+                String subtitle = readRuns(mt.opt("subtitle"));
+                String cover = "";
+                try {
+                    JSONArray thumbs = mt.getJSONObject("thumbnailRenderer").getJSONObject("musicThumbnailRenderer")
+                        .getJSONObject("thumbnail").getJSONArray("thumbnails");
+                    cover = thumbs.getJSONObject(thumbs.length() - 1).optString("url", "")
+                        .replaceAll("=w\\d+-h\\d+[^&]*$", "=w544-h544-l90-rj");
+                } catch (Exception ignored) {}
+                if (!title.isEmpty()) {
+                    JSONObject item = new JSONObject();
+                    item.put("kind", artists ? "artist" : "playlist");
+                    item.put("id", artists ? browseId : browseId.replaceFirst("^VL", ""));
+                    item.put("title", title);
+                    item.put("subtitle", subtitle);
+                    item.put("cover", cover);
+                    out.put(item);
+                }
+            }
+        }
         Iterator<String> it = obj.keys();
         while (it.hasNext()) {
             String key = it.next();
-            if ("musicResponsiveListItemRenderer".equals(key)) continue;
-            extractCollectionsRecursive(obj.opt(key), artists, seen, out);
+            if ("musicResponsiveListItemRenderer".equals(key) || "musicTwoRowItemRenderer".equals(key)) continue;
+            extractCollectionsRecursive(obj.opt(key), artists, seen, out, max);
         }
     }
 

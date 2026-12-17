@@ -26,7 +26,6 @@ import {
   UserPlus,
   Wand2,
   X,
-  Youtube,
 } from 'lucide-react';
 import { CoverArt } from './CoverArt';
 import { EQ_FREQUENCIES, EQ_PRESETS, formatEqFreqLabel } from '../lib/audioEngine';
@@ -549,6 +548,7 @@ interface SheetsAndModalsProps {
   onAddTrackToExistingPlaylist: (playlistId: string, track: Track) => void;
   onRemoveTrackFromPlaylist: (playlistId: string, trackId: string) => void;
   onDeletePlaylist: (playlistId: string) => void;
+  onRenamePlaylist: (playlistId: string, name: string) => void;
   onPlayQueue: (tracks: Track[], idx: number) => void;
   onJumpToQueueIndex: (idx: number) => void;
   onRemoveFromQueueIndex: (idx: number) => void;
@@ -617,6 +617,7 @@ export const SheetsAndModals: React.FC<SheetsAndModalsProps> = ({
   onAddTrackToExistingPlaylist,
   onRemoveTrackFromPlaylist,
   onDeletePlaylist,
+  onRenamePlaylist,
   onPlayQueue,
   onJumpToQueueIndex,
   onRemoveFromQueueIndex,
@@ -954,6 +955,20 @@ export const SheetsAndModals: React.FC<SheetsAndModalsProps> = ({
                   <span>{translate(lang, 'playAll')}</span>
                 </button>
               )}
+              <button
+                type="button"
+                onClick={() => {
+                  const next = window.prompt(
+                    lang === 'es' ? 'Nuevo nombre de la playlist' : 'New playlist name',
+                    selectedPlaylist.name
+                  );
+                  if (next && next.trim()) onRenamePlaylist(selectedPlaylist.id, next);
+                }}
+                className="min-w-[40px] min-h-[40px] rounded-xl bg-white/10 text-zinc-100 flex items-center justify-center"
+                aria-label="Rename playlist"
+              >
+                <Pencil className="w-4 h-4" />
+              </button>
               <button
                 type="button"
                 onClick={() => {
@@ -1439,7 +1454,7 @@ export const SheetsAndModals: React.FC<SheetsAndModalsProps> = ({
       {(activeSheet === 'trackContext' || (activeSheet === 'queue' && queueMenu)) && menuTrack && (
         <div className="space-y-2">
           <div className="flex items-center gap-3 pb-3 mb-2 border-b border-white/10">
-            <CoverArt track={menuTrack} alt={menuTrack.title} className="w-12 h-12" rounded="rounded-lg" />
+            <CoverArt track={menuTrack} alt={menuTrack.title} className="w-12 h-12" rounded="rounded-lg" zoom />
             <div className="min-w-0">
               <p className="text-sm font-semibold text-white truncate">{menuTrack.title}</p>
               <p className="text-xs text-zinc-400 truncate">{menuTrack.artist}</p>
@@ -1529,16 +1544,6 @@ export const SheetsAndModals: React.FC<SheetsAndModalsProps> = ({
               closeTrackMenu();
             }}
           />
-          {extractYouTubeId(menuTrack.youtubeId || menuTrack.src) && (
-            <ActionButton
-              icon={Youtube}
-              label={es ? 'Abrir en YouTube' : 'Open in YouTube'}
-              onClick={() => {
-                onContextOpenYouTube(menuTrack);
-                closeTrackMenu();
-              }}
-            />
-          )}
           <ActionButton
             icon={Ban}
             label={translate(lang, 'notInterested')}
@@ -1553,16 +1558,6 @@ export const SheetsAndModals: React.FC<SheetsAndModalsProps> = ({
 
       {activeSheet === 'playerMenu' && currentTrack && (
         <div className="space-y-1">
-          {extractYouTubeId(currentTrack.youtubeId || currentTrack.src) && (
-            <ActionButton
-              icon={Youtube}
-              label={es ? 'Abrir en YouTube' : 'Open in YouTube'}
-              onClick={() => {
-                onContextOpenYouTube(currentTrack);
-                onClose();
-              }}
-            />
-          )}
           <ActionButton
             icon={Share2}
             label={translate(lang, 'share')}

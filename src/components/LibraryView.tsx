@@ -22,6 +22,7 @@ import {
   X,
 } from 'lucide-react';
 import { CoverArt } from './CoverArt';
+import { FolderTree } from './FolderTree';
 import type { CollectionDetailTarget } from './CollectionDetailView';
 import { formatTime } from '../lib/importers';
 import { isAndroidApkRuntime } from '../lib/androidBridge';
@@ -65,6 +66,7 @@ interface LibraryViewProps {
   onRecoverLocalTracks?: () => void;
   onReauthorizeFolder?: (folderId: string) => void;
   onRemoveRegisteredFolder: (folderId: string) => void;
+  onRemoveLocalTracks: (tracks: Track[]) => void;
   onShuffleAllArtists: () => void;
   onOpenServices: () => void;
   onPlayQueue: (tracks: Track[], index: number) => void;
@@ -126,6 +128,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
   onRecoverLocalTracks,
   onReauthorizeFolder,
   onRemoveRegisteredFolder,
+  onRemoveLocalTracks,
   onShuffleAllArtists,
   onOpenServices,
   onPlayQueue,
@@ -615,8 +618,10 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
           ) : (
             <div className="space-y-2.5">
               {registeredFolders.map((rf) => {
-                const matchedTracks = allTracks.filter(
-                  (t) =>
+                const matchedTracks = allTracks.filter((t) =>
+                  rf.id === 'msfld_all'
+                    ? String(t.storageUri || '').startsWith('mediastore://')
+                    :
                     (t.folder || t.album || '').toLowerCase() === rf.name.toLowerCase() ||
                     (t.relativePath || '').toLowerCase().startsWith(`${rf.name.toLowerCase()}/`)
                 );
@@ -723,6 +728,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                 ))}
             </div>
           )}
+          <FolderTree tracks={allTracks} es={es} accentColor={accentColor} onOpenCollection={onOpenCollection} onRemoveTracks={onRemoveLocalTracks} />
         </div>
       )}
 

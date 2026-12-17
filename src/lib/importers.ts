@@ -573,3 +573,24 @@ export function parseCsvContent(content: string): Track[] {
   }
   return tracks;
 }
+
+export function parseArtistsTxtContent(content: string): Array<{ name: string }> {
+  const seen = new Set<string>();
+  const out: Array<{ name: string }> = [];
+  for (const line of repairMojibakeText(content).split(/\r?\n/)) {
+    const cleaned = line
+      .replace(/^\uFEFF/, '')
+      .replace(/^\s*(?:\d+[.)\-]\s+|[-*•]\s+)/, '')
+      .trim();
+    if (!cleaned || cleaned.startsWith('#') || /^https?:\/\//i.test(cleaned)) continue;
+    const parts = /[;|]/.test(cleaned) ? cleaned.split(/[;|]/) : [cleaned];
+    for (const part of parts) {
+      const name = part.trim();
+      const key = name.toLowerCase();
+      if (!name || seen.has(key)) continue;
+      seen.add(key);
+      out.push({ name });
+    }
+  }
+  return out;
+}

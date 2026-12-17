@@ -179,6 +179,7 @@ export type SettingsSubpageKey =
   | 'network_folders'
   | 'other_library'
   | 'lastfm'
+  | 'ytmusic'
   | 'app_info';
 
 export interface RemoteCollection {

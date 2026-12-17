@@ -235,7 +235,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
                 role="button"
                 tabIndex={0}
                 {...createCalmTapHandler(() => onPlayQueue(tracks, idx))}
-                className="w-32 sm:w-36 shrink-0 snap-start rounded-2xl bg-zinc-900/65 hover:bg-zinc-900 border border-white/[0.06] p-2 transition-colors cursor-pointer group select-none touch-pan-x touch-pan-y"
+                className="w-40 sm:w-48 shrink-0 snap-start rounded-2xl bg-zinc-900/65 hover:bg-zinc-900 border border-white/[0.06] p-2 transition-colors cursor-pointer group select-none touch-pan-x touch-pan-y"
               >
                 <div className="aspect-square rounded-xl overflow-hidden mb-2 relative">
                   <CoverArt track={tr} alt={tr.title} className="w-full h-full" rounded="rounded-xl" />
@@ -244,12 +244,12 @@ export const HomeView: React.FC<HomeViewProps> = ({
                   </span>
                 </div>
                 <p
-                  className="text-xs font-semibold text-white truncate"
+                  className="text-sm font-semibold text-white truncate"
                   style={active ? { color: accentColor } : undefined}
                 >
                   {tr.title}
                 </p>
-                <p className="text-[11px] text-zinc-400 truncate mt-0.5">{tr.artist}</p>
+                <p className="text-xs text-zinc-400 truncate mt-0.5">{tr.artist}</p>
               </div>
             );
           })}
@@ -306,32 +306,6 @@ export const HomeView: React.FC<HomeViewProps> = ({
         </div>
       )}
 
-      {/* Quick Shuffle & Favorites Cards */}
-      <div className="grid grid-cols-2 gap-3 select-none">
-        <button
-          type="button"
-          {...createCalmTapHandler(handleShuffleQuick)}
-          className="h-14 px-4 rounded-2xl bg-zinc-900/80 hover:bg-zinc-900 border border-white/[0.08] flex items-center gap-3 text-left transition-colors touch-pan-y"
-        >
-          <Shuffle className="w-4 h-4 text-white shrink-0" />
-          <span className="text-sm font-semibold text-white truncate">{translate(lang, 'shuffle')}</span>
-        </button>
-
-        <button
-          type="button"
-          {...createCalmTapHandler(onOpenFavorites)}
-          className="h-14 px-4 rounded-2xl bg-zinc-900/80 hover:bg-zinc-900 border border-white/[0.08] flex items-center justify-between gap-2 text-left transition-colors touch-pan-y"
-        >
-          <div className="flex items-center gap-3 min-w-0">
-            <Heart className="w-4 h-4 text-white fill-white shrink-0" />
-            <span className="text-sm font-semibold text-white truncate">{translate(lang, 'favorites')}</span>
-          </div>
-          {likedTrackIds.size > 0 && (
-            <span className="text-xs font-mono-tabular text-zinc-400 shrink-0">{likedTrackIds.size}</span>
-          )}
-        </button>
-      </div>
-
       {/* Hero Visual (Wider Custom Image/GIF or Dot-Matrix Wave) + My Vibe CTA */}
       {!usePreviousUi && (
         <section className="pt-1 sm:pt-2">
@@ -344,7 +318,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
                   aria-label={es ? 'Vídeo en reproducción' : 'Video playback'}
                 />
               ) : homeHeroImage ? (
-                <div className="relative w-full h-64 sm:h-80 md:h-96 rounded-3xl overflow-hidden border border-white/10 bg-zinc-950 shadow-2xl">
+                <div className="relative w-full h-[50dvh] rounded-3xl overflow-hidden border border-white/10 bg-zinc-950 shadow-2xl">
                   <img
                     src={homeHeroImage}
                     alt=""
@@ -360,7 +334,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
                 <DotMatrixWave
                   isPlaying={isPlaying}
                   accentColor={accentColor}
-                  className="w-full max-w-[440px] sm:max-w-[520px] h-52 sm:h-64"
+                  className="w-full max-w-[440px] sm:max-w-[520px] h-[50dvh]"
                 />
               )}
 
@@ -526,7 +500,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
                   {...createCalmTapHandler(handleMixCardTap)}
                   className="group text-left w-[56%] sm:w-[44%] lg:w-auto shrink-0 snap-start focus:outline-none select-none touch-pan-x touch-pan-y cursor-pointer"
                 >
-                  <div className="relative h-36 sm:h-40 rounded-2xl overflow-hidden bg-[#0a0a0c] border border-white/[0.06] mb-2.5">
+                  <div className="relative h-44 sm:h-52 rounded-2xl overflow-hidden bg-[#0a0a0c] border border-white/[0.06] mb-2.5">
                     <DotMatrixCover
                       src={mix.cover}
                       alt={mix.title}
@@ -594,15 +568,15 @@ export const HomeView: React.FC<HomeViewProps> = ({
                 key={`${sub.kind}_${sub.id}`}
                 type="button"
                 onClick={() => onOpenSubscription?.(sub)}
-                className="shrink-0 w-28 text-left snap-start"
+                className="shrink-0 w-36 text-left snap-start"
               >
                 <CoverArt
                   src={sub.cover}
                   alt={sub.title}
-                  className="w-28 h-28"
+                  className="w-36 h-36"
                   rounded={sub.kind === 'artist' ? 'rounded-full' : 'rounded-xl'}
                 />
-                <p className="text-xs font-semibold text-white truncate mt-2 text-center">{sub.title}</p>
+                <p className="text-sm font-semibold text-white truncate mt-2 text-center">{sub.title}</p>
               </button>
             ))}
           </div>
@@ -673,7 +647,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
                   active ? 'bg-white/[0.06]' : ''
                 }`}
               >
-                <CoverArt track={track} alt={track.title} className="w-12 h-12 shrink-0" rounded="rounded-xl" />
+                <CoverArt track={track} alt={track.title} className="w-16 h-16 shrink-0" rounded="rounded-xl" />
 
                 <div className="min-w-0 flex-1">
                   <div className="flex items-center gap-1.5 min-w-0">

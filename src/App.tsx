@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom';
 import { AlertTriangle, FolderSync, Loader2, Pause, Play, Plus, SkipForward, SlidersHorizontal } from 'lucide-react';
 import { CoverArt } from './components/CoverArt';
+import { YTM_STATUS_KEY, fetchYtmLibrary, loadYtmCookie } from './lib/ytmLibrary';
 import { flushLastFmQueue, lastFmNowPlaying, lastFmScrobble } from './lib/lastfm';
 import { PLATFORM_CATALOGS } from './data/catalog';
 import { audioEngine } from './lib/audioEngine';
@@ -17,6 +18,7 @@ import {
   isGenericAlbumLabel,
   isGenericFallbackCover,
   parseArtistsCsvContent,
+  parseArtistsTxtContent,
   parseCsvContent,
   parseM3uContent,
   resolveTrackCover,
@@ -53,7 +55,10 @@ import {
   loadLocalAudioTracks,
   loadOfflineDownloads,
   loadPlaylistsFromDb,
+  loadKv,
+  saveKv,
   removeFolderHandleRecord,
+  removeLocalAudioTrack,
   resolveLocalAudioBlobUrl,
   saveCustomVisualBlob,
   saveFileHandleRecord,
@@ -172,7 +177,7 @@ function hashStableId(input: string): string {
 function isAudioFileCandidate(file: File): boolean {
   const mime = String(file.type || '').toLowerCase();
   if (mime.startsWith('audio/') || mime === 'application/ogg') return true;
-  return /\.(mp3|m4a|aac|flac|ogg|oga|opus|wav|weba|wma|alac|aiff|aif|dsf|dff|mka)$/i.test(file.name);
+  return /\.(mp3|m4a|aac|flac|ogg|oga|opus|wav|weba|wma|alac|aiff|aif|dsf|dff|mka|mp2|m4b|mp4|3gp|amr|ape|wv)$/i.test(file.name);
 }
 
 function isImageFileCandidate(file: File): boolean {
@@ -244,9 +249,15 @@ export default function App() {
   const [hiddenTrackIds, setHiddenTrackIds] = useState<Set<string>>(
     () => new Set(readJson<string[]>('melodic_hidden_ids', []))
   );
-  const [unavailableVideoIds, setUnavailableVideoIds] = useState<Set<string>>(
-    () => new Set(readJson<string[]>('melodic_unavailable_ids', []))
-  );
+  const [unavailableVideoIds, setUnavailableVideoIds] = useState<Set<string>>(() => {
+    // One-time reset: earlier versions hid songs after a single transient failure
+    if (!localStorage.getItem('melodic_unavail_reset_v2')) {
+      localStorage.setItem('melodic_unavail_reset_v2', '1');
+      localStorage.removeItem('melodic_unavailable_ids');
+      return new Set<string>();
+    }
+    return new Set(readJson<string[]>('melodic_unavailable_ids', []));
+  });
   const [subscriptions, setSubscriptions] = useState<RemoteCollection[]>(() =>
     readJson<RemoteCollection[]>('melodic_subscriptions', [])
   );
@@ -265,6 +276,7 @@ export default function App() {
   }, []);
   const [remoteCollections, setRemoteCollections] = useState<RemoteCollection[]>([]);
   const unavailableVideoIdsRef = useRef(unavailableVideoIds);
+  const ytFailureRef = useRef({ at: 0, count: 0 });
   const [importedTracks, setImportedTracks] = useState<Track[]>(() =>
     readJson<Track[]>('melodic_imported_tracks', [])
   );
@@ -383,6 +395,7 @@ export default function App() {
   const [contextTrack, setContextTrack] = useState<Track | null>(null);
   const [importLinkError, setImportLinkError] = useState<string | null>(null);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
+  const [coverZoom, setCoverZoom] = useState<{ title: string; artist: string; src?: string } | null>(null);
   const mainScrollRef = useRef<HTMLElement | null>(null);
   const playerSwipeStartRef = useRef<{ x: number; y: number } | null>(null);
   const playerSwipeAtRef = useRef(0);
@@ -479,10 +492,123 @@ export default function App() {
     };
   }, []);
 
+  // Library catalog and imported artists live in IndexedDB too (localStorage quota drops large libraries)
+  const catalogHydratedRef = useRef(false);
+  useEffect(() => {
+    let active = true;
+    Promise.all([loadKv<Track[]>('imported_tracks'), loadKv<ImportedArtist[]>('imported_artists')]).then(
+      ([tracks, artists]) => {
+        if (!active) return;
+        if (tracks?.length) {
+          setImportedTracks((prev) => {
+            const ids = new Set(prev.map((t) => t.id));
+            return [...prev, ...tracks.filter((t) => !ids.has(t.id))];
+          });
+        }
+        if (artists?.length) {
+          setImportedArtists((prev) => {
+            const names = new Set(prev.map((a) => a.name.trim().toLowerCase()));
+            return [...prev, ...artists.filter((a) => !names.has(a.name.trim().toLowerCase()))];
+          });
+        }
+        catalogHydratedRef.current = true;
+      }
+    );
+    return () => {
+      active = false;
+    };
+  }, []);
+  useEffect(() => {
+    if (!catalogHydratedRef.current) return;
+    const t = window.setTimeout(() => {
+      const persistable = importedTracks
+        .filter((x) => !String(x.src || '').startsWith('blob:') || isPersistentLocalUri(x.storageUri))
+        .map((x) => (isPersistentLocalUri(x.storageUri) ? { ...x, src: x.storageUri! } : x));
+      void saveKv('imported_tracks', persistable);
+      void saveKv('imported_artists', importedArtists);
+    }, 600);
+    return () => window.clearTimeout(t);
+  }, [importedTracks, importedArtists]);
+
   const showToast = useCallback((msg: string) => {
     setToastMsg(msg);
     if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
     toastTimerRef.current = window.setTimeout(() => setToastMsg(null), 2600);
+  }, []);
+
+  useEffect(() => {
+    const onCoverTap = (e: Event) => {
+      const d = (e as CustomEvent<{ title: string; artist: string; src?: string }>).detail;
+      if (d.src) setCoverZoom(d);
+      else showToast(d.artist ? `${d.title} · ${d.artist}` : d.title);
+    };
+    window.addEventListener('melodic-cover-tap', onCoverTap);
+    return () => window.removeEventListener('melodic-cover-tap', onCoverTap);
+  }, [showToast]);
+
+  // YouTube Music library sync (requested from Settings): subscriptions + liked songs playlist
+  useEffect(() => {
+    const report = (msg: string) => {
+      try {
+        localStorage.setItem(YTM_STATUS_KEY, msg);
+      } catch {
+        // Ignore storage errors
+      }
+      window.dispatchEvent(new CustomEvent('melodic-ytm-status', { detail: msg }));
+      showToast(msg);
+    };
+    const onRequest = async () => {
+      const es = resolveLanguage(lang) === 'es';
+      const cookie = loadYtmCookie();
+      if (!cookie) {
+        report(es ? 'Falta la cookie de YouTube Music' : 'YouTube Music cookie missing');
+        return;
+      }
+      showToast(es ? 'Sincronizando YouTube Music…' : 'Syncing YouTube Music…');
+      const lib = await fetchYtmLibrary(cookie);
+      setSubscriptions((prev) => {
+        const known = new Set(prev.map((c) => c.id));
+        const next = [...prev, ...[...lib.artists, ...lib.playlists].filter((c) => !known.has(c.id))];
+        try {
+          localStorage.setItem('melodic_subscriptions', JSON.stringify(next));
+        } catch {
+          // Storage full or unavailable
+        }
+        return next;
+      });
+      if (lib.songs.length) {
+        setPlaylists((prev) => {
+          const name = 'Me gusta';
+          const existing = prev.find((p) => p.id === 'pl_ytm_liked' || p.name === name);
+          const next = existing
+            ? prev.map((p) => (p === existing ? { ...p, name, tracks: lib.songs } : p))
+            : [{ id: 'pl_ytm_liked', name, desc: '', tracks: lib.songs, created: Date.now() }, ...prev];
+          void savePlaylistsToDb(next);
+          return next;
+        });
+      }
+      const summary = es
+        ? `${lib.artists.length} artistas, ${lib.playlists.length} playlists, ${lib.songs.length} me gusta`
+        : `${lib.artists.length} artists, ${lib.playlists.length} playlists, ${lib.songs.length} liked songs`;
+      report(
+        lib.errors.length
+          ? `${summary} · ${lib.errors.join(' | ')}`
+          : `${es ? 'Sincronizado' : 'Synced'}: ${summary}`
+      );
+    };
+    const handler = () => void onRequest();
+    window.addEventListener('melodic-ytm-sync-request', handler);
+    return () => window.removeEventListener('melodic-ytm-sync-request', handler);
+  }, [lang, showToast]);
+
+  const renamePlaylist = useCallback((plId: string, name: string) => {
+    const trimmed = name.trim();
+    if (!trimmed) return;
+    setPlaylists((prev) => {
+      const next = prev.map((p) => (p.id === plId ? { ...p, name: trimmed } : p));
+      void savePlaylistsToDb(next);
+      return next;
+    });
   }, []);
 
   useEffect(() => {
@@ -676,9 +802,6 @@ export default function App() {
             if (!active) return;
             if (granted) {
               void syncAndroidDeviceAudioRef.current?.(false);
-            } else if (!localStorage.getItem('melodic_android_audio_prompted')) {
-              localStorage.setItem('melodic_android_audio_prompted', '1');
-              void syncAndroidDeviceAudioRef.current?.(true);
             }
           });
         }
@@ -693,8 +816,9 @@ export default function App() {
   const shareTrackSafely = useCallback(
     async (t: Track) => {
       const text = `${t.title} — ${t.artist}`;
-      const url = t.youtubeId
-        ? `https://youtu.be/${t.youtubeId}`
+      const ytId = extractYouTubeId(t.youtubeId || t.src);
+      const url = ytId
+        ? `https://music.youtube.com/watch?v=${ytId}`
         : t.src.startsWith('http')
         ? t.src
         : '';
@@ -1613,38 +1737,19 @@ export default function App() {
     audioEngine.onYtError = (videoId, code) => {
       const current = currentTrackRef.current;
       if (isUnavailableYouTubeError(code) && current && isUnavailableTrack(current, new Set([videoId]))) {
-        const unavailable = new Set(unavailableVideoIdsRef.current);
-        unavailable.add(videoId);
-        unavailableVideoIdsRef.current = unavailable;
-        setUnavailableVideoIds(unavailable);
-        try {
-          localStorage.setItem('melodic_unavailable_ids', JSON.stringify(Array.from(unavailable).slice(-2000)));
-        } catch {
-          // Storage full or unavailable
-        }
-        const oldActive = activeListRef.current;
-        const oldIndex = currentIndexRef.current;
-        const activeResult = removeUnavailableFromQueue(oldActive, videoId, oldIndex);
-        const nextQueue = removeUnavailableFromQueue(queueRef.current, videoId, oldIndex).remaining;
-        const nextShuffled = removeUnavailableFromQueue(shuffledQueueRef.current, videoId, oldIndex).remaining;
-        queueRef.current = nextQueue;
-        shuffledQueueRef.current = nextShuffled;
-        activeListRef.current = activeResult.remaining;
-        setQueue(nextQueue);
-        setShuffledQueue(nextShuffled);
-        currentIndexRef.current = activeResult.nextIndex;
-        if (activeResult.nextIndex >= 0) {
-          playTrackFromList(activeResult.remaining, activeResult.nextIndex);
-        } else {
-          currentTrackRef.current = null;
-          setCurrentIndex(-1);
-          setCurrentTrack(null);
-          setIsPlaying(false);
-          audioEngine.pause();
+        // Transient failures are common, so never hide the song: just move on to the next one
+        const now = Date.now();
+        ytFailureRef.current = now - ytFailureRef.current.at < 6000
+          ? { at: now, count: ytFailureRef.current.count + 1 }
+          : { at: now, count: 1 };
+        const list = activeListRef.current;
+        const nextIdx = currentIndexRef.current + 1;
+        if (ytFailureRef.current.count <= 3 && nextIdx < list.length) {
+          playTrackFromList(list, nextIdx);
         }
         showToast(resolveLanguage(lang) === 'es'
-          ? 'Canción no disponible; ocultada'
-          : 'Unavailable track hidden');
+          ? 'No se pudo reproducir esta canción; revisa tu conexión'
+          : 'Could not play this song; check your connection');
         return;
       }
       showToast(
@@ -1744,6 +1849,7 @@ export default function App() {
           if (reqSeq !== searchRequestSeqRef.current) return;
         }
         setRemoteSearchTracks(sanitizeSearchTracks(foundTracks));
+
       } catch {
         // Ignore aborted or failed remote search; keep local matches clean
       } finally {
@@ -1896,6 +2002,28 @@ export default function App() {
       }
     }
   }, []);
+
+  // Removes tracks from the app library only; files on the device are never touched
+  const removeLocalTracks = useCallback(
+    (tracks: Track[]) => {
+      const ids = new Set(tracks.map((t) => t.id));
+      tracks.forEach((t) => {
+        if (t.id.startsWith('local_db_')) void removeLocalAudioTrack(t.id);
+      });
+      setImportedTracks((prev) => {
+        const next = prev.filter((t) => !ids.has(t.id));
+        persistImportedCatalog(next);
+        return next;
+      });
+      setRecentHistory((prev) => prev.filter((t) => !ids.has(t.id)));
+      showToast(
+        resolveLanguage(lang) === 'es'
+          ? `${tracks.length} pistas eliminadas de la biblioteca`
+          : `${tracks.length} tracks removed from library`
+      );
+    },
+    [lang, persistImportedCatalog, showToast]
+  );
 
   const handleImportLink = async (rawUrl: string, titleOpt?: string, artistOpt?: string) => {
     const url = rawUrl.trim();
@@ -2288,6 +2416,8 @@ export default function App() {
                 : undefined;
             return [{ name: rawName.trim(), genre, cover }];
           });
+        } else if (name.endsWith('.txt')) {
+          parsed = parseArtistsTxtContent(content);
         } else {
           parsed = parseArtistsCsvContent(content);
         }
@@ -2361,7 +2491,7 @@ export default function App() {
       }
       openCollectionDetail({
         kind: 'artist',
-        title: item.title,
+        title: item.title || (item.id === 'LM' ? 'Me gusta' : item.kind === 'artist' ? 'Artista' : 'Playlist'),
         subtitle: item.subtitle,
         cover: item.cover || tracks[0]?.cover,
         tracks,
@@ -3428,10 +3558,15 @@ export default function App() {
     files: FileList | File[],
     options?: { recoverOnly?: boolean; autoPlay?: boolean }
   ) => {
-    const fileArr = Array.from(files).map((file) => ({
-      file,
-      relativePath: (file as File & { webkitRelativePath?: string }).webkitRelativePath || file.name,
-    }));
+    const groupName = isAndroidApkRuntime()
+      ? resolveLanguage(lang) === 'es'
+        ? 'Música seleccionada'
+        : 'Selected music'
+      : '';
+    const fileArr = Array.from(files).map((file) => {
+      const rel = (file as File & { webkitRelativePath?: string }).webkitRelativePath;
+      return { file, relativePath: rel || (groupName ? `${groupName}/${file.name}` : file.name) };
+    });
     await ingestLocalFileEntries(fileArr, {
       recoverOnly: options?.recoverOnly,
       mode: options?.recoverOnly ? 'recover' : 'import',
@@ -3465,6 +3600,7 @@ export default function App() {
             await walkDir(entry as FileSystemDirectoryHandle, `${prefix}/${entry.name}`);
           } else if (entry.kind === 'file') {
             const fh = entry as FileSystemFileHandle;
+            if (!/\.(mp3|m4a|aac|flac|ogg|oga|opus|wav|weba|wma|alac|aiff|aif|dsf|dff|mka|mp2|m4b|mp4|3gp|amr|ape|wv|jpe?g|png|webp|gif|bmp)$/i.test(entry.name)) continue;
             const file = await fh.getFile();
             if (isAudioFileCandidate(file) || isImageFileCandidate(file)) {
               collected.push({
@@ -3584,19 +3720,19 @@ export default function App() {
         if (folderCounts.size > 0) {
           setRegisteredFolders((prev) => {
             const nonAndroid = prev.filter((f) => !f.id.startsWith('msfld_'));
-            const androidFolders: RegisteredFolder[] = [];
-            folderCounts.forEach((count, name) => {
-              androidFolders.push({
-                id: `msfld_${hashStableId(name.toLowerCase())}`,
-                name,
-                source: `/${name}`,
+            // Single grouped entry (like a picked folder on web); subfolders are browsed in the tree
+            const androidFolders: RegisteredFolder[] = [
+              {
+                id: 'msfld_all',
+                name: es ? 'Música del dispositivo' : 'Device music',
+                source: es ? 'Almacenamiento interno' : 'Internal storage',
                 addedAt: Date.now(),
                 lastScannedAt: Date.now(),
-                trackCount: count,
+                trackCount: scanned.length,
                 mode: 'handle',
                 needsPermission: false,
-              });
-            });
+              },
+            ];
             const next = [...androidFolders, ...nonAndroid];
             try {
               localStorage.setItem('melodic_registered_folders', JSON.stringify(next));
@@ -3632,7 +3768,8 @@ export default function App() {
 
   const handlePowerampFolderImport = async () => {
     if (isAndroidApkRuntime()) {
-      await syncAndroidDeviceAudio(true);
+      // User picks the files manually; they are grouped into one folder
+      audioImportRef.current?.click();
       return;
     }
 
@@ -3664,7 +3801,7 @@ export default function App() {
 
   const handleRescanPowerampFolders = async () => {
     if (isAndroidApkRuntime()) {
-      await syncAndroidDeviceAudio(true);
+      audioImportRef.current?.click();
       return;
     }
 
@@ -3797,10 +3934,8 @@ export default function App() {
 
     // Step 2: Try mounted Poweramp directory handles or Android MediaStore scan
     if (isAndroidApkRuntime()) {
-      const scanRes = await syncAndroidDeviceAudio(true);
-      if (scanRes.granted && scanRes.count > 0) {
-        return;
-      }
+      audioRecoverRef.current?.click();
+      return;
     }
 
     if (folderRecords.length) {
@@ -3987,7 +4122,7 @@ export default function App() {
 
   const handleRescanLibrary = useCallback(() => {
     if (isAndroidApkRuntime()) {
-      void syncAndroidDeviceAudio(true);
+      audioImportRef.current?.click();
       return;
     }
     setImportedTracks((prev) => {
@@ -4340,7 +4475,7 @@ export default function App() {
       <input
         ref={artistImportRef}
         type="file"
-        accept=".csv,.json,.m3u,.m3u8,text/csv,application/json,audio/x-mpegurl,application/vnd.apple.mpegurl"
+        accept=".txt,text/plain,.csv,.json,.m3u,.m3u8,text/csv,application/json,audio/x-mpegurl,application/vnd.apple.mpegurl"
         className="hidden"
         onChange={(e) => {
           if (e.target.files?.[0]) handleImportArtistsFile(e.target.files[0]);
@@ -4507,6 +4642,7 @@ export default function App() {
                   return next;
                 });
               }}
+              onRenamePlaylist={renamePlaylist}
               onDeletePlaylist={(plId) => {
                 setPlaylists((prev) => {
                   const next = prev.filter((p) => p.id !== plId);
@@ -4648,6 +4784,7 @@ export default function App() {
               onRescanLocalFolders={() => void handleRescanPowerampFolders()}
               onRecoverLocalTracks={() => void handleRecoverLocalPlayback()}
               onReauthorizeFolder={(folderId) => void handleReauthorizeFolder(folderId)}
+              onRemoveLocalTracks={removeLocalTracks}
               onRemoveRegisteredFolder={(folderId) => {
                 void removeFolderHandleRecord(folderId);
                 setRegisteredFolders((prev) => {
@@ -5147,7 +5284,8 @@ export default function App() {
             return next;
           });
         }}
-        onDeletePlaylist={(plId) => {
+        onRenamePlaylist={renamePlaylist}
+              onDeletePlaylist={(plId) => {
           setPlaylists((prev) => {
             const next = prev.filter((p) => p.id !== plId);
             void savePlaylistsToDb(next);
@@ -5344,6 +5482,29 @@ export default function App() {
           </div>
         </div>
       )}
+
+      {coverZoom?.src &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            role="dialog"
+            aria-label={coverZoom.title}
+            className="fixed inset-0 z-[95] bg-black/90 backdrop-blur-sm flex flex-col items-center justify-center p-6 gap-4"
+            onClick={() => setCoverZoom(null)}
+          >
+            <img
+              src={coverZoom.src}
+              alt={coverZoom.title}
+              referrerPolicy="no-referrer"
+              className="max-w-full max-h-[70vh] w-auto h-auto rounded-2xl object-contain shadow-2xl"
+            />
+            <div className="text-center max-w-full">
+              <p className="text-base font-bold text-white truncate">{coverZoom.title}</p>
+              {coverZoom.artist && <p className="text-sm text-zinc-400 truncate">{coverZoom.artist}</p>}
+            </div>
+          </div>,
+          document.body
+        )}
 
       {/* Toast Notification */}
       {toastMsg &&
