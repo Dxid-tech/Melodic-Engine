@@ -1,6 +1,6 @@
 import type { Track } from '../types';
 
-const BACKEND_COOLDOWN_MS = 90_000;
+const BACKEND_COOLDOWN_MS = 20_000;
 let backendDownUntil = 0;
 
 const streamCache = new Map<string, { url: string; codec: string; source: string; expiresAt: number }>();
@@ -89,7 +89,7 @@ export async function safeApiFetchJson<T>(
   if (isBackendDown()) return null;
   if (init?.signal?.aborted) return null;
 
-  const timeoutMs = init?.timeoutMs ?? 2400;
+  const timeoutMs = init?.timeoutMs ?? 6000;
   const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
   const timer = controller ? window.setTimeout(() => controller.abort(), timeoutMs) : null;
   const onExternalAbort = () => controller?.abort();
@@ -106,8 +106,8 @@ export async function safeApiFetchJson<T>(
     });
     const ct = (res.headers.get('content-type') || '').toLowerCase();
     if (!res.ok || !ct.includes('application/json')) {
-      // If server returned 404/502/HTML (Cloud Run down or cookie redirect), trip breaker
-      if (!init?.signal?.aborted) {
+      // Only trip breaker if endpoint is missing (404) or returned HTML instead of JSON (static host)
+      if (!init?.signal?.aborted && (res.status === 404 || ct.includes('text/html'))) {
         markBackendDown();
       }
       return null;
@@ -116,9 +116,6 @@ export async function safeApiFetchJson<T>(
     markBackendUp();
     return data;
   } catch {
-    if (!init?.signal?.aborted) {
-      markBackendDown();
-    }
     return null;
   } finally {
     if (timer) window.clearTimeout(timer);
@@ -240,7 +237,7 @@ function scoreAudioCandidate(params: {
   for (const term of noiseTerms) {
     const inCand = ct.includes(term) || ca.includes(term);
     const inWant = wt.includes(term) || wa.includes(term);
-    if (inCand && !inWant) score -= 18;
+    if (inCand && !inWant) score -= 40;
   }
 
   if (params.sourceKind === 'saavn') score += 3;

@@ -84,6 +84,27 @@ interface OptionItem<T extends string> {
   desc?: string;
 }
 
+const ACCENT_COLOR_SWATCHES = [
+  '#f59e0b',
+  '#eab308',
+  '#f97316',
+  '#fb7185',
+  '#ff4d6d',
+  '#ef4444',
+  '#ec4899',
+  '#d946ef',
+  '#a855f7',
+  '#818cf8',
+  '#3b82f6',
+  '#38bdf8',
+  '#06b6d4',
+  '#2dd4bf',
+  '#10b981',
+  '#1db954',
+  '#84cc16',
+  '#ffffff',
+] as const;
+
 interface PickerState {
   title: string;
   value: string;
@@ -932,22 +953,45 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
         {subpage === 'customization' && (
           <div className="space-y-4">
-            <div className="rounded-2xl bg-zinc-900/70 border border-white/10 p-4">
-              <p className="text-xs font-medium text-zinc-400 mb-3">{es ? 'Color de acento' : 'Accent color'}</p>
+            <div className="rounded-2xl bg-zinc-900/70 border border-white/10 p-4 space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <p className="text-xs font-medium text-zinc-400">
+                  {es ? 'Color de acento' : 'Accent color'}
+                </p>
+                <span className="text-[11px] font-mono-tabular uppercase text-zinc-300 px-2 py-0.5 rounded-md bg-zinc-950 border border-white/10">
+                  {accentColor}
+                </span>
+              </div>
               <div className="flex flex-wrap gap-2.5">
-                {['#f59e0b', '#ffffff', '#ff4d6d', '#1db954', '#38bdf8', '#a855f7'].map((c) => (
-                  <button
-                    key={c}
-                    type="button"
-                    onClick={() => onSetAccentColor(c)}
-                    className={`w-10 h-10 rounded-full border-2 transition-transform ${
-                      accentColor === c ? 'scale-110 border-white' : 'border-white/20'
-                    }`}
-                    style={{ backgroundColor: c }}
-                    aria-label={`Select accent color ${c}`}
-                    aria-pressed={accentColor === c}
+                {ACCENT_COLOR_SWATCHES.map((c) => {
+                  const selected = accentColor.toLowerCase() === c.toLowerCase();
+                  return (
+                    <button
+                      key={c}
+                      type="button"
+                      onClick={() => onSetAccentColor(c)}
+                      className={`w-9 h-9 rounded-full border-2 transition-transform ${
+                        selected ? 'scale-110 border-white ring-2 ring-white/30' : 'border-white/20 hover:scale-105'
+                      }`}
+                      style={{ backgroundColor: c }}
+                      aria-label={`Select accent color ${c}`}
+                      aria-pressed={selected}
+                    />
+                  );
+                })}
+                <label
+                  className="relative w-9 h-9 rounded-full border-2 border-dashed border-white/35 hover:border-white/75 bg-zinc-950 flex items-center justify-center cursor-pointer transition-colors overflow-hidden"
+                  title={es ? 'Elegir cualquier color' : 'Pick custom color'}
+                >
+                  <Palette className="w-4 h-4 text-zinc-200 pointer-events-none" />
+                  <input
+                    type="color"
+                    value={/^#[0-9a-f]{6}$/i.test(accentColor) ? accentColor : '#f59e0b'}
+                    onChange={(e) => onSetAccentColor(e.target.value)}
+                    className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
+                    aria-label={es ? 'Elegir color personalizado' : 'Choose custom color'}
                   />
-                ))}
+                </label>
               </div>
             </div>
 
@@ -1567,6 +1611,65 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         </button>
       </div>
 
+      {/* Accent Colors directly inside Settings */}
+      <div className="settings-group space-y-2">
+        <p className="settings-group-title text-xs font-semibold text-zinc-400 px-1">
+          {es ? 'Colores y acento' : 'Colors & Accent'}
+        </p>
+        <div className="rounded-2xl bg-zinc-900/60 border border-white/5 p-4 space-y-3">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <Palette className="settings-row-icon w-4.5 h-4.5 shrink-0" />
+              <span className="text-sm font-medium text-zinc-100 truncate">
+                {es ? 'Color de la app' : 'App accent color'}
+              </span>
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              <span
+                className="w-3.5 h-3.5 rounded-full border border-white/30 shrink-0"
+                style={{ backgroundColor: accentColor }}
+                aria-hidden="true"
+              />
+              <span className="text-[11px] font-mono-tabular uppercase text-zinc-300">
+                {accentColor}
+              </span>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap gap-2.5">
+            {ACCENT_COLOR_SWATCHES.map((c) => {
+              const selected = accentColor.toLowerCase() === c.toLowerCase();
+              return (
+                <button
+                  key={c}
+                  type="button"
+                  onClick={() => onSetAccentColor(c)}
+                  className={`w-9 h-9 rounded-full border-2 transition-transform ${
+                    selected ? 'scale-110 border-white ring-2 ring-white/30' : 'border-white/20 hover:scale-105'
+                  }`}
+                  style={{ backgroundColor: c }}
+                  aria-label={`Select accent color ${c}`}
+                  aria-pressed={selected}
+                />
+              );
+            })}
+            <label
+              className="relative w-9 h-9 rounded-full border-2 border-dashed border-white/35 hover:border-white/75 bg-zinc-950 flex items-center justify-center cursor-pointer transition-colors overflow-hidden"
+              title={es ? 'Elegir cualquier color' : 'Pick custom color'}
+            >
+              <Palette className="w-4 h-4 text-zinc-200 pointer-events-none" />
+              <input
+                type="color"
+                value={/^#[0-9a-f]{6}$/i.test(accentColor) ? accentColor : '#f59e0b'}
+                onChange={(e) => onSetAccentColor(e.target.value)}
+                className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
+                aria-label={es ? 'Elegir color personalizado' : 'Choose custom color'}
+              />
+            </label>
+          </div>
+        </div>
+      </div>
+
       {/* Audio Driver (Screenshot 1) */}
       <div className="settings-group space-y-2">
         <p className="settings-group-title text-xs font-semibold text-zinc-400 px-1">
@@ -2184,7 +2287,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           <div className="px-4 py-4 space-y-1">
             <div className="flex items-center justify-between gap-2">
               <p className="font-display text-base font-bold text-white">Melodic Android APK</p>
-              <span className="text-[11px] font-medium text-amber-400">
+              <span className="text-[11px] font-medium" style={{ color: accentColor }}>
                 {apkRuntime ? 'APK Native' : 'Capacitor Ready'}
               </span>
             </div>
@@ -2271,7 +2374,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     type="checkbox"
                     checked={resetCats[key]}
                     onChange={(e) => setResetCats((prev) => ({ ...prev, [key]: e.target.checked }))}
-                    className="w-4 h-4 accent-amber-500"
+                    className="w-4 h-4"
+                    style={{ accentColor }}
                   />
                   <span className="text-xs font-medium text-white">{label}</span>
                 </label>

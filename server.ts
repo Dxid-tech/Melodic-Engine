@@ -1108,7 +1108,7 @@ async function startServer() {
     for (const term of noiseTerms) {
       const inCand = ct.includes(term) || ca.includes(term);
       const inWant = wt.includes(term) || wa.includes(term);
-      if (inCand && !inWant) score -= 18;
+      if (inCand && !inWant) score -= 40;
     }
 
     if (params.sourceKind === 'saavn') score += 3;
@@ -1442,7 +1442,7 @@ async function startServer() {
               racyCheckOk: true,
             }),
           },
-          1000
+          2200
         );
         if (!resp.ok) throw new Error(`InnerTube HTTP ${resp.status}`);
         const data = (await resp.json()) as {
@@ -1489,8 +1489,17 @@ async function startServer() {
       }
     };
 
-    // Never substitute audio found by title search: it can be a different recording
-    const picked = await tryYtMusicExtractors();
+    let picked = await tryYtMusicExtractors();
+    if (!picked && req.query.fallback !== '0' && (title || artist)) {
+      picked = await resolveDirectMusicStream({
+        videoId,
+        title,
+        artist,
+        durationHint,
+        allowPreviewFallback: false,
+      });
+    }
+
     if (audioResolutionCache.size >= 400) {
       const oldestKey = audioResolutionCache.keys().next().value;
       if (oldestKey !== undefined) audioResolutionCache.delete(oldestKey);
@@ -1498,7 +1507,7 @@ async function startServer() {
     audioResolutionCache.set(cacheKey, {
       url: picked?.url || null,
       source: picked?.source,
-      expiresAt: Date.now() + (picked ? 12 * 60_000 : 45_000),
+      expiresAt: Date.now() + (picked ? 12 * 60_000 : 20_000),
     });
 
     res.json({ url: picked?.url || null, source: picked?.source || null });
@@ -1564,6 +1573,13 @@ async function startServer() {
     } catch {
       res.json({ title: `YouTube Music ${videoId}`, author_name: 'YouTube Music' });
     }
+  });
+
+  app.options('/api/audio-proxy', (_req, res) => {
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    res.setHeader('Access-Control-Allow-Methods', 'GET, HEAD, OPTIONS');
+    res.setHeader('Access-Control-Allow-Headers', 'Range, Content-Type');
+    res.status(204).end();
   });
 
   app.get('/api/audio-proxy', async (req, res) => {

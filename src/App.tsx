@@ -250,9 +250,9 @@ export default function App() {
     () => new Set(readJson<string[]>('melodic_hidden_ids', []))
   );
   const [unavailableVideoIds, setUnavailableVideoIds] = useState<Set<string>>(() => {
-    // One-time reset: earlier versions hid songs after a single transient failure
-    if (!localStorage.getItem('melodic_unavail_reset_v2')) {
-      localStorage.setItem('melodic_unavail_reset_v2', '1');
+    // Reset stale unavailable flags so tracks recover cleanly with the updated audio pipeline
+    if (!localStorage.getItem('melodic_unavail_reset_v3')) {
+      localStorage.setItem('melodic_unavail_reset_v3', '1');
       localStorage.removeItem('melodic_unavailable_ids');
       return new Set<string>();
     }
