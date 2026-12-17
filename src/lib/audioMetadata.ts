@@ -2,18 +2,33 @@ export interface ExtractedAudioMetadata {
   title?: string;
   artist?: string;
   album?: string;
+  albumArtist?: string;
   year?: string;
   genre?: string;
-  coverDataUrl?: string;
-  codec?: string;
-  duration?: number;
-  albumArtist?: string;
   trackNumber?: string;
   discNumber?: string;
   composer?: string;
   comment?: string;
   lyrics?: string;
   bpm?: string;
+  coverDataUrl?: string;
+  codec?: string;
+  duration?: number;
+}
+
+/** Editable metadata fields stored in Melodic (library DB), not necessarily written to file. */
+export interface TrackMetadataEdit {
+  title?: string;
+  artist?: string;
+  album?: string;
+  albumArtist?: string;
+  year?: string;
+  genre?: string;
+  trackNumber?: string;
+  discNumber?: string;
+  composer?: string;
+  comment?: string;
+  cover?: string;
 }
 
 export type TagEncodingOption = 'UTF-8' | 'ISO-8859-1' | 'Windows-1252';
@@ -289,32 +304,31 @@ async function parseId3v2(
 
       if (frameId === 'TIT2' || frameId === 'TT2') out.title = decodeId3Text(frameData, tagEncoding) || out.title;
       else if (frameId === 'TPE1' || frameId === 'TP1') out.artist = decodeId3Text(frameData, tagEncoding) || out.artist;
-      else if (frameId === 'TPE2' || frameId === 'TP2') {
-        albumArtist = decodeId3Text(frameData, tagEncoding) || albumArtist;
-        out.albumArtist = albumArtist;
-      }
+      else if (frameId === 'TPE2' || frameId === 'TP2') albumArtist = decodeId3Text(frameData, tagEncoding) || albumArtist;
       else if (frameId === 'TALB' || frameId === 'TAL') out.album = decodeId3Text(frameData, tagEncoding) || out.album;
-      else if (frameId === 'TYER' || frameId === 'TDRC' || frameId === 'TYE') {
-        out.year = decodeId3Text(frameData, tagEncoding).slice(0, 4) || out.year;
+      else if (frameId === 'TYER' || frameId === 'TDRC' || frameId === 'TYE' || frameId === 'TDAT') {
+        const y = decodeId3Text(frameData, tagEncoding);
+        out.year = (y.match(/\d{4}/)?.[0] || y.slice(0, 4)) || out.year;
       } else if (frameId === 'TCON' || frameId === 'TCO') {
-        const raw = decodeId3Text(frameData, tagEncoding);
-        // Clean genre codes like (18) or (18)Rock
-        out.genre = raw.replace(/^\(\d+\)/, '').trim() || raw || out.genre;
-      } else if (frameId === 'TRCK') {
+        // Strip ID3 genre codes like "(18)Techno" -> "Techno"
+        let g = decodeId3Text(frameData, tagEncoding) || out.genre || '';
+        g = g.replace(/^\(\d+\)\s*/, '').trim();
+        out.genre = g || out.genre;
+      } else if (frameId === 'TRCK' || frameId === 'TRK') {
         out.trackNumber = decodeId3Text(frameData, tagEncoding) || out.trackNumber;
       } else if (frameId === 'TPOS') {
         out.discNumber = decodeId3Text(frameData, tagEncoding) || out.discNumber;
-      } else if (frameId === 'TCOM') {
+      } else if (frameId === 'TCOM' || frameId === 'TCM') {
         out.composer = decodeId3Text(frameData, tagEncoding) || out.composer;
       } else if (frameId === 'TBPM') {
         out.bpm = decodeId3Text(frameData, tagEncoding) || out.bpm;
-      } else if (frameId === 'COMM') {
-        // Simple comment extraction (skip encoding and language)
-        const text = decodeId3Text(frameData.subarray(1), tagEncoding) || decodeId3Text(frameData, tagEncoding);
-        if (text) out.comment = text;
-      } else if (frameId === 'USLT') {
-        const text = decodeId3Text(frameData.subarray(1), tagEncoding) || decodeId3Text(frameData, tagEncoding);
-        if (text) out.lyrics = text;
+      } else if (frameId === 'COMM' || frameId === 'COM') {
+        // Skip short language+descriptor header when possible
+        const comment = decodeId3Text(frameData.length > 4 ? frameData.subarray(4) : frameData, tagEncoding);
+        if (comment && !out.comment) out.comment = comment;
+      } else if (frameId === 'USLT' || frameId === 'ULT') {
+        const lyrics = decodeId3Text(frameData.length > 4 ? frameData.subarray(4) : frameData, tagEncoding);
+        if (lyrics && !out.lyrics) out.lyrics = lyrics;
       } else if (frameId === 'APIC' || frameId === 'PIC') {
         const enc = frameData[0];
         let p = 1;
@@ -397,6 +411,7 @@ async function parseId3v2(
     pos += headerLen + frameSize;
   }
 
+  if (albumArtist) out.albumArtist = albumArtist;
   if (!out.artist && albumArtist) out.artist = albumArtist;
 
   if (bestCoverBytes) {
@@ -533,16 +548,4 @@ async function parseOgg(bytes: Uint8Array): Promise<ExtractedAudioMetadata> {
   if (headerOffset < 0 || headerOffset + 8 > bytes.length) return out;
   skipBytes = headerOffset;
 
-  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-  const vendorLen = view.getUint32(skipBytes, true);
-  let off = skipBytes + 4 + vendorLen;
-  if (off + 4 > bytes.length) return out;
-  const count = Math.min(256, view.getUint32(off, true));
-  off += 4;
-
-  let bestPic: { picType: number; mime: string; imgBytes: Uint8Array } | null = null;
-  for (let i = 0; i < count && off + 4 <= bytes.length; i++) {
-    const len = view.getUint32(off, true);
-    off += 4;
-    if (len <= 0 || off + len > bytes.length) break;
-    const raw = new TextDecoder('utf-
+  const v
