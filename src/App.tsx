@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { AlertTriangle, FolderSync, Loader2, Pause, Play, Plus, SkipForward, SlidersHorizontal } from 'lucide-react';
+import { AlertTriangle, FolderSync, Heart, Loader2, Pause, Play, Plus, SkipForward, SlidersHorizontal } from 'lucide-react';
 import { CoverArt } from './components/CoverArt';
 import { YTM_STATUS_KEY, fetchYtmLibrary, loadYtmCookie } from './lib/ytmLibrary';
 import { flushLastFmQueue, lastFmNowPlaying, lastFmScrobble } from './lib/lastfm';
@@ -4667,6 +4667,7 @@ export default function App() {
               sourceFilter={homeSourceFilter}
               usePreviousUi={displaySettings.usePreviousUi}
               reduceEffects={displaySettings.reduceEffects}
+              currentTrack={currentTrack}
               currentTrackId={currentTrack?.id}
               isPlaying={isPlaying}
               accentColor={accentColor}
@@ -4677,6 +4678,9 @@ export default function App() {
               }}
               onPlayQueue={startPlaybackQueue}
               onTogglePlay={handleTogglePlay}
+              onToggleLike={toggleLike}
+              onOpenPlayer={() => setFullPlayerOpen(true)}
+              onGoSearch={() => switchMainTab('search')}
               onStartRadio={(t) => void startTrackRadio(t)}
               onShuffleAllArtists={() => void handleShuffleAllArtists()}
               onOpenFavorites={() => openCollectionDetail({ kind: 'favorites' })}
@@ -5086,18 +5090,29 @@ export default function App() {
               tabIndex={0}
               onClick={() => setFullPlayerOpen(true)}
               onKeyDown={(e) => { if (e.key === 'Enter') setFullPlayerOpen(true); }}
-              className="pointer-events-auto mx-2 mb-1.5 flex items-center gap-3 rounded-2xl bg-zinc-900/90 backdrop-blur-xl border border-white/10 px-2.5 py-2 shadow-xl cursor-pointer active:bg-zinc-800/90"
+              className="pointer-events-auto relative overflow-hidden mx-2 mb-1.5 flex items-center gap-3 rounded-2xl bg-zinc-900/95 backdrop-blur-xl border border-white/10 px-2.5 py-2 shadow-2xl cursor-pointer active:bg-zinc-800/90"
               aria-label={resolveLanguage(lang) === 'es' ? 'Abrir reproductor' : 'Open player'}
             >
-              <CoverArt track={currentTrack} className="w-11 h-11 shrink-0" rounded="rounded-lg" />
+              <CoverArt track={currentTrack} className="w-11 h-11 shrink-0 ring-1 ring-white/10" rounded="rounded-xl" />
               <div className="min-w-0 flex-1">
                 <p className="text-sm font-semibold text-white truncate">{currentTrack.title}</p>
                 <p className="text-xs text-zinc-400 truncate">{currentTrack.artist}</p>
               </div>
               <button
                 type="button"
+                onClick={(e) => { e.stopPropagation(); toggleLike(currentTrack); }}
+                className="w-9 h-9 rounded-full text-zinc-300 hover:text-white flex items-center justify-center shrink-0"
+                aria-label={translate(lang, 'favorites')}
+              >
+                <Heart
+                  className={`w-4.5 h-4.5 ${likedTrackIds.has(currentTrack.id) ? 'fill-current' : ''}`}
+                  style={likedTrackIds.has(currentTrack.id) ? { color: accentColor } : undefined}
+                />
+              </button>
+              <button
+                type="button"
                 onClick={(e) => { e.stopPropagation(); handleTogglePlay(); }}
-                className="w-10 h-10 rounded-full bg-white text-black flex items-center justify-center shrink-0"
+                className="w-10 h-10 rounded-full bg-white text-black flex items-center justify-center shrink-0 shadow-md"
                 aria-label={isPlaying ? 'Pause' : 'Play'}
               >
                 {isPlaying ? <Pause className="w-5 h-5 fill-black" /> : <Play className="w-5 h-5 fill-black ml-0.5" />}
@@ -5110,6 +5125,18 @@ export default function App() {
               >
                 <SkipForward className="w-5 h-5 fill-white" />
               </button>
+              <div
+                className="absolute inset-x-2 bottom-0 h-[2px] rounded-full bg-white/10 overflow-hidden pointer-events-none"
+                aria-hidden="true"
+              >
+                <div
+                  className="h-full transition-[width] duration-200"
+                  style={{
+                    width: `${duration > 0 ? Math.min(100, Math.max(0, (currentTime / duration) * 100)) : 0}%`,
+                    backgroundColor: accentColor,
+                  }}
+                />
+              </div>
             </div>
           )}
 

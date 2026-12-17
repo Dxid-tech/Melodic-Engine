@@ -120,6 +120,11 @@ export const i18n = {
     seeAll: 'Ver todo',
     local: 'Local',
     network: 'Red',
+    quickPicks: 'Selección rápida',
+    speedDial: 'Acceso rápido',
+    nowPlaying: 'Reproduciendo ahora',
+    featured: 'Destacado para ti',
+    mixesForYou: 'Mixes para ti',
   },
   en: {
     appName: 'Melodic',
@@ -232,6 +237,11 @@ export const i18n = {
     seeAll: 'See All',
     local: 'Local',
     network: 'Network',
+    quickPicks: 'Quick picks',
+    speedDial: 'Speed dial',
+    nowPlaying: 'Now playing',
+    featured: 'Featured for you',
+    mixesForYou: 'Mixes for you',
   },
 } as const;
 
