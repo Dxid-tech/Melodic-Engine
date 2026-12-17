@@ -545,4 +545,4 @@ async function parseOgg(bytes: Uint8Array): Promise<ExtractedAudioMetadata> {
     const len = view.getUint32(off, true);
     off += 4;
     if (len <= 0 || off + len > bytes.length) break;
-    const raw = new TextDecoder('utf-
+    const raw = new TextDecoder('UTF-8' | 'ISO-8859-1' | 'Windows-1252';
