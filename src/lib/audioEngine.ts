@@ -246,6 +246,10 @@ class MelodicAudioEngine {
   private ytProgressTimer: number | null = null;
   private ytAutoplayTimer: number | null = null;
   private ytIgnorePauseUntil = 0;
+  private userInitiatedPause = false;
+  private isLoadingNewTrack = false;
+  private bgYtRescueInFlightSeq = -1;
+  private bgYtAutoResumeCount = 0;
 
   public isPlaying = false;
   public eqEnabled: boolean;
@@ -341,12 +345,89 @@ class MelodicAudioEngine {
     return trimmed;
   }
 
+  private handoffWebAudioToPlainInBackground() {
+    if (!this.isPlaying || this.usingYtIframe || this.usingPlainAudio) return;
+    const target = this.fallbackDirectUrl || this.audio.src;
+    if (!target) return;
+    const resumePos = Number.isFinite(this.audio.currentTime) ? this.audio.currentTime : 0;
+    this.fallbackDirectUrl = null;
+    this.playOnPlainAudio(target, resumePos);
+  }
+
+  private rescueYtIframeInBackground() {
+    if (!this.usingYtIframe || this.userInitiatedPause || !this.currentYtVideoId) return;
+    if (this.bgYtAutoResumeCount < 2) {
+      this.bgYtAutoResumeCount++;
+      this.ytIgnorePauseUntil = Date.now() + 900;
+      try {
+        this.ytPlayer?.playVideo?.();
+      } catch {
+        // Ignore YT resume error
+      }
+    }
+    const ytId = this.currentYtVideoId;
+    const meta = this.currentYtMeta;
+    const seqAtStart = this.activeLoadSeq;
+    const resumeTime = this.getCurrentTime();
+    if (this.bgYtRescueInFlightSeq === seqAtStart || (!meta?.title && !meta?.artist)) return;
+    this.bgYtRescueInFlightSeq = seqAtStart;
+
+    void this.tryResolveFallbackStream(ytId, meta, true).then((hit) => {
+      if (!hit?.url || seqAtStart !== this.activeLoadSeq || this.userInitiatedPause) return;
+      if (typeof document !== 'undefined' && document.hidden) {
+        this.fallbackYtIdOnStreamError = ytId;
+        this.fallbackYtMetaOnStreamError = meta;
+        this.playOnPlainAudio(hit.url, resumeTime);
+      }
+    });
+  }
+
   private setupBackgroundResilience() {
     if (typeof document !== 'undefined') {
       document.addEventListener('visibilitychange', () => {
-        if (!this.isPlaying || this.usingYtIframe) return;
+        if (!document.hidden) {
+          this.bgYtAutoResumeCount = 0;
+          if (
+            this.isPlaying &&
+            !this.usingYtIframe &&
+            !this.usingPlainAudio &&
+            this.audioCtx &&
+            this.audioCtx.state !== 'running'
+          ) {
+            this.audioCtx.resume().catch(() => {});
+          }
+          return;
+        }
+
+        if (!this.isPlaying) return;
+        this.syncPositionAndNative(true);
+
+        if (this.usingYtIframe) {
+          if (!this.userInitiatedPause) {
+            window.setTimeout(() => {
+              if (
+                typeof document !== 'undefined' &&
+                document.hidden &&
+                this.usingYtIframe &&
+                this.isPlaying &&
+                !this.userInitiatedPause
+              ) {
+                const st = this.ytPlayer?.getPlayerState?.();
+                if (st === 2 || st === -1 || st === 5) {
+                  this.rescueYtIframeInBackground();
+                }
+              }
+            }, 350);
+          }
+          return;
+        }
+
         if (!this.usingPlainAudio && this.audioCtx && this.audioCtx.state !== 'running') {
-          this.audioCtx.resume().catch(() => {});
+          this.audioCtx.resume().catch(() => {
+            if (typeof document !== 'undefined' && document.hidden) {
+              this.handoffWebAudioToPlainInBackground();
+            }
+          });
           window.setTimeout(() => {
             if (
               this.isPlaying &&
@@ -355,13 +436,9 @@ class MelodicAudioEngine {
               this.audioCtx &&
               this.audioCtx.state !== 'running'
             ) {
-              const target = this.fallbackDirectUrl || this.audio.src;
-              if (target) {
-                this.fallbackDirectUrl = null;
-                this.playOnPlainAudio(target, this.audio.currentTime || 0);
-              }
+              this.handoffWebAudioToPlainInBackground();
             }
-          }, 400);
+          }, 120);
         }
       });
     }
@@ -513,6 +590,7 @@ class MelodicAudioEngine {
       host = document.createElement('div');
       host.id = 'melodic-yt-iframe-host';
       host.setAttribute('aria-hidden', 'true');
+      host.tabIndex = -1;
       host.style.position = 'fixed';
       host.style.right = '0';
       host.style.bottom = '0';
@@ -520,6 +598,8 @@ class MelodicAudioEngine {
       host.style.height = '135px';
       host.style.opacity = '0.001';
       host.style.pointerEvents = 'none';
+      host.style.userSelect = 'none';
+      host.style.contain = 'strict';
       host.style.zIndex = '-1';
       host.style.overflow = 'hidden';
       const mount = document.createElement('div');
@@ -619,6 +699,7 @@ class MelodicAudioEngine {
                     window.clearTimeout(this.ytAutoplayTimer);
                     this.ytAutoplayTimer = null;
                   }
+                  this.isLoadingNewTrack = false;
                   this.onYtAutoplayBlocked?.(false);
                   this.isPlaying = true;
                   this.onPlayStateChange?.(true);
@@ -626,6 +707,10 @@ class MelodicAudioEngine {
                   this.startYtProgressPolling(this.ytLoadSeq);
                 } else if (state === 2) {
                   if (Date.now() < this.ytIgnorePauseUntil) return;
+                  if (typeof document !== 'undefined' && document.hidden && !this.userInitiatedPause) {
+                    this.rescueYtIframeInBackground();
+                    return;
+                  }
                   this.isPlaying = false;
                   this.onPlayStateChange?.(false);
                   this.syncPositionAndNative(true);
@@ -741,12 +826,15 @@ class MelodicAudioEngine {
   private bindElementEvents(el: HTMLAudioElement, isPlain: boolean) {
     el.addEventListener('play', () => {
       if (this.usingPlainAudio === isPlain && !this.usingYtIframe) {
+        this.isLoadingNewTrack = false;
+        this.userInitiatedPause = false;
         this.isPlaying = true;
         this.onYtAutoplayBlocked?.(false);
         this.onPlayStateChange?.(true);
         this.syncPositionAndNative(true);
         if (!isPlain && this.audioCtx && this.audioCtx.state !== 'running') {
           const playSeq = this.activeLoadSeq;
+          const hidden = typeof document !== 'undefined' && document.hidden;
           this.audioCtx.resume().catch(() => {});
           window.setTimeout(() => {
             if (
@@ -757,13 +845,9 @@ class MelodicAudioEngine {
               this.audioCtx &&
               this.audioCtx.state !== 'running'
             ) {
-              const target = this.fallbackDirectUrl || el.src;
-              if (target) {
-                this.fallbackDirectUrl = null;
-                this.playOnPlainAudio(target, el.currentTime || 0);
-              }
+              this.handoffWebAudioToPlainInBackground();
             }
-          }, 550);
+          }, hidden ? 90 : 450);
         }
       }
     });
@@ -782,6 +866,7 @@ class MelodicAudioEngine {
       }
     });
     el.addEventListener('pause', () => {
+      if (this.isLoadingNewTrack) return;
       if (this.usingPlainAudio === isPlain && !this.usingYtIframe) {
         this.isPlaying = false;
         this.onPlayStateChange?.(false);
@@ -838,6 +923,7 @@ class MelodicAudioEngine {
           if (recoveredUrl) {
             this.playDirectAudioUrl(recoveredUrl, this.currentCodec || undefined, undefined, seqAtErr);
           } else {
+            this.isLoadingNewTrack = false;
             this.isPlaying = false;
             this.onPlayStateChange?.(false);
             this.onError?.('Archivo local expirado o inaccesible; usa Recuperar en Biblioteca');
@@ -847,6 +933,7 @@ class MelodicAudioEngine {
       }
 
       if (seqAtErr !== this.activeLoadSeq) return;
+      this.isLoadingNewTrack = false;
       this.isPlaying = false;
       this.onPlayStateChange?.(false);
       if (el.src.startsWith('blob:')) {
@@ -946,7 +1033,23 @@ class MelodicAudioEngine {
           this.audioCtx &&
           this.audioCtx.state !== 'running'
         ) {
-          this.audioCtx.resume().catch(() => {});
+          const isBg = typeof document !== 'undefined' && document.hidden;
+          this.audioCtx.resume().catch(() => {
+            if (isBg) this.handoffWebAudioToPlainInBackground();
+          });
+          if (isBg) {
+            window.setTimeout(() => {
+              if (
+                this.isPlaying &&
+                !this.usingYtIframe &&
+                !this.usingPlainAudio &&
+                this.audioCtx &&
+                this.audioCtx.state !== 'running'
+              ) {
+                this.handoffWebAudioToPlainInBackground();
+              }
+            }, 80);
+          }
         }
       };
       this.sourceNode = this.audioCtx.createMediaElementSource(this.audio);
@@ -1103,6 +1206,7 @@ class MelodicAudioEngine {
   }
 
   private failUnplayableYtTrack(ytId: string, code = 150) {
+    this.isLoadingNewTrack = false;
     this.stopYtIframe();
     this.audio.pause();
     this.plainAudio.pause();
@@ -1142,6 +1246,7 @@ class MelodicAudioEngine {
       const name = (err as { name?: string })?.name || '';
       if (name === 'AbortError') return;
       if (name === 'NotAllowedError') {
+        this.isLoadingNewTrack = false;
         this.isPlaying = false;
         this.onPlayStateChange?.(false);
         this.onYtAutoplayBlocked?.(true);
@@ -1161,6 +1266,7 @@ class MelodicAudioEngine {
         void this.playViaYtIframe(ytId, this.activeLoadSeq, ytMeta || undefined);
         return;
       }
+      this.isLoadingNewTrack = false;
       this.isPlaying = false;
       this.onPlayStateChange?.(false);
     });
@@ -1269,9 +1375,10 @@ class MelodicAudioEngine {
     // Ensure AudioContext actually resumes before routing audio through MediaElementAudioSourceNode
     if (this.audioCtx && this.audioCtx.state !== 'running') {
       const ctx = this.audioCtx;
+      const waitMs = typeof document !== 'undefined' && document.hidden ? 45 : 140;
       await Promise.race([
         ctx.resume().catch(() => {}),
-        new Promise<void>((resolve) => window.setTimeout(resolve, 140)),
+        new Promise<void>((resolve) => window.setTimeout(resolve, waitMs)),
       ]);
       if (seq !== this.activeLoadSeq) return;
       if ((ctx.state as string) !== 'running') {
@@ -1288,7 +1395,7 @@ class MelodicAudioEngine {
     this.audio.volume = this.volume * normGain * duckGain;
 
     if (isLocalOrSameOrigin) {
-      this.fallbackDirectUrl = src.startsWith('blob:') || isLoopbackUrl ? src : null;
+      this.fallbackDirectUrl = src;
       this.audio.crossOrigin = isLoopbackUrl ? 'anonymous' : null;
       this.audio.src = src;
     } else if (canDirectCors) {
@@ -1309,6 +1416,7 @@ class MelodicAudioEngine {
       const name = (err as { name?: string })?.name || '';
       if (name === 'AbortError') return;
       if (name === 'NotAllowedError') {
+        this.isLoadingNewTrack = false;
         this.isPlaying = false;
         this.onPlayStateChange?.(false);
         this.onYtAutoplayBlocked?.(true);
@@ -1328,6 +1436,7 @@ class MelodicAudioEngine {
         void this.playViaYtIframe(ytId, seq, ytMeta || undefined);
         return;
       }
+      this.isLoadingNewTrack = false;
       this.isPlaying = false;
       this.onPlayStateChange?.(false);
     });
@@ -1347,6 +1456,10 @@ class MelodicAudioEngine {
     }
   ) {
     const seq = ++this.activeLoadSeq;
+    this.isLoadingNewTrack = true;
+    this.userInitiatedPause = false;
+    this.bgYtAutoResumeCount = 0;
+    this.bgYtRescueInFlightSeq = -1;
     this.fallbackYtIdOnStreamError = null;
     this.fallbackYtMetaOnStreamError = null;
     this.fallbackDirectUrl = null;
@@ -1392,12 +1505,14 @@ class MelodicAudioEngine {
         if (recovered) {
           targetSrc = recovered;
         } else {
+          this.isLoadingNewTrack = false;
           this.isPlaying = false;
           this.onPlayStateChange?.(false);
           this.onError?.('Archivo local no disponible; vuelve a vincular la carpeta');
           return;
         }
       } else {
+        this.isLoadingNewTrack = false;
         this.isPlaying = false;
         this.onPlayStateChange?.(false);
         this.onError?.('Archivo local no disponible; vuelve a vincular la carpeta');
@@ -1412,6 +1527,7 @@ class MelodicAudioEngine {
         await this.playDirectAudioUrl(resolved.url, resolved.codec || meta?.codec, meta?.mime, seq);
         return;
       }
+      this.isLoadingNewTrack = false;
       this.isPlaying = false;
       this.onPlayStateChange?.(false);
       this.onError?.('Busca la canción en YouTube para seleccionar el vídeo correcto');
@@ -1467,6 +1583,7 @@ class MelodicAudioEngine {
   }
 
   public play() {
+    this.userInitiatedPause = false;
     if (this.usingYtIframe && this.ytPlayer && this.ytPlayerReady) {
       try {
         this.onYtAutoplayBlocked?.(false);
@@ -1490,6 +1607,8 @@ class MelodicAudioEngine {
   }
 
   public pause() {
+    this.userInitiatedPause = true;
+    this.isLoadingNewTrack = false;
     if (this.usingYtIframe && this.ytPlayer && this.ytPlayerReady) {
       try {
         this.ytPlayer.pauseVideo?.();

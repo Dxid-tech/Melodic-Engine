@@ -4477,7 +4477,7 @@ export default function App() {
 
   return (
     <div
-      className={`melodic-app-shell h-screen w-full overflow-hidden flex ${
+      className={`melodic-app-shell h-screen h-[100dvh] w-full overflow-hidden flex ${
         forcePhone ? 'flex-col' : 'flex-col lg:flex-row'
       } ${displaySettings.reduceEffects ? 'melodic-reduce-effects' : ''} bg-black text-zinc-100 relative`}
       onDragOver={(e) => {
@@ -5153,7 +5153,8 @@ export default function App() {
         <div
           className={`fixed ${
             forcePhone ? '' : 'lg:absolute'
-          } bottom-0 left-0 right-0 z-30 flex flex-col pointer-events-none`}
+          } bottom-0 left-0 right-0 z-30 flex flex-col pointer-events-none transform-gpu`}
+          style={{ transform: 'translate3d(0, 0, 0)' }}
           onTouchStart={(event) => {
             const touch = event.touches.length === 1 ? event.touches[0] : null;
             playerSwipeStartRef.current = touch ? { x: touch.clientX, y: touch.clientY } : null;
@@ -5234,11 +5235,12 @@ export default function App() {
             </div>
           )}
 
-          {/* Mobile Translucent Bottom Nav Bar (transparent glass, no active bubble) */}
+          {/* Mobile Translucent Bottom Nav Bar (fixed geometry, no jitter) */}
           <nav
             className={`${
               forcePhone ? '' : 'lg:hidden'
-            } pointer-events-auto w-full h-16 grid grid-cols-4 items-center px-2 bg-[#09090d]/22 backdrop-blur-xl border-t border-white/[0.06] shadow-[0_-4px_18px_rgba(0,0,0,0.2)] pb-safe`}
+            } pointer-events-auto w-full min-h-[64px] pt-1 pb-safe grid grid-cols-4 items-center px-2 bg-[#09090d]/88 backdrop-blur-md border-t border-white/[0.06] shadow-[0_-4px_18px_rgba(0,0,0,0.28)] select-none`}
+            style={{ contain: 'layout style paint' }}
             aria-label="Mobile navigation"
           >
             {navItems.map((item) => {
@@ -5250,13 +5252,13 @@ export default function App() {
                   type="button"
                   onClick={() => switchMainTab(item.id)}
                   aria-label={item.label}
-                  className={`min-h-[46px] px-1 flex flex-col items-center justify-center gap-0.5 transition-colors ${
+                  className={`h-[52px] w-full px-1 flex flex-col items-center justify-center gap-1 transition-colors ${
                     active ? 'text-white' : 'text-zinc-300/75 hover:text-white'
                   }`}
                   style={active ? { color: accentColor } : undefined}
                 >
-                  <Icon active={active} className="w-5 h-5 shrink-0" />
-                  <span className="text-[10px] font-medium truncate max-w-full leading-none whitespace-nowrap">
+                  <Icon active={active} className="w-5 h-5 shrink-0 pointer-events-none" />
+                  <span className="text-[10px] font-medium truncate max-w-full leading-none whitespace-nowrap pointer-events-none">
                     {item.label}
                   </span>
                 </button>

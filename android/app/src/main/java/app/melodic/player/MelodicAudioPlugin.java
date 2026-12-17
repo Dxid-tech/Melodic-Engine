@@ -365,6 +365,8 @@ public class MelodicAudioPlugin extends Plugin {
         double duration = call.getDouble("duration", 0.0);
         double position = call.getDouble("position", 0.0);
 
+        MediaPlaybackService.isPlaybackActive = isPlaying;
+
         Intent intent = new Intent(getContext(), MediaPlaybackService.class);
         intent.setAction(MediaPlaybackService.ACTION_UPDATE);
         intent.putExtra(MediaPlaybackService.EXTRA_TITLE, title);
@@ -389,6 +391,7 @@ public class MelodicAudioPlugin extends Plugin {
 
     @PluginMethod
     public void stopPlayback(PluginCall call) {
+        MediaPlaybackService.isPlaybackActive = false;
         Intent intent = new Intent(getContext(), MediaPlaybackService.class);
         intent.setAction(MediaPlaybackService.ACTION_STOP);
         try {

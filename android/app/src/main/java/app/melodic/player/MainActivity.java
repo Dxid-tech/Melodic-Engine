@@ -58,6 +58,12 @@ public class MainActivity extends BridgeActivity {
             WebView webView = this.bridge.getWebView();
             webView.onResume();
             webView.resumeTimers();
+            webView.post(() -> {
+                if (MediaPlaybackService.isPlaybackActive) {
+                    webView.onResume();
+                    webView.resumeTimers();
+                }
+            });
         }
     }
 }

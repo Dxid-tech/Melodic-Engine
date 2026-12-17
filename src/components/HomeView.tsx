@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ChevronLeft,
   ChevronRight,
+  Disc3,
   Download,
   Heart,
   ImagePlus,
@@ -306,9 +307,11 @@ export const HomeView: React.FC<HomeViewProps> = ({
       {
         key: 'releases',
         title: translate(lang, 'releases'),
-        subtitle: t2 ? `${t2.artist} · ${t2.title}` : 'New Rotation',
+        subtitle: t2 ? `${t2.artist} · ${t2.title}` : (es ? 'Novedades y estrenos' : 'New Releases'),
         cover: t2?.cover || COVER_ARTWORKS.lofiRain,
-        tracks: [...recommendationPool].slice(0, 12),
+        tracks: [...recommendationPool]
+          .sort((a, b) => (b.addedAt || 0) - (a.addedAt || 0))
+          .slice(0, 20),
       },
       {
         key: 'similar',
@@ -372,6 +375,31 @@ export const HomeView: React.FC<HomeViewProps> = ({
   const totalPages = Math.max(1, Math.min(6, Math.ceil(quickPicksPool.length / pageSize)));
   const safePage = recentPage % totalPages;
   const visibleQuickPicks = quickPicksPool.slice(safePage * pageSize, safePage * pageSize + pageSize);
+
+  const releasesMix = useMemo(
+    () => mixes.find((m) => m.key === 'releases') || null,
+    [mixes]
+  );
+
+  const handleOpenReleases = () => {
+    const tracks = releasesMix?.tracks?.length ? releasesMix.tracks : recentlyAddedPool;
+    if (!tracks.length) return;
+    if (onOpenMix) {
+      onOpenMix({
+        title: translate(lang, 'releases'),
+        subtitle:
+          releasesMix && 'subtitle' in releasesMix
+            ? releasesMix.subtitle
+            : es
+              ? 'Novedades y estrenos'
+              : 'New Releases',
+        cover: releasesMix?.cover || resolveTrackCover(tracks[0]),
+        tracks,
+      });
+    } else {
+      onPlayQueue(tracks, 0);
+    }
+  };
 
   const handleHeroPlay = () => {
     if (currentTrackId) {
@@ -845,14 +873,14 @@ export const HomeView: React.FC<HomeViewProps> = ({
                   </div>
 
                   <div className="flex flex-wrap items-center gap-2.5">
-                    {activeOrFeaturedTrack && (
+                    {(recentlyAddedPool.length > 0 || (releasesMix?.tracks?.length ?? 0) > 0) && (
                       <button
                         type="button"
-                        onClick={() => onStartRadio(activeOrFeaturedTrack)}
+                        onClick={handleOpenReleases}
                         className="min-h-[44px] px-4 rounded-full bg-white/10 hover:bg-white/20 border border-white/15 text-white text-xs sm:text-sm font-semibold inline-flex items-center gap-2 transition-colors whitespace-nowrap"
                       >
-                        <Radio className="w-4 h-4" />
-                        <span>{translate(lang, 'startRadio')}</span>
+                        <Disc3 className="w-4 h-4" />
+                        <span>{translate(lang, 'releases')}</span>
                       </button>
                     )}
 
