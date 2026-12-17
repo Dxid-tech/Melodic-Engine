@@ -288,6 +288,49 @@ input[type="range"].melodic-range::-moz-range-thumb {
   box-shadow: 0 1px 4px rgba(0, 0, 0, 0.5);
 }
 
+input[type="range"].melodic-eq-range {
+  -webkit-appearance: none;
+  appearance: none;
+  background: transparent;
+  cursor: pointer;
+}
+
+input[type="range"].melodic-eq-range::-webkit-slider-runnable-track {
+  height: 18px;
+  background: transparent;
+}
+
+input[type="range"].melodic-eq-range::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 18px;
+  width: 18px;
+  border-radius: 9999px;
+  background: var(--eq-thumb, #f4f4f5);
+  border: 2px solid rgba(255, 255, 255, 0.92);
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.55);
+  transition: transform 0.12s ease;
+}
+
+input[type="range"].melodic-eq-range:active::-webkit-slider-thumb,
+input[type="range"].melodic-eq-range:focus-visible::-webkit-slider-thumb {
+  transform: scale(1.14);
+}
+
+input[type="range"].melodic-eq-range::-moz-range-track {
+  height: 18px;
+  background: transparent;
+}
+
+input[type="range"].melodic-eq-range::-moz-range-thumb {
+  height: 18px;
+  width: 18px;
+  border-radius: 9999px;
+  background: var(--eq-thumb, #f4f4f5);
+  border: 2px solid rgba(255, 255, 255, 0.92);
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.55);
+}
+
 @keyframes melodic-player-panel-in {
   from { transform: translateY(100%); }
   to { transform: translateY(0); }

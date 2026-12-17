@@ -682,7 +682,7 @@ export async function clearPlaylistsDb(): Promise<void> {
   }
 }
 
-export type CustomVisualSlot = 'home_hero' | 'app_bg';
+export type CustomVisualSlot = 'home_hero' | 'home_header' | 'app_bg';
 
 export async function saveCustomVisualBlob(slot: CustomVisualSlot, file: Blob): Promise<string> {
   const uri = `customvisual://${slot}`;

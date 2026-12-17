@@ -10,8 +10,9 @@ import {
   Play,
   Radio,
   RotateCcw,
-  Search,
+  Settings,
   Shuffle,
+  SlidersHorizontal,
   Trash2,
 } from 'lucide-react';
 import { CoverArt } from './CoverArt';
@@ -40,7 +41,9 @@ interface HomeViewProps {
   onTogglePlay: () => void;
   onToggleLike?: (track: Track) => void;
   onOpenPlayer?: () => void;
-  onGoSearch?: () => void;
+  onOpenSettings?: () => void;
+  eqEnabled?: boolean;
+  onOpenEq?: () => void;
   onStartRadio: (track: Track) => void;
   onShuffleAllArtists?: () => void;
   onOpenFavorites: () => void;
@@ -50,10 +53,13 @@ interface HomeViewProps {
   subscriptions?: RemoteCollection[];
   onOpenSubscription?: (item: RemoteCollection) => void;
   homeHeroImage?: string;
+  homeHeaderImage?: string;
   youtubeActive?: boolean;
   customBgActive?: boolean;
   onUploadHomeHero?: (file: File) => void;
   onResetHomeHero?: () => void;
+  onUploadHomeHeader?: (file: File) => void;
+  onClearHomeHeader?: () => void;
   onUploadCustomBg?: (file: File) => void;
   onClearCustomBg?: () => void;
 }
@@ -124,7 +130,9 @@ export const HomeView: React.FC<HomeViewProps> = ({
   onTogglePlay,
   onToggleLike,
   onOpenPlayer,
-  onGoSearch,
+  onOpenSettings,
+  eqEnabled = false,
+  onOpenEq,
   onStartRadio,
   onShuffleAllArtists,
   onOpenFavorites,
@@ -132,26 +140,30 @@ export const HomeView: React.FC<HomeViewProps> = ({
   onSeeAllLibrary,
   onOpenContext,
   homeHeroImage,
+  homeHeaderImage,
   subscriptions = [],
   onOpenSubscription,
   youtubeActive = false,
   customBgActive = false,
   onUploadHomeHero,
   onResetHomeHero,
+  onUploadHomeHeader,
+  onClearHomeHeader,
   onUploadCustomBg,
   onClearCustomBg,
 }) => {
   const es = resolveLanguage(lang) === 'es';
   const [recentPage, setRecentPage] = useState(0);
   const [selectedGenre, setSelectedGenre] = useState<string>('all');
-  const [heroMenuOpen, setHeroMenuOpen] = useState(false);
-  const heroMenuRef = useRef<HTMLDivElement | null>(null);
+  const [headerMenuOpen, setHeaderMenuOpen] = useState(false);
+  const headerMenuRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
-    if (!heroMenuOpen) return;
+    if (!headerMenuOpen) return;
     const onOutside = (e: MouseEvent | TouchEvent) => {
-      if (heroMenuRef.current && !heroMenuRef.current.contains(e.target as Node)) {
-        setHeroMenuOpen(false);
+      const target = e.target as Node;
+      if (headerMenuRef.current && !headerMenuRef.current.contains(target)) {
+        setHeaderMenuOpen(false);
       }
     };
     document.addEventListener('mousedown', onOutside);
@@ -160,7 +172,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
       document.removeEventListener('mousedown', onOutside);
       document.removeEventListener('touchstart', onOutside);
     };
-  }, [heroMenuOpen]);
+  }, [headerMenuOpen]);
 
   const isLocalTrack = (t: Track) =>
     t.platform === 'local' || t.src.startsWith('offline://') || t.src.startsWith('blob:');
@@ -177,23 +189,26 @@ export const HomeView: React.FC<HomeViewProps> = ({
 
   const effectivePool = filteredPool.length ? filteredPool : allTracks;
 
-  const availableGenres = useMemo(() => {
-    const counts = new Map<string, number>();
-    for (const g of tasteGenres) {
-      const clean = g.trim();
-      if (clean) counts.set(clean, (counts.get(clean) || 0) + 3);
-    }
-    for (const tr of effectivePool) {
-      const g = String(tr.genre || '').trim();
-      if (g && g.length <= 24) {
-        counts.set(g, (counts.get(g) || 0) + 1);
-      }
-    }
-    return Array.from(counts.entries())
-      .sort((a, b) => b[1] - a[1])
-      .map(([name]) => name)
-      .slice(0, 7);
-  }, [effectivePool, tasteGenres]);
+  const availableGenres = useMemo(
+    () => ['Dark', 'Techno', 'Progressive', 'House', 'Indie', 'Remember'],
+    []
+  );
+
+  const matchesHomeChip = (t: Track, chip: string): boolean => {
+    if (chip === 'all') return true;
+    const hay = `${t.genre || ''} ${t.title || ''} ${t.album || ''} ${t.artist || ''}`.toLowerCase();
+    const key = chip.toLowerCase();
+    if (hay.includes(key)) return true;
+    const aliases: Record<string, string[]> = {
+      dark: ['dark', 'synthwave', 'nocturne', 'night', 'midnight', 'ambient', 'velvet'],
+      techno: ['techno', 'electronic', 'pulse', 'oscillator', 'rave'],
+      progressive: ['progressive', 'synth', 'downtempo', 'trance', 'melodic'],
+      house: ['house', 'deep house', 'nu-disco', 'disco', 'groove'],
+      indie: ['indie', 'lo-fi', 'lofi', 'chill', 'pop', 'r&b'],
+      remember: ['remember', '198', '199', '200', 'retro', 'classic', 'scarface'],
+    };
+    return (aliases[key] || [key]).some((term) => hay.includes(term));
+  };
 
   useEffect(() => {
     if (selectedGenre !== 'all' && !availableGenres.includes(selectedGenre)) {
@@ -203,8 +218,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
 
   const genreFilteredPool = useMemo(() => {
     if (selectedGenre === 'all') return effectivePool;
-    const needle = selectedGenre.toLowerCase();
-    const matched = effectivePool.filter((t) => (t.genre || '').toLowerCase().includes(needle));
+    const matched = effectivePool.filter((t) => matchesHomeChip(t, selectedGenre));
     return matched.length ? matched : effectivePool;
   }, [effectivePool, selectedGenre]);
 
@@ -236,7 +250,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
         if (!tr || seen.has(tr.id)) continue;
         if (sourceFilter === 'local' && !isLocalTrack(tr)) continue;
         if (sourceFilter === 'network' && isLocalTrack(tr)) continue;
-        if (selectedGenre !== 'all' && !(tr.genre || '').toLowerCase().includes(selectedGenre.toLowerCase())) {
+        if (selectedGenre !== 'all' && !matchesHomeChip(tr, selectedGenre)) {
           continue;
         }
         seen.add(tr.id);
@@ -340,7 +354,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
     const filtered = base.filter((t) => {
       if (sourceFilter === 'local' && !isLocalTrack(t)) return false;
       if (sourceFilter === 'network' && isLocalTrack(t)) return false;
-      if (selectedGenre !== 'all' && !(t.genre || '').toLowerCase().includes(selectedGenre.toLowerCase())) {
+      if (selectedGenre !== 'all' && !matchesHomeChip(t, selectedGenre)) {
         return false;
       }
       return true;
@@ -373,8 +387,6 @@ export const HomeView: React.FC<HomeViewProps> = ({
       onPlayQueue(genreFilteredPool, 0);
     }
   };
-
-  const featuredLiked = activeOrFeaturedTrack ? likedTrackIds.has(activeOrFeaturedTrack.id) : false;
 
   const HorizontalCardRail = ({
     title,
@@ -409,7 +421,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
                 role="button"
                 tabIndex={0}
                 {...createCalmTapHandler(() => onPlayQueue(tracks, idx))}
-                className="w-36 sm:w-44 shrink-0 snap-start cursor-pointer group select-none touch-pan-x touch-pan-y"
+                className="w-44 sm:w-52 shrink-0 snap-start cursor-pointer group select-none touch-pan-x touch-pan-y"
               >
                 <div className="aspect-square rounded-2xl overflow-hidden mb-2 relative bg-zinc-900 border border-white/[0.07] shadow-md">
                   <CoverArt track={tr} alt={tr.title} className="w-full h-full" rounded="rounded-2xl" />
@@ -449,92 +461,270 @@ export const HomeView: React.FC<HomeViewProps> = ({
   };
 
   return (
-    <div className="space-y-6 sm:space-y-7 pb-6 min-w-0 max-w-full overflow-x-hidden">
-      {/* OpenTune-style Top Header Bar */}
-      <header className="space-y-3 pt-1">
-        <div className="flex items-center justify-between gap-2 min-w-0">
-          <div className="min-w-0 flex items-center gap-3">
-            <span className="font-display text-2xl sm:text-[26px] font-extrabold tracking-tight text-white whitespace-nowrap shrink-0">
-              Melodic
-            </span>
+    <div className="space-y-6 sm:space-y-7 pb-6 min-w-0 max-w-full">
+      {/* OpenTune-style Top Header Bar (full-bleed up to top screen edge) */}
+      <header className="relative -mx-4 sm:-mx-8 px-4 sm:px-8 pt-safe-top pb-4">
+        {homeHeaderImage && (
+          <div className="absolute inset-0 overflow-hidden pointer-events-none" aria-hidden="true">
+            <img
+              src={homeHeaderImage}
+              alt=""
+              referrerPolicy="no-referrer"
+              className="w-full h-full object-cover"
+            />
+            <div className="absolute inset-0 bg-gradient-to-b from-black/45 via-black/35 to-[#070708]" />
+          </div>
+        )}
+
+        <div className="relative z-20 space-y-3">
+          <div className="flex items-center justify-between gap-2 min-w-0">
+            <div className="min-w-0 flex items-center gap-2">
+              <span
+                className={`font-display text-[22px] sm:text-[26px] font-extrabold tracking-tight text-white whitespace-nowrap shrink-0 ${
+                  homeHeaderImage ? 'drop-shadow-[0_2px_10px_rgba(0,0,0,0.85)]' : ''
+                }`}
+              >
+                Melodic
+              </span>
+            </div>
+
+            <div className="flex items-center gap-1.5 shrink-0">
+              <div
+                className={`inline-flex items-center p-1 rounded-full border shrink-0 ${
+                  homeHeaderImage
+                    ? 'bg-black/65 backdrop-blur-md border-white/15'
+                    : 'bg-zinc-900/90 border-white/10'
+                }`}
+                role="group"
+                aria-label="Source filter"
+              >
+                {(
+                  [
+                    ['all', translate(lang, 'all')],
+                    ['local', translate(lang, 'local')],
+                    ['network', translate(lang, 'network')],
+                  ] as const
+                ).map(([id, label]) => {
+                  const active = sourceFilter === id;
+                  return (
+                    <button
+                      key={id}
+                      type="button"
+                      onClick={() => onChangeSourceFilter(id)}
+                      className={`min-h-[32px] sm:min-h-[34px] px-2 sm:px-3 rounded-full text-[11px] sm:text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                        active ? 'bg-white text-black' : 'text-zinc-300 hover:text-white'
+                      }`}
+                    >
+                      {label}
+                    </button>
+                  );
+                })}
+              </div>
+
+              {onOpenEq && (
+                <button
+                  type="button"
+                  onClick={onOpenEq}
+                  className={`min-w-[40px] min-h-[40px] sm:min-w-[44px] sm:min-h-[44px] rounded-full border flex items-center justify-center transition-colors ${
+                    homeHeaderImage
+                      ? 'bg-black/65 hover:bg-black/80 backdrop-blur-md border-white/20 text-white'
+                      : 'bg-zinc-900/80 hover:bg-zinc-800 border-white/10 text-zinc-200'
+                  }`}
+                  style={eqEnabled ? { borderColor: `${accentColor}88`, color: accentColor } : undefined}
+                  aria-label={translate(lang, 'equalizer')}
+                  title={translate(lang, 'equalizer')}
+                >
+                  <SlidersHorizontal className="w-4 h-4 sm:w-4.5 sm:h-4.5" />
+                </button>
+              )}
+
+              {(onOpenSettings || onUploadHomeHeader || onUploadHomeHero || onUploadCustomBg) && (
+                <div ref={headerMenuRef} className="relative">
+                  <button
+                    type="button"
+                    onClick={() => setHeaderMenuOpen((v) => !v)}
+                    className={`min-w-[40px] min-h-[40px] sm:min-w-[44px] sm:min-h-[44px] rounded-full border flex items-center justify-center transition-colors ${
+                      homeHeaderImage
+                        ? 'bg-black/65 hover:bg-black/80 backdrop-blur-md border-white/20 text-white'
+                        : 'bg-zinc-900/80 hover:bg-zinc-800 border-white/10 text-zinc-200'
+                    }`}
+                    aria-label={es ? 'Opciones y ajustes' : 'Options and settings'}
+                    aria-expanded={headerMenuOpen}
+                  >
+                    <MoreVertical className="w-4 h-4 sm:w-4.5 sm:h-4.5" />
+                  </button>
+
+                  {headerMenuOpen && (
+                    <div className="absolute right-0 mt-2 w-64 rounded-2xl bg-zinc-950/95 backdrop-blur-xl border border-white/15 shadow-2xl p-1.5 space-y-0.5 z-40">
+                      {onOpenSettings && (
+                        <div className="pb-1 mb-1 border-b border-white/10">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setHeaderMenuOpen(false);
+                              onOpenSettings();
+                            }}
+                            className="w-full px-3 py-2.5 rounded-xl hover:bg-white/10 text-xs font-semibold text-white flex items-center gap-2.5 text-left transition-colors"
+                          >
+                            <Settings className="w-4 h-4 shrink-0" style={{ color: accentColor }} />
+                            <span className="truncate">{translate(lang, 'settings')}</span>
+                          </button>
+                        </div>
+                      )}
+
+                      {onUploadHomeHeader && (
+                        <label className="w-full px-3 py-2.5 rounded-xl hover:bg-white/10 text-xs font-medium text-white flex items-center gap-2.5 cursor-pointer transition-colors">
+                          <ImagePlus className="w-4 h-4 shrink-0" style={{ color: accentColor }} />
+                          <span className="truncate">
+                            {es ? 'Cambiar imagen / GIF cabecera' : 'Change header image / GIF'}
+                          </span>
+                          <input
+                            type="file"
+                            accept="image/*,.gif,.webp,.png,.jpg,.jpeg"
+                            className="hidden"
+                            onChange={(e) => {
+                              const file = e.target.files?.[0];
+                              e.target.value = '';
+                              setHeaderMenuOpen(false);
+                              if (file) onUploadHomeHeader(file);
+                            }}
+                          />
+                        </label>
+                      )}
+
+                      {onUploadHomeHero && (
+                        <label className="w-full px-3 py-2.5 rounded-xl hover:bg-white/10 text-xs font-medium text-white flex items-center gap-2.5 cursor-pointer transition-colors">
+                          <ImagePlus className="w-4 h-4 shrink-0" style={{ color: accentColor }} />
+                          <span className="truncate">
+                            {es ? 'Cambiar imagen / GIF principal' : 'Change home image / GIF'}
+                          </span>
+                          <input
+                            type="file"
+                            accept="image/*,.gif,.webp,.png,.jpg,.jpeg"
+                            className="hidden"
+                            onChange={(e) => {
+                              const file = e.target.files?.[0];
+                              e.target.value = '';
+                              setHeaderMenuOpen(false);
+                              if (file) onUploadHomeHero(file);
+                            }}
+                          />
+                        </label>
+                      )}
+
+                      {onUploadCustomBg && (
+                        <label className="w-full px-3 py-2.5 rounded-xl hover:bg-white/10 text-xs font-medium text-white flex items-center gap-2.5 cursor-pointer transition-colors">
+                          <ImagePlus className="w-4 h-4 shrink-0 text-zinc-300" />
+                          <span className="truncate">
+                            {es ? 'Subir fondo de pantalla amplio' : 'Upload full screen wallpaper'}
+                          </span>
+                          <input
+                            type="file"
+                            accept="image/*,.gif,.webp,.png,.jpg,.jpeg"
+                            className="hidden"
+                            onChange={(e) => {
+                              const file = e.target.files?.[0];
+                              e.target.value = '';
+                              setHeaderMenuOpen(false);
+                              if (file) onUploadCustomBg(file);
+                            }}
+                          />
+                        </label>
+                      )}
+
+                      {homeHeaderImage && onClearHomeHeader && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setHeaderMenuOpen(false);
+                            onClearHomeHeader();
+                          }}
+                          className="w-full px-3 py-2.5 rounded-xl hover:bg-rose-500/15 text-xs font-medium text-rose-300 flex items-center gap-2.5 text-left transition-colors"
+                        >
+                          <Trash2 className="w-4 h-4 shrink-0" />
+                          <span className="truncate">
+                            {es ? 'Quitar imagen / GIF cabecera' : 'Remove header image / GIF'}
+                          </span>
+                        </button>
+                      )}
+
+                      {homeHeroImage && onResetHomeHero && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setHeaderMenuOpen(false);
+                            onResetHomeHero();
+                          }}
+                          className="w-full px-3 py-2.5 rounded-xl hover:bg-white/10 text-xs font-medium text-zinc-300 flex items-center gap-2.5 text-left transition-colors"
+                        >
+                          <RotateCcw className="w-4 h-4 shrink-0 text-zinc-400" />
+                          <span className="truncate">
+                            {es ? 'Restaurar carátula dinámica' : 'Restore dynamic cover'}
+                          </span>
+                        </button>
+                      )}
+
+                      {customBgActive && onClearCustomBg && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setHeaderMenuOpen(false);
+                            onClearCustomBg();
+                          }}
+                          className="w-full px-3 py-2.5 rounded-xl hover:bg-rose-500/15 text-xs font-medium text-rose-300 flex items-center gap-2.5 text-left transition-colors"
+                        >
+                          <Trash2 className="w-4 h-4 shrink-0" />
+                          <span className="truncate">
+                            {es ? 'Quitar fondo de pantalla' : 'Remove wallpaper'}
+                          </span>
+                        </button>
+                      )}
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
           </div>
 
-          <div className="flex items-center gap-1.5 shrink-0">
-            <div
-              className="inline-flex items-center p-1 rounded-full bg-zinc-900/90 border border-white/10 shrink-0"
-              role="group"
-              aria-label="Source filter"
-            >
-              {(
-                [
-                  ['all', translate(lang, 'all')],
-                  ['local', translate(lang, 'local')],
-                  ['network', translate(lang, 'network')],
-                ] as const
-              ).map(([id, label]) => {
-                const active = sourceFilter === id;
+          {/* OpenTune Interactive Mood / Genre Filter Chips */}
+          {availableGenres.length > 0 && (
+            <div className="flex items-center gap-2 overflow-x-auto no-scrollbar -mx-4 px-4 sm:mx-0 sm:px-0 touch-pan-x">
+              <button
+                type="button"
+                onClick={() => setSelectedGenre('all')}
+                className={`min-h-[36px] px-3.5 rounded-xl text-xs font-semibold border transition-colors whitespace-nowrap shrink-0 ${
+                  selectedGenre === 'all'
+                    ? 'bg-white text-black border-white'
+                    : homeHeaderImage
+                      ? 'bg-black/60 backdrop-blur-md text-zinc-100 border-white/15 hover:bg-black/80'
+                      : 'bg-zinc-900/85 text-zinc-300 border-white/10 hover:bg-zinc-800 hover:text-white'
+                }`}
+              >
+                {translate(lang, 'all')}
+              </button>
+              {availableGenres.map((genre) => {
+                const active = selectedGenre === genre;
                 return (
                   <button
-                    key={id}
+                    key={genre}
                     type="button"
-                    onClick={() => onChangeSourceFilter(id)}
-                    className={`min-h-[34px] px-2.5 sm:px-3 rounded-full text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
-                      active ? 'bg-white text-black' : 'text-zinc-400 hover:text-white'
+                    onClick={() => setSelectedGenre(active ? 'all' : genre)}
+                    className={`min-h-[36px] px-3.5 rounded-xl text-xs font-semibold border transition-colors whitespace-nowrap shrink-0 ${
+                      active
+                        ? 'text-black border-transparent'
+                        : homeHeaderImage
+                          ? 'bg-black/60 backdrop-blur-md text-zinc-100 border-white/15 hover:bg-black/80'
+                          : 'bg-zinc-900/85 text-zinc-300 border-white/10 hover:bg-zinc-800 hover:text-white'
                     }`}
+                    style={active ? { backgroundColor: accentColor } : undefined}
                   >
-                    {label}
+                    {genre}
                   </button>
                 );
               })}
             </div>
-
-            {onGoSearch && (
-              <button
-                type="button"
-                onClick={onGoSearch}
-                className="min-w-[44px] min-h-[44px] rounded-full bg-zinc-900/80 hover:bg-zinc-800 border border-white/10 text-zinc-200 flex items-center justify-center transition-colors lg:hidden"
-                aria-label={translate(lang, 'search')}
-              >
-                <Search className="w-4.5 h-4.5" />
-              </button>
-            )}
-          </div>
+          )}
         </div>
-
-        {/* OpenTune Interactive Mood / Genre Filter Chips */}
-        {availableGenres.length > 0 && (
-          <div className="flex items-center gap-2 overflow-x-auto no-scrollbar -mx-4 px-4 sm:mx-0 sm:px-0 touch-pan-x">
-            <button
-              type="button"
-              onClick={() => setSelectedGenre('all')}
-              className={`min-h-[36px] px-3.5 rounded-xl text-xs font-semibold border transition-colors whitespace-nowrap shrink-0 ${
-                selectedGenre === 'all'
-                  ? 'bg-white text-black border-white'
-                  : 'bg-zinc-900/85 text-zinc-300 border-white/10 hover:bg-zinc-800 hover:text-white'
-              }`}
-            >
-              {translate(lang, 'all')}
-            </button>
-            {availableGenres.map((genre) => {
-              const active = selectedGenre === genre;
-              return (
-                <button
-                  key={genre}
-                  type="button"
-                  onClick={() => setSelectedGenre(active ? 'all' : genre)}
-                  className={`min-h-[36px] px-3.5 rounded-xl text-xs font-semibold border transition-colors whitespace-nowrap shrink-0 ${
-                    active
-                      ? 'text-black border-transparent'
-                      : 'bg-zinc-900/85 text-zinc-300 border-white/10 hover:bg-zinc-800 hover:text-white'
-                  }`}
-                  style={active ? { backgroundColor: accentColor } : undefined}
-                >
-                  {genre}
-                </button>
-              );
-            })}
-          </div>
-        )}
       </header>
 
       {sourceFilter === 'local' && filteredPool.length === 0 && (
@@ -575,97 +765,6 @@ export const HomeView: React.FC<HomeViewProps> = ({
                 }}
                 aria-hidden="true"
               />
-
-              {/* Hero Customize Menu (Keep existing upload/wallpaper actions) */}
-              {(onUploadHomeHero || onUploadCustomBg) && (
-                <div ref={heroMenuRef} className="absolute top-3 right-3 z-20">
-                  <button
-                    type="button"
-                    onClick={() => setHeroMenuOpen((v) => !v)}
-                    className="w-10 h-10 rounded-full bg-black/45 hover:bg-black/75 backdrop-blur-md border border-white/15 text-zinc-100 flex items-center justify-center transition-colors shadow-lg"
-                    aria-label={es ? 'Opciones de imagen y fondo' : 'Image and wallpaper options'}
-                    aria-expanded={heroMenuOpen}
-                  >
-                    <MoreVertical className="w-4 h-4" />
-                  </button>
-
-                  {heroMenuOpen && (
-                    <div className="absolute right-0 mt-2 w-60 rounded-2xl bg-zinc-950/95 backdrop-blur-xl border border-white/15 shadow-2xl p-1.5 space-y-0.5 z-30">
-                      {onUploadHomeHero && (
-                        <label className="w-full px-3 py-2.5 rounded-xl hover:bg-white/10 text-xs font-medium text-white flex items-center gap-2.5 cursor-pointer transition-colors">
-                          <ImagePlus className="w-4 h-4 shrink-0" style={{ color: accentColor }} />
-                          <span className="truncate">
-                            {es ? 'Cambiar imagen / GIF principal' : 'Change home image / GIF'}
-                          </span>
-                          <input
-                            type="file"
-                            accept="image/*,.gif,.webp,.png,.jpg,.jpeg"
-                            className="hidden"
-                            onChange={(e) => {
-                              const file = e.target.files?.[0];
-                              e.target.value = '';
-                              setHeroMenuOpen(false);
-                              if (file) onUploadHomeHero(file);
-                            }}
-                          />
-                        </label>
-                      )}
-
-                      {onUploadCustomBg && (
-                        <label className="w-full px-3 py-2.5 rounded-xl hover:bg-white/10 text-xs font-medium text-white flex items-center gap-2.5 cursor-pointer transition-colors">
-                          <ImagePlus className="w-4 h-4 shrink-0 text-zinc-300" />
-                          <span className="truncate">
-                            {es ? 'Subir fondo de pantalla amplio' : 'Upload full screen wallpaper'}
-                          </span>
-                          <input
-                            type="file"
-                            accept="image/*,.gif,.webp,.png,.jpg,.jpeg"
-                            className="hidden"
-                            onChange={(e) => {
-                              const file = e.target.files?.[0];
-                              e.target.value = '';
-                              setHeroMenuOpen(false);
-                              if (file) onUploadCustomBg(file);
-                            }}
-                          />
-                        </label>
-                      )}
-
-                      {homeHeroImage && onResetHomeHero && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setHeroMenuOpen(false);
-                            onResetHomeHero();
-                          }}
-                          className="w-full px-3 py-2.5 rounded-xl hover:bg-white/10 text-xs font-medium text-zinc-300 flex items-center gap-2.5 text-left transition-colors"
-                        >
-                          <RotateCcw className="w-4 h-4 shrink-0 text-zinc-400" />
-                          <span className="truncate">
-                            {es ? 'Restaurar carátula dinámica' : 'Restore dynamic cover'}
-                          </span>
-                        </button>
-                      )}
-
-                      {customBgActive && onClearCustomBg && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setHeroMenuOpen(false);
-                            onClearCustomBg();
-                          }}
-                          className="w-full px-3 py-2.5 rounded-xl hover:bg-rose-500/15 text-xs font-medium text-rose-300 flex items-center gap-2.5 text-left transition-colors"
-                        >
-                          <Trash2 className="w-4 h-4 shrink-0" />
-                          <span className="truncate">
-                            {es ? 'Quitar fondo de pantalla' : 'Remove wallpaper'}
-                          </span>
-                        </button>
-                      )}
-                    </div>
-                  )}
-                </div>
-              )}
 
               <div className="relative z-10 p-4 sm:p-6 flex flex-col sm:flex-row sm:items-center gap-4 sm:gap-6">
                 {/* Main Album Cover Art ("Carátula") */}
@@ -746,24 +845,6 @@ export const HomeView: React.FC<HomeViewProps> = ({
                   </div>
 
                   <div className="flex flex-wrap items-center gap-2.5">
-                    <button
-                      type="button"
-                      onClick={handleHeroPlay}
-                      className="min-h-[44px] px-5 rounded-full bg-white text-black font-semibold text-sm inline-flex items-center justify-center gap-2 shadow-[0_8px_24px_rgba(255,255,255,0.16)] transition-transform active:scale-95 hover:bg-zinc-100 whitespace-nowrap"
-                    >
-                      {isPlaying && currentTrackId ? (
-                        <>
-                          <Pause className="w-4 h-4 fill-current" />
-                          <span>{es ? 'Pausar' : 'Pause'}</span>
-                        </>
-                      ) : (
-                        <>
-                          <Play className="w-4 h-4 fill-current ml-0.5" />
-                          <span>{currentTrackId ? (es ? 'Reanudar' : 'Resume') : translate(lang, 'playAll')}</span>
-                        </>
-                      )}
-                    </button>
-
                     {activeOrFeaturedTrack && (
                       <button
                         type="button"
@@ -772,20 +853,6 @@ export const HomeView: React.FC<HomeViewProps> = ({
                       >
                         <Radio className="w-4 h-4" />
                         <span>{translate(lang, 'startRadio')}</span>
-                      </button>
-                    )}
-
-                    {activeOrFeaturedTrack && onToggleLike && (
-                      <button
-                        type="button"
-                        onClick={() => onToggleLike(activeOrFeaturedTrack)}
-                        className="w-11 h-11 rounded-full bg-white/10 hover:bg-white/20 border border-white/15 text-white flex items-center justify-center transition-colors shrink-0"
-                        aria-label={translate(lang, 'favorites')}
-                      >
-                        <Heart
-                          className={`w-4.5 h-4.5 ${featuredLiked ? 'fill-current' : ''}`}
-                          style={featuredLiked ? { color: accentColor } : undefined}
-                        />
                       </button>
                     )}
 
@@ -825,7 +892,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
             </button>
           </div>
 
-          <div className="grid grid-cols-3 sm:grid-cols-3 lg:grid-cols-6 gap-2.5 sm:gap-3">
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3 sm:gap-3.5">
             {speedDialTracks.map((tr, idx) => {
               const active = tr.id === currentTrackId;
               return (
@@ -1035,7 +1102,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
                   role="button"
                   tabIndex={0}
                   {...createCalmTapHandler(handleMixCardTap)}
-                  className="group text-left w-[54%] sm:w-[42%] lg:w-auto shrink-0 snap-start focus:outline-none select-none touch-pan-x touch-pan-y cursor-pointer"
+                  className="group text-left w-[64%] sm:w-[46%] lg:w-auto shrink-0 snap-start focus:outline-none select-none touch-pan-x touch-pan-y cursor-pointer"
                 >
                   <div className="relative aspect-square rounded-2xl overflow-hidden bg-zinc-900 border border-white/[0.08] mb-2.5 shadow-lg">
                     <MixCoverCollage
@@ -1123,6 +1190,62 @@ export const HomeView: React.FC<HomeViewProps> = ({
         </section>
       )}
 
+      {/* Tendencias — Large Cover Art Showcase */}
+      {mostPlayedPool.length > 0 && (
+        <section className="space-y-3">
+          <div className="flex items-center justify-between gap-2">
+            <h2 className="font-display text-xl sm:text-2xl font-bold text-white tracking-tight truncate">
+              {translate(lang, 'trending')}
+            </h2>
+            <button
+              type="button"
+              onClick={() => onSeeAllLibrary('songs')}
+              className="min-h-[36px] px-2.5 rounded-full text-xs font-semibold text-zinc-400 hover:text-white hover:bg-white/5 transition-colors whitespace-nowrap shrink-0"
+            >
+              {translate(lang, 'seeAll')}
+            </button>
+          </div>
+          <div className="flex gap-4 overflow-x-auto no-scrollbar pb-1 snap-x -mx-4 px-4 sm:mx-0 sm:px-0 lg:grid lg:grid-cols-4 touch-pan-x touch-pan-y">
+            {mostPlayedPool.slice(0, 8).map((tr, idx) => {
+              const active = tr.id === currentTrackId;
+              return (
+                <div
+                  key={`trend_${tr.id}_${idx}`}
+                  role="button"
+                  tabIndex={0}
+                  {...createCalmTapHandler(() => onPlayQueue(mostPlayedPool, idx))}
+                  className="w-[66%] sm:w-60 lg:w-auto shrink-0 snap-start cursor-pointer group select-none touch-pan-x touch-pan-y"
+                >
+                  <div className="relative aspect-square rounded-2xl overflow-hidden mb-2.5 bg-zinc-900 border border-white/[0.08] shadow-xl">
+                    <CoverArt track={tr} alt={tr.title} className="w-full h-full" rounded="rounded-2xl" />
+                    <div className="absolute inset-0 bg-gradient-to-t from-black/75 via-transparent to-transparent pointer-events-none" />
+                    <span
+                      className={`absolute right-3 bottom-3 w-11 h-11 rounded-full flex items-center justify-center shadow-xl transition-transform ${
+                        active ? 'text-black scale-100' : 'bg-white text-black group-hover:scale-105'
+                      }`}
+                      style={active ? { backgroundColor: accentColor } : undefined}
+                    >
+                      {active && isPlaying ? (
+                        <Pause className="w-5 h-5 fill-current" />
+                      ) : (
+                        <Play className="w-5 h-5 fill-current ml-0.5" />
+                      )}
+                    </span>
+                  </div>
+                  <p
+                    className="text-base font-bold text-white truncate"
+                    style={active ? { color: accentColor } : undefined}
+                  >
+                    {tr.title}
+                  </p>
+                  <p className="text-xs text-zinc-400 truncate mt-0.5">{tr.artist}</p>
+                </div>
+              );
+            })}
+          </div>
+        </section>
+      )}
+
       {/* Horizontal Cover Art Carousels */}
       <HorizontalCardRail
         title={translate(lang, 'recentlyPlayed')}
@@ -1133,12 +1256,6 @@ export const HomeView: React.FC<HomeViewProps> = ({
       <HorizontalCardRail
         title={translate(lang, 'recentlyAdded')}
         tracks={recentlyAddedPool}
-        onSeeAll={() => onSeeAllLibrary('songs')}
-      />
-
-      <HorizontalCardRail
-        title={translate(lang, 'mostPlayed')}
-        tracks={mostPlayedPool}
         onSeeAll={() => onSeeAllLibrary('songs')}
       />
     </div>

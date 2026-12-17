@@ -98,6 +98,7 @@ interface SettingsViewProps {
   accentColor: string;
   customBg: string;
   homeHeroImage: string;
+  homeHeaderImage?: string;
   playerLayout: PlayerLayout;
   playerBg: PlayerBackground;
   visualizerEnabled: boolean;
@@ -130,6 +131,9 @@ interface SettingsViewProps {
   onSetHomeHeroUrl: (url: string) => void;
   onUploadHomeHero: (file: File) => void;
   onResetHomeHero: () => void;
+  onSetHomeHeaderUrl?: (url: string) => void;
+  onUploadHomeHeader?: (file: File) => void;
+  onClearHomeHeader?: () => void;
   onOpenLanguage: () => void;
   onOpenPlatformPicker: () => void;
   onOpenServices: () => void;
@@ -153,6 +157,7 @@ interface SettingsViewProps {
   onOpenLinkImport: () => void;
   onTriggerAudioImport: () => void;
   onTriggerAudioFolderImport: () => void;
+  onBack?: () => void;
   onToast: (msg: string) => void;
 }
 
@@ -163,6 +168,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   accentColor,
   customBg,
   homeHeroImage,
+  homeHeaderImage = '',
   playerLayout,
   playerBg,
   visualizerEnabled,
@@ -195,6 +201,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   onSetHomeHeroUrl,
   onUploadHomeHero,
   onResetHomeHero,
+  onSetHomeHeaderUrl,
+  onUploadHomeHeader,
+  onClearHomeHeader,
   onOpenLanguage,
   onOpenPlatformPicker,
   onOpenServices,
@@ -213,6 +222,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   onOpenLinkImport,
   onTriggerAudioImport,
   onTriggerAudioFolderImport,
+  onBack,
   onToast,
 }) => {
   const [subpage, setSubpage] = useState<SettingsSubpageKey | null>(null);
@@ -261,6 +271,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [draftApiOrigin, setDraftApiOrigin] = useState(() => getAndroidApiOrigin());
   const [draftBg, setDraftBg] = useState(() => (customBg.startsWith('http') ? customBg : ''));
   const [draftHero, setDraftHero] = useState(() => (homeHeroImage.startsWith('http') ? homeHeroImage : ''));
+  const [draftHeader, setDraftHeader] = useState(() => (homeHeaderImage.startsWith('http') ? homeHeaderImage : ''));
   const [newNetFolder, setNewNetFolder] = useState('');
   const [resetTapAt, setResetTapAt] = useState(0);
   const [picker, setPicker] = useState<PickerState | null>(null);
@@ -326,6 +337,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     if (k === 'customization') {
       setDraftBg(customBg.startsWith('http') ? customBg : '');
       setDraftHero(homeHeroImage.startsWith('http') ? homeHeroImage : '');
+      setDraftHeader(homeHeaderImage.startsWith('http') ? homeHeaderImage : '');
     }
     setSubpage(k);
   };
@@ -939,6 +951,88 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               </div>
             </div>
 
+            {(onUploadHomeHeader || onSetHomeHeaderUrl) && (
+              <div className="rounded-2xl bg-zinc-900/70 border border-white/10 p-4 space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <div>
+                    <p className="text-sm font-semibold text-white">
+                      {es ? 'Cabecera superior de Inicio (Imagen o GIF)' : 'Home top header (Image or GIF)'}
+                    </p>
+                    <p className="text-xs text-zinc-400">
+                      {es
+                        ? 'Cubre desde el borde superior hasta debajo de los filtros de género'
+                        : 'Covers from the very top edge down to the genre filter chips'}
+                    </p>
+                  </div>
+                  {homeHeaderImage && onClearHomeHeader && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onClearHomeHeader();
+                        setDraftHeader('');
+                      }}
+                      className="min-h-[34px] px-3 rounded-full bg-rose-500/15 hover:bg-rose-500/25 text-xs font-semibold text-rose-300 inline-flex items-center gap-1.5 shrink-0"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                      <span>{es ? 'Quitar' : 'Remove'}</span>
+                    </button>
+                  )}
+                </div>
+
+                {homeHeaderImage && (
+                  <div className="h-28 rounded-2xl overflow-hidden border border-white/10 bg-zinc-950">
+                    <img
+                      src={homeHeaderImage}
+                      alt=""
+                      className="w-full h-full object-cover"
+                      referrerPolicy="no-referrer"
+                    />
+                  </div>
+                )}
+
+                {onUploadHomeHeader && (
+                  <label
+                    className="w-full h-11 rounded-xl font-semibold text-sm text-zinc-950 inline-flex items-center justify-center gap-2 cursor-pointer"
+                    style={{ backgroundColor: accentColor }}
+                  >
+                    <ImagePlus className="w-4 h-4" />
+                    <span>{es ? 'Subir imagen o GIF (Cabecera)' : 'Upload image or GIF (Header)'}</span>
+                    <input
+                      type="file"
+                      accept="image/*,.gif,.webp,.png,.jpg,.jpeg"
+                      className="hidden"
+                      onChange={(e) => {
+                        const file = e.target.files?.[0];
+                        e.target.value = '';
+                        if (file) onUploadHomeHeader(file);
+                      }}
+                    />
+                  </label>
+                )}
+
+                {onSetHomeHeaderUrl && (
+                  <div className="flex items-center gap-2">
+                    <input
+                      value={draftHeader}
+                      onChange={(e) => setDraftHeader(e.target.value)}
+                      placeholder={es ? 'O pega una URL (opcional)...' : 'Or paste image/GIF URL (optional)...'}
+                      className="flex-1 h-10 px-3 rounded-xl bg-zinc-950 border border-white/10 text-xs text-white"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onSetHomeHeaderUrl(draftHeader.trim());
+                        onToast(translate(lang, 'save'));
+                      }}
+                      className="h-10 px-3.5 rounded-xl bg-white/10 hover:bg-white/15 border border-white/10 text-xs font-semibold text-white shrink-0"
+                    >
+                      {translate(lang, 'save')}
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
+
             <div className="rounded-2xl bg-zinc-900/70 border border-white/10 p-4 space-y-3">
               <div className="flex items-center justify-between gap-2">
                 <div>
@@ -1403,6 +1497,18 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
   return (
     <div ref={settingsRootRef} className="settings-view space-y-7 pb-8 max-w-3xl">
+      {onBack && (
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={onBack}
+            className="min-h-[40px] px-3 rounded-full bg-zinc-900/90 hover:bg-zinc-800 border border-white/10 inline-flex items-center gap-1.5 text-xs font-semibold text-zinc-200"
+          >
+            <ChevronLeft className="w-4 h-4" />
+            <span>{translate(lang, 'home')}</span>
+          </button>
+        </div>
+      )}
       <header className="settings-hero">
         <div className="min-w-0">
           <p className="settings-kicker">{es ? 'TU ESPACIO MUSICAL' : 'YOUR MUSIC SPACE'}</p>

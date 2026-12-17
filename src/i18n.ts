@@ -125,6 +125,7 @@ export const i18n = {
     nowPlaying: 'Reproduciendo ahora',
     featured: 'Destacado para ti',
     mixesForYou: 'Mixes para ti',
+    trending: 'Tendencias',
   },
   en: {
     appName: 'Melodic',
@@ -242,6 +243,7 @@ export const i18n = {
     nowPlaying: 'Now playing',
     featured: 'Featured for you',
     mixesForYou: 'Mixes for you',
+    trending: 'Trending',
   },
 } as const;
 

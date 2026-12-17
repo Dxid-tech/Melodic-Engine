@@ -5,6 +5,8 @@ import {
   Clock,
   Disc3,
   Download,
+  Eye,
+  EyeOff,
   FileUp,
   FolderOpen,
   Heart,
@@ -116,7 +118,34 @@ const SheetShell: React.FC<SheetShellProps> = ({
   return typeof document !== 'undefined' ? createPortal(content, document.body) : content;
 };
 
-interface VerticalEqFaderProps {
+type EqBandCount = 5 | 10 | 16 | 32;
+
+const EQ_BAND_INDEX_MAP: Record<EqBandCount, number[]> = {
+  5: [2, 8, 17, 23, 29],
+  10: [2, 5, 8, 11, 14, 17, 20, 23, 26, 29],
+  16: [0, 2, 4, 6, 8, 10, 12, 14, 16, 18, 20, 22, 24, 26, 29, 31],
+  32: EQ_FREQUENCIES.map((_, i) => i),
+};
+
+function readStoredBandCount(): EqBandCount {
+  try {
+    const raw = Number(localStorage.getItem('melodic_eq_band_count'));
+    if (raw === 5 || raw === 10 || raw === 16 || raw === 32) return raw;
+  } catch {
+    // Ignore
+  }
+  return 32;
+}
+
+function readStoredBandsHidden(): boolean {
+  try {
+    return localStorage.getItem('melodic_eq_bands_hidden') === '1';
+  } catch {
+    return false;
+  }
+}
+
+interface VerticalListEqRowProps {
   freq: number;
   value: number;
   enabled: boolean;
@@ -125,9 +154,10 @@ interface VerticalEqFaderProps {
   onFocusBand: () => void;
   onBlurBand: () => void;
   onChange: (db: number) => void;
+  rowRef?: (el: HTMLDivElement | null) => void;
 }
 
-const VerticalEqFader: React.FC<VerticalEqFaderProps> = ({
+const VerticalListEqRow: React.FC<VerticalListEqRowProps> = ({
   freq,
   value,
   enabled,
@@ -136,121 +166,79 @@ const VerticalEqFader: React.FC<VerticalEqFaderProps> = ({
   onFocusBand,
   onBlurBand,
   onChange,
+  rowRef,
 }) => {
-  const railRef = useRef<HTMLDivElement | null>(null);
-  const draggingRef = useRef(false);
-
-  const updateFromClientY = (clientY: number) => {
-    const rail = railRef.current;
-    if (!rail) return;
-    const rect = rail.getBoundingClientRect();
-    if (rect.height <= 0) return;
-    const ratio = 1 - Math.max(0, Math.min(1, (clientY - rect.top) / rect.height));
-    const rawDb = -12 + ratio * 24;
-    const snapped = Math.max(-12, Math.min(12, Math.round(rawDb * 2) / 2));
-    onChange(snapped);
-  };
-
   const pct = ((value + 12) / 24) * 100;
-  const fillBottom = value >= 0 ? 50 : pct;
-  const fillHeight = Math.abs(pct - 50);
+  const fillLeft = value >= 0 ? 50 : pct;
+  const fillWidth = Math.abs(pct - 50);
   const label = formatEqFreqLabel(freq);
+  const thumbColor = enabled ? (value !== 0 || active ? accentColor : '#f4f4f5') : '#52525b';
 
   return (
-    <div className="w-9 sm:w-10 shrink-0 flex flex-col items-center gap-1.5 select-none">
-      <span
-        className={`text-[10px] font-mono-tabular leading-none ${
-          active ? 'text-white font-semibold' : value !== 0 && enabled ? 'text-zinc-200' : 'text-zinc-500'
-        }`}
-      >
-        {value > 0 ? `+${value}` : value}
-      </span>
-
-      <div
-        ref={railRef}
-        role="slider"
-        tabIndex={0}
-        aria-label={`${label} Hz`}
-        aria-valuemin={-12}
-        aria-valuemax={12}
-        aria-valuenow={value}
+    <div
+      ref={rowRef}
+      className={`flex items-center gap-2.5 px-2.5 py-1.5 rounded-xl border transition-colors ${
+        active
+          ? 'bg-white/[0.06] border-white/20'
+          : 'bg-zinc-950/50 border-white/[0.05] hover:border-white/10'
+      }`}
+    >
+      <button
+        type="button"
         onDoubleClick={() => onChange(0)}
-        onPointerDown={(e) => {
-          e.preventDefault();
-          e.stopPropagation();
-          draggingRef.current = true;
-          e.currentTarget.setPointerCapture(e.pointerId);
-          onFocusBand();
-          updateFromClientY(e.clientY);
-        }}
-        onPointerMove={(e) => {
-          if (!draggingRef.current) return;
-          updateFromClientY(e.clientY);
-        }}
-        onPointerUp={(e) => {
-          if (draggingRef.current) {
-            draggingRef.current = false;
-            try {
-              e.currentTarget.releasePointerCapture(e.pointerId);
-            } catch {
-              // Ignore
-            }
-            onBlurBand();
-          }
-        }}
-        onPointerCancel={() => {
-          draggingRef.current = false;
-          onBlurBand();
-        }}
-        onKeyDown={(e) => {
-          if (e.key === 'ArrowUp' || e.key === 'ArrowRight') {
-            e.preventDefault();
-            onChange(Math.min(12, value + 0.5));
-          } else if (e.key === 'ArrowDown' || e.key === 'ArrowLeft') {
-            e.preventDefault();
-            onChange(Math.max(-12, value - 0.5));
-          } else if (e.key === 'PageUp') {
-            e.preventDefault();
-            onChange(Math.min(12, value + 2));
-          } else if (e.key === 'PageDown') {
-            e.preventDefault();
-            onChange(Math.max(-12, value - 2));
-          } else if (e.key === 'Home') {
-            e.preventDefault();
-            onChange(0);
-          }
-        }}
-        className="relative h-40 w-8 flex items-center justify-center cursor-ns-resize touch-none focus:outline-none"
+        title={`${label} Hz`}
+        className="w-14 shrink-0 text-left font-mono-tabular text-[11px] font-semibold text-zinc-300 hover:text-white whitespace-nowrap"
       >
-        {/* Rail track */}
-        <div className="relative w-1.5 h-full rounded-full bg-zinc-800/90 overflow-hidden">
-          {/* Center 0 dB line */}
-          <div className="absolute inset-x-0 top-1/2 h-px bg-white/30" />
-          {/* Bipolar gain fill */}
+        {label} Hz
+      </button>
+
+      <div className="relative flex-1 min-w-0 h-8 flex items-center">
+        {/* Visual center-zero bipolar track */}
+        <div className="pointer-events-none absolute inset-x-0 h-2 rounded-full bg-zinc-800/95 overflow-hidden">
+          <div className="absolute inset-y-0 left-1/2 -translate-x-1/2 w-0.5 bg-white/30" />
           <div
-            className="absolute inset-x-0 rounded-full transition-[opacity] duration-150"
+            className="absolute inset-y-0 rounded-full transition-[opacity] duration-150"
             style={{
-              bottom: `${fillBottom}%`,
-              height: `${fillHeight}%`,
+              left: `${fillLeft}%`,
+              width: `${fillWidth}%`,
               backgroundColor: enabled ? accentColor : '#71717a',
-              opacity: enabled ? 0.9 : 0.45,
+              opacity: enabled ? 0.92 : 0.45,
             }}
           />
         </div>
 
-        {/* Thumb */}
-        <div
-          className={`absolute left-1/2 -translate-x-1/2 translate-y-1/2 w-4 h-3 rounded-full border shadow-md transition-transform ${
-            active ? 'scale-115 border-white' : 'border-white/75'
-          }`}
-          style={{
-            bottom: `${pct}%`,
-            backgroundColor: enabled ? (value !== 0 || active ? accentColor : '#f4f4f5') : '#52525b',
-          }}
+        <input
+          type="range"
+          min={-12}
+          max={12}
+          step={0.5}
+          value={value}
+          onFocus={onFocusBand}
+          onBlur={onBlurBand}
+          onPointerDown={onFocusBand}
+          onPointerUp={onBlurBand}
+          onPointerCancel={onBlurBand}
+          onDoubleClick={() => onChange(0)}
+          onChange={(e) => onChange(parseFloat(e.target.value))}
+          style={{ '--eq-thumb': thumbColor } as React.CSSProperties}
+          className="melodic-eq-range relative z-10 w-full h-8"
+          aria-label={`${label} Hz`}
         />
       </div>
 
-      <span className="text-[10px] font-mono-tabular text-zinc-400 leading-none">{label}</span>
+      <button
+        type="button"
+        onDoubleClick={() => onChange(0)}
+        className={`w-14 shrink-0 text-right font-mono-tabular text-[11px] whitespace-nowrap ${
+          active
+            ? 'text-white font-semibold'
+            : value !== 0 && enabled
+              ? 'text-zinc-200 font-medium'
+              : 'text-zinc-500'
+        }`}
+      >
+        {value > 0 ? `+${value}` : value} dB
+      </button>
     </div>
   );
 };
@@ -280,27 +268,54 @@ const Equalizer32Panel: React.FC<Equalizer32PanelProps> = ({
   onChangeEqBand,
   onChangeEqPreamp,
 }) => {
-  const bankRef = useRef<HTMLDivElement | null>(null);
+  const rowRefs = useRef<Record<number, HTMLDivElement | null>>({});
   const [activeBandIdx, setActiveBandIdx] = useState<number | null>(null);
+  const [bandCount, setBandCount] = useState<EqBandCount>(readStoredBandCount);
+  const [bandsHidden, setBandsHidden] = useState<boolean>(readStoredBandsHidden);
 
   const normalizedGains = EQ_FREQUENCIES.map((_, i) => {
     const v = Number(eqGains[i]);
     return Number.isFinite(v) ? Math.max(-12, Math.min(12, v)) : 0;
   });
 
-  // Build smooth SVG response path across 32 bands
+  const activeIndices = EQ_BAND_INDEX_MAP[bandCount];
+
+  const handleChangeBandCount = (next: EqBandCount) => {
+    setBandCount(next);
+    try {
+      localStorage.setItem('melodic_eq_band_count', String(next));
+    } catch {
+      // Ignore
+    }
+  };
+
+  const handleToggleHidden = () => {
+    setBandsHidden((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem('melodic_eq_bands_hidden', next ? '1' : '0');
+      } catch {
+        // Ignore
+      }
+      return next;
+    });
+  };
+
+  // Build smooth SVG response path across active bands on log-frequency axis
   const svgW = 640;
   const svgH = 92;
   const padX = 10;
   const padY = 10;
   const plotW = svgW - padX * 2;
   const plotH = svgH - padY * 2;
+  const minLog = Math.log10(EQ_FREQUENCIES[0]);
+  const maxLog = Math.log10(EQ_FREQUENCIES[EQ_FREQUENCIES.length - 1]);
 
-  const points = normalizedGains.map((g, idx) => {
-    const effectiveGain = eqEnabled ? g : 0;
-    const x = padX + (idx / (EQ_FREQUENCIES.length - 1)) * plotW;
+  const points = activeIndices.map((bandIdx) => {
+    const effectiveGain = eqEnabled ? normalizedGains[bandIdx] : 0;
+    const x = padX + ((Math.log10(EQ_FREQUENCIES[bandIdx]) - minLog) / (maxLog - minLog)) * plotW;
     const y = padY + ((12 - effectiveGain) / 24) * plotH;
-    return { x, y };
+    return { bandIdx, x, y };
   });
 
   const linePath = points
@@ -313,14 +328,20 @@ const Equalizer32Panel: React.FC<Equalizer32PanelProps> = ({
     .join(' ');
 
   const midY = padY + plotH / 2;
-  const areaPath = `${linePath} L ${points[points.length - 1].x.toFixed(1)} ${midY.toFixed(1)} L ${points[0].x.toFixed(1)} ${midY.toFixed(1)} Z`;
+  const areaPath =
+    points.length > 0
+      ? `${linePath} L ${points[points.length - 1].x.toFixed(1)} ${midY.toFixed(1)} L ${points[0].x.toFixed(1)} ${midY.toFixed(1)} Z`
+      : '';
 
   const scrollToBand = (bandIndex: number) => {
-    const bank = bankRef.current;
-    if (!bank) return;
-    const targetLeft = Math.max(0, bandIndex * 40 - bank.clientWidth * 0.25);
-    bank.scrollTo({ left: targetLeft, behavior: 'smooth' });
+    const closest = activeIndices.reduce((best, curr) =>
+      Math.abs(curr - bandIndex) < Math.abs(best - bandIndex) ? curr : best
+    );
+    rowRefs.current[closest]?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    setActiveBandIdx(closest);
   };
+
+  const activePoint = activeBandIdx !== null ? points.find((p) => p.bandIdx === activeBandIdx) : undefined;
 
   return (
     <div className="space-y-4">
@@ -328,10 +349,10 @@ const Equalizer32Panel: React.FC<Equalizer32PanelProps> = ({
       <div className="flex items-center justify-between gap-3">
         <div className="min-w-0">
           <p className="text-sm font-semibold text-white">
-            {es ? 'Ecualizador DSP de 32 bandas' : '32-Band DSP Equalizer'}
+            {es ? `Ecualizador DSP de ${bandCount} bandas` : `${bandCount}-Band DSP Equalizer`}
           </p>
           <p className="text-[11px] font-mono-tabular text-zinc-400">
-            20 Hz – 20 kHz · 1/3 Octave · Constant-Q
+            20 Hz – 20 kHz · {es ? 'Bandas en vertical' : 'Vertical stack'}
           </p>
         </div>
         <div className="flex items-center gap-2 shrink-0">
@@ -377,7 +398,7 @@ const Equalizer32Panel: React.FC<Equalizer32PanelProps> = ({
         ))}
       </div>
 
-      {/* Live 32-Band Frequency Response Curve */}
+      {/* Live Frequency Response Curve */}
       <div className="rounded-xl bg-zinc-900/80 border border-white/10 p-3 space-y-1.5">
         <div className="flex items-center justify-between text-[11px] font-mono-tabular text-zinc-400 px-0.5">
           <span>+12 dB / 0 dB / -12 dB</span>
@@ -422,18 +443,32 @@ const Equalizer32Panel: React.FC<Equalizer32PanelProps> = ({
             stroke="rgba(255,255,255,0.08)"
             strokeWidth="1"
           />
-          <path d={areaPath} fill="url(#eqCurveGrad)" />
-          <path
-            d={linePath}
-            fill="none"
-            stroke={eqEnabled ? accentColor : '#71717a'}
-            strokeWidth="2.2"
-            strokeLinecap="round"
-          />
-          {activeBandIdx !== null && points[activeBandIdx] && (
+          {areaPath && <path d={areaPath} fill="url(#eqCurveGrad)" />}
+          {linePath && (
+            <path
+              d={linePath}
+              fill="none"
+              stroke={eqEnabled ? accentColor : '#71717a'}
+              strokeWidth="2.2"
+              strokeLinecap="round"
+            />
+          )}
+          {bandCount < 32 &&
+            points.map((pt) => (
+              <circle
+                key={pt.bandIdx}
+                cx={pt.x}
+                cy={pt.y}
+                r={activeBandIdx === pt.bandIdx ? 4.5 : 2.6}
+                fill={eqEnabled ? accentColor : '#71717a'}
+                stroke={activeBandIdx === pt.bandIdx ? '#ffffff' : 'rgba(9,9,11,0.85)'}
+                strokeWidth="1.2"
+              />
+            ))}
+          {bandCount === 32 && activePoint && (
             <circle
-              cx={points[activeBandIdx].x}
-              cy={points[activeBandIdx].y}
+              cx={activePoint.x}
+              cy={activePoint.y}
               r="4.5"
               fill={accentColor}
               stroke="#ffffff"
@@ -468,52 +503,105 @@ const Equalizer32Panel: React.FC<Equalizer32PanelProps> = ({
         />
       </div>
 
-      {/* Zone Quick-Jump Pills for easy mobile navigation across 32 bands */}
-      <div className="flex items-center justify-between gap-2 flex-wrap">
-        <div className="flex items-center gap-1.5 overflow-x-auto">
-          {[
-            ['Sub (20–80)', 0],
-            ['Bass (100–250)', 7],
-            ['Mid (315–1.6k)', 12],
-            ['Pres (2k–6.3k)', 20],
-            ['Air (8k–20k)', 26],
-          ].map(([label, idx]) => (
-            <button
-              key={String(label)}
-              type="button"
-              onClick={() => scrollToBand(Number(idx))}
-              className="px-2.5 py-1 rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-white/10 text-[10px] font-mono-tabular text-zinc-300 whitespace-nowrap"
-            >
-              {label}
-            </button>
-          ))}
+      {/* Band Count Selector (5 / 10 / 16 / 32) + Hide/Show Toggle */}
+      <div className="flex items-center justify-between gap-2 flex-wrap rounded-xl bg-zinc-900/70 border border-white/10 px-3 py-2.5">
+        <div className="flex items-center gap-1.5 min-w-0">
+          <span className="text-[11px] font-medium text-zinc-400 mr-1 whitespace-nowrap">
+            {es ? 'Bandas:' : 'Bands:'}
+          </span>
+          {([5, 10, 16, 32] as const).map((count) => {
+            const active = bandCount === count;
+            return (
+              <button
+                key={count}
+                type="button"
+                onClick={() => handleChangeBandCount(count)}
+                className={`min-w-[36px] min-h-[34px] px-2.5 rounded-lg text-xs font-mono-tabular font-semibold transition-colors ${
+                  active
+                    ? 'text-zinc-950'
+                    : 'bg-zinc-950 text-zinc-300 border border-white/10 hover:bg-zinc-800'
+                }`}
+                style={active ? { backgroundColor: accentColor } : undefined}
+                aria-pressed={active}
+              >
+                {count}
+              </button>
+            );
+          })}
         </div>
-        <span className="text-[10px] text-zinc-500">
-          {es ? 'Doble toque en banda = 0 dB' : 'Double-tap band = 0 dB'}
-        </span>
+
+        <button
+          type="button"
+          onClick={handleToggleHidden}
+          className="min-h-[34px] px-3 rounded-lg bg-zinc-950 hover:bg-zinc-800 border border-white/10 text-xs font-semibold text-zinc-200 inline-flex items-center gap-1.5 shrink-0"
+          aria-expanded={!bandsHidden}
+        >
+          {bandsHidden ? (
+            <>
+              <Eye className="w-3.5 h-3.5" style={{ color: accentColor }} />
+              <span>{es ? 'Mostrar bandas' : 'Show bands'}</span>
+            </>
+          ) : (
+            <>
+              <EyeOff className="w-3.5 h-3.5 text-zinc-400" />
+              <span>{es ? 'Ocultar' : 'Hide'}</span>
+            </>
+          )}
+        </button>
       </div>
 
-      {/* 32-Band Interactive Fader Bank */}
-      <div
-        ref={bankRef}
-        className="rounded-xl bg-zinc-900/70 border border-white/10 px-3 py-3.5 overflow-x-auto"
-      >
-        <div className="flex items-center gap-1 w-max min-w-full justify-between">
-          {EQ_FREQUENCIES.map((freq, idx) => (
-            <VerticalEqFader
-              key={freq}
-              freq={freq}
-              value={normalizedGains[idx] ?? 0}
-              enabled={eqEnabled}
-              accentColor={accentColor}
-              active={activeBandIdx === idx}
-              onFocusBand={() => setActiveBandIdx(idx)}
-              onBlurBand={() => setActiveBandIdx((prev) => (prev === idx ? null : prev))}
-              onChange={(db) => onChangeEqBand(idx, db)}
-            />
-          ))}
+      {/* Vertical Band Controls */}
+      {!bandsHidden && (
+        <div className="space-y-2.5">
+          {bandCount >= 16 && (
+            <div className="flex items-center justify-between gap-2 flex-wrap">
+              <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
+                {[
+                  ['Sub', 0],
+                  ['Bass', 7],
+                  ['Mid', 14],
+                  ['Pres', 21],
+                  ['Air', 27],
+                ].map(([label, idx]) => (
+                  <button
+                    key={String(label)}
+                    type="button"
+                    onClick={() => scrollToBand(Number(idx))}
+                    className="px-2.5 py-1 rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-white/10 text-[10px] font-mono-tabular text-zinc-300 whitespace-nowrap"
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+              <span className="text-[10px] text-zinc-500">
+                {es ? 'Doble toque = 0 dB' : 'Double-tap = 0 dB'}
+              </span>
+            </div>
+          )}
+
+          <div className="rounded-xl bg-zinc-900/70 border border-white/10 p-2.5 space-y-1.5">
+            {activeIndices.map((idx) => {
+              const freq = EQ_FREQUENCIES[idx];
+              return (
+                <VerticalListEqRow
+                  key={freq}
+                  rowRef={(el) => {
+                    rowRefs.current[idx] = el;
+                  }}
+                  freq={freq}
+                  value={normalizedGains[idx] ?? 0}
+                  enabled={eqEnabled}
+                  accentColor={accentColor}
+                  active={activeBandIdx === idx}
+                  onFocusBand={() => setActiveBandIdx(idx)}
+                  onBlurBand={() => setActiveBandIdx((prev) => (prev === idx ? null : prev))}
+                  onChange={(db) => onChangeEqBand(idx, db)}
+                />
+              );
+            })}
+          </div>
         </div>
-      </div>
+      )}
     </div>
   );
 };

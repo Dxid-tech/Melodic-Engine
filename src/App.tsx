@@ -339,6 +339,11 @@ export default function App() {
     const saved = localStorage.getItem('melodic_home_hero') || '';
     return saved.startsWith('customvisual://') ? '' : saved;
   });
+  const [headerBanner, setHeaderBanner] = useState(() => localStorage.getItem('melodic_header_banner') || '');
+  const [resolvedHeaderBanner, setResolvedHeaderBanner] = useState(() => {
+    const saved = localStorage.getItem('melodic_header_banner') || '';
+    return saved.startsWith('customvisual://') ? '' : saved;
+  });
   const [playerLayout, setPlayerLayout] = useState<PlayerLayout>(
     () => (localStorage.getItem('melodic_player_layout') as PlayerLayout) || 'standard'
   );
@@ -4219,6 +4224,10 @@ export default function App() {
         setResolvedHomeHero('');
         localStorage.removeItem('melodic_home_hero');
         void clearCustomVisualBlob('home_hero');
+        setHeaderBanner('');
+        setResolvedHeaderBanner('');
+        localStorage.removeItem('melodic_header_banner');
+        void clearCustomVisualBlob('home_header');
         setPlayerBg('tint');
         localStorage.setItem('melodic_player_bg', 'tint');
         setVisualizerEnabled(true);
@@ -4262,6 +4271,20 @@ export default function App() {
       cancelled = true;
     };
   }, [customBg]);
+
+  useEffect(() => {
+    let cancelled = false;
+    if (headerBanner === 'customvisual://home_header') {
+      void loadCustomVisualBlobUrl('home_header').then((url) => {
+        if (!cancelled && url) setResolvedHeaderBanner(url);
+      });
+    } else {
+      setResolvedHeaderBanner(headerBanner);
+    }
+    return () => {
+      cancelled = true;
+    };
+  }, [headerBanner]);
 
   const handleUploadHomeHero = useCallback(
     async (file: File) => {
@@ -4318,6 +4341,44 @@ export default function App() {
     },
     [lang, showToast]
   );
+
+  const handleUploadHeaderBanner = useCallback(
+    async (file: File) => {
+      try {
+        const url = await saveCustomVisualBlob('home_header', file);
+        setHeaderBanner('customvisual://home_header');
+        setResolvedHeaderBanner(url);
+        localStorage.setItem('melodic_header_banner', 'customvisual://home_header');
+        showToast(resolveLanguage(lang) === 'es' ? 'Cabecera actualizada' : 'Top header updated');
+      } catch {
+        showToast(resolveLanguage(lang) === 'es' ? 'No se pudo cargar la imagen' : 'Could not load image');
+      }
+    },
+    [lang, showToast]
+  );
+
+  const handleSetHeaderBannerUrl = useCallback((url: string) => {
+    const clean = url.trim();
+    if (!clean) {
+      void clearCustomVisualBlob('home_header');
+      setHeaderBanner('');
+      setResolvedHeaderBanner('');
+      localStorage.removeItem('melodic_header_banner');
+      return;
+    }
+    void clearCustomVisualBlob('home_header');
+    setHeaderBanner(clean);
+    setResolvedHeaderBanner(clean);
+    localStorage.setItem('melodic_header_banner', clean);
+  }, []);
+
+  const handleClearHeaderBanner = useCallback(() => {
+    void clearCustomVisualBlob('home_header');
+    setHeaderBanner('');
+    setResolvedHeaderBanner('');
+    localStorage.removeItem('melodic_header_banner');
+    showToast(resolveLanguage(lang) === 'es' ? 'Cabecera restaurada' : 'Top header cleared');
+  }, [lang, showToast]);
 
   const handleSaveOfflineTrack = useCallback(
     async (track: Track) => {
@@ -4410,7 +4471,6 @@ export default function App() {
     { id: 'library', label: translate(lang, 'library'), icon: LibraryFolderIcon },
     { id: 'search', label: translate(lang, 'search'), icon: SearchNavIcon },
     { id: 'streaming', label: translate(lang, 'streaming'), icon: StreamingCloudIcon },
-    { id: 'settings', label: translate(lang, 'settings'), icon: SettingsHexIcon },
   ];
 
   const forcePhone = displaySettings.disableTabletLayout;
@@ -4583,28 +4643,49 @@ export default function App() {
           </div>
         </div>
 
-        <button
-          type="button"
-          onClick={() => setActiveSheet('eq')}
-          className="w-full min-h-[44px] px-3.5 rounded-xl bg-zinc-900 border border-white/10 hover:border-white/20 flex items-center justify-between text-xs font-medium text-zinc-300"
-        >
-          <span className="flex items-center gap-2">
-            <SlidersHorizontal className="w-4 h-4" style={{ color: accentColor }} />
-            <span>{translate(lang, 'equalizer')}</span>
-          </span>
-          <span className="font-mono-tabular text-zinc-500">{eqEnabled ? 'ON' : 'OFF'}</span>
-        </button>
+        <div className="space-y-2">
+          <button
+            type="button"
+            onClick={() => switchMainTab('settings')}
+            className={`w-full min-h-[44px] px-3.5 rounded-xl flex items-center gap-3 text-xs font-medium transition-colors ${
+              activeTab === 'settings'
+                ? 'melodic-nav-active text-white'
+                : 'bg-zinc-900/70 border border-white/10 hover:border-white/20 text-zinc-300'
+            }`}
+          >
+            <SettingsHexIcon active={activeTab === 'settings'} className="w-4 h-4 shrink-0" />
+            <span>{translate(lang, 'settings')}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setActiveSheet('eq')}
+            className="w-full min-h-[44px] px-3.5 rounded-xl bg-zinc-900 border border-white/10 hover:border-white/20 flex items-center justify-between text-xs font-medium text-zinc-300"
+          >
+            <span className="flex items-center gap-2">
+              <SlidersHorizontal className="w-4 h-4" style={{ color: accentColor }} />
+              <span>{translate(lang, 'equalizer')}</span>
+            </span>
+            <span className="font-mono-tabular text-zinc-500">{eqEnabled ? 'ON' : 'OFF'}</span>
+          </button>
+        </div>
       </aside>
 
       {/* Main Content Area (Stack with translucent bottom overlay dock) */}
       <div className="relative z-10 flex-1 flex flex-col min-w-0 overflow-hidden">
         <div
-          className="fixed top-0 inset-x-0 z-20 pointer-events-none h-[max(2.25rem,calc(env(safe-area-inset-top,0px)+0.75rem))] bg-gradient-to-b from-[#070708] via-[#070708]/80 to-transparent"
+          className={`fixed top-0 inset-x-0 z-20 pointer-events-none h-[max(2.25rem,calc(env(safe-area-inset-top,0px)+0.75rem))] bg-gradient-to-b ${
+            detailStack.length === 0 && activeTab === 'home' && resolvedHeaderBanner
+              ? 'from-black/45 via-black/15 to-transparent'
+              : 'from-[#070708] via-[#070708]/80 to-transparent'
+          }`}
           aria-hidden="true"
         />
         <main
           ref={mainScrollRef}
-          className={`flex-1 overflow-y-auto overflow-x-hidden px-4 sm:px-8 pt-safe-top ${currentTrack ? 'pb-40' : 'pb-24'} max-w-7xl w-full mx-auto`}
+          className={`flex-1 overflow-y-auto overflow-x-hidden px-4 sm:px-8 ${
+            detailStack.length === 0 && activeTab === 'home' ? '' : 'pt-safe-top'
+          } ${currentTrack ? 'pb-40' : 'pb-24'} max-w-7xl w-full mx-auto`}
         >
           {detailStack.length > 0 ? (
             <CollectionDetailView
@@ -4680,7 +4761,9 @@ export default function App() {
               onTogglePlay={handleTogglePlay}
               onToggleLike={toggleLike}
               onOpenPlayer={() => setFullPlayerOpen(true)}
-              onGoSearch={() => switchMainTab('search')}
+              onOpenSettings={() => switchMainTab('settings')}
+              eqEnabled={eqEnabled}
+              onOpenEq={() => setActiveSheet('eq')}
               onStartRadio={(t) => void startTrackRadio(t)}
               onShuffleAllArtists={() => void handleShuffleAllArtists()}
               onOpenFavorites={() => openCollectionDetail({ kind: 'favorites' })}
@@ -4703,9 +4786,12 @@ export default function App() {
                 setActiveSheet('trackContext');
               }}
               homeHeroImage={resolvedHomeHero}
+              homeHeaderImage={resolvedHeaderBanner}
               customBgActive={Boolean(resolvedCustomBg)}
               onUploadHomeHero={(file) => void handleUploadHomeHero(file)}
               onResetHomeHero={handleResetHomeHero}
+              onUploadHomeHeader={(file) => void handleUploadHeaderBanner(file)}
+              onClearHomeHeader={handleClearHeaderBanner}
               onUploadCustomBg={(file) => void handleUploadCustomBg(file)}
               onClearCustomBg={() => {
                 void clearCustomVisualBlob('app_bg');
@@ -4855,6 +4941,7 @@ export default function App() {
               accentColor={accentColor}
               customBg={resolvedCustomBg}
               homeHeroImage={resolvedHomeHero}
+              homeHeaderImage={resolvedHeaderBanner}
               playerLayout={playerLayout}
               playerBg={playerBg}
               visualizerEnabled={visualizerEnabled}
@@ -4977,6 +5064,9 @@ export default function App() {
               onSetHomeHeroUrl={handleSetHomeHeroUrl}
               onUploadHomeHero={(file) => void handleUploadHomeHero(file)}
               onResetHomeHero={handleResetHomeHero}
+              onSetHomeHeaderUrl={handleSetHeaderBannerUrl}
+              onUploadHomeHeader={(file) => void handleUploadHeaderBanner(file)}
+              onClearHomeHeader={handleClearHeaderBanner}
               onOpenLanguage={() => setActiveSheet('language')}
               onOpenPlatformPicker={() => setActiveSheet('platform')}
               onOpenServices={() => setActiveSheet('services')}
@@ -5008,11 +5098,14 @@ export default function App() {
                 void clearPlaylistsDb();
                 void clearLocalAudioTracks();
                 void clearCustomVisualBlob('home_hero');
+                void clearCustomVisualBlob('home_header');
                 void clearCustomVisualBlob('app_bg');
                 setCustomBg('');
                 setResolvedCustomBg('');
                 setHomeHero('');
                 setResolvedHomeHero('');
+                setHeaderBanner('');
+                setResolvedHeaderBanner('');
                 void clearOfflineDownloads().catch((error: unknown) => {
                   console.error('Offline downloads could not be cleared', error);
                 });
@@ -5051,6 +5144,7 @@ export default function App() {
               onOpenLinkImport={() => setActiveSheet('importLink')}
               onTriggerAudioImport={() => audioImportRef.current?.click()}
               onTriggerAudioFolderImport={() => void handlePowerampFolderImport()}
+              onBack={() => switchMainTab('home')}
               onToast={showToast}
             />
           )}
@@ -5144,7 +5238,7 @@ export default function App() {
           <nav
             className={`${
               forcePhone ? '' : 'lg:hidden'
-            } pointer-events-auto w-full h-16 grid grid-cols-5 items-center px-2 bg-[#09090d]/22 backdrop-blur-xl border-t border-white/[0.06] shadow-[0_-4px_18px_rgba(0,0,0,0.2)] pb-safe`}
+            } pointer-events-auto w-full h-16 grid grid-cols-4 items-center px-2 bg-[#09090d]/22 backdrop-blur-xl border-t border-white/[0.06] shadow-[0_-4px_18px_rgba(0,0,0,0.2)] pb-safe`}
             aria-label="Mobile navigation"
           >
             {navItems.map((item) => {
