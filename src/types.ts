@@ -121,6 +121,15 @@ export interface Track {
   mime?: string;
   codec?: string;
   addedAt?: number;
+  // Extended ID3 metadata (optional)
+  albumArtist?: string;
+  trackNumber?: string;
+  discNumber?: string;
+  composer?: string;
+  comment?: string;
+  lyrics?: string;
+  bpm?: string;
+  unresolvedImport?: boolean;
 }
 
 export interface Playlist {
