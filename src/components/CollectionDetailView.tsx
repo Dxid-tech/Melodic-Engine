@@ -1,21 +1,31 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   ArrowLeft,
+  ArrowUp,
+  CheckSquare,
+  Copy,
   Disc3,
   Download,
+  FileText,
   Folder,
   Heart,
+  ImagePlus,
+  ListEnd,
+  ListPlus,
   MoreVertical,
   Music2,
+  Pencil,
   Play,
   Radio,
   RefreshCw,
   Search,
+  Share2,
   Shuffle,
+  Square,
   Trash2,
   User,
   X,
-  Pencil,
 } from 'lucide-react';
 import { CoverArt } from './CoverArt';
 import { formatTime, upgradeCoverUrl } from '../lib/importers';
@@ -87,12 +97,15 @@ interface CollectionDetailViewProps {
   onOpenTarget: (next: CollectionDetailTarget) => void;
   onPlayQueue: (tracks: Track[], index: number) => void;
   onShuffleQueue: (tracks: Track[]) => void;
+  onAddTracksToQueue?: (tracks: Track[]) => void;
+  onPlayTracksNext?: (tracks: Track[]) => void;
   onStartRadio: (track: Track) => void;
   onToggleLike: (track: Track) => void;
   onOpenContext: (track: Track) => void;
   onRemoveTrackFromPlaylist: (playlistId: string, trackId: string) => void;
   onDeletePlaylist: (playlistId: string) => void;
   onRenamePlaylist: (playlistId: string, name: string) => void;
+  onBulkUpdateCovers?: (trackIds: string[], coverUrl: string, playlistId?: string) => void;
   onCacheArtistTracks: (artistName: string, tracks: Track[]) => void;
   onToast: (msg: string) => void;
 }
@@ -127,21 +140,33 @@ export const CollectionDetailView: React.FC<CollectionDetailViewProps> = ({
   onOpenTarget,
   onPlayQueue,
   onShuffleQueue,
+  onAddTracksToQueue,
+  onPlayTracksNext,
   onStartRadio,
   onToggleLike,
   onOpenContext,
   onRemoveTrackFromPlaylist,
   onDeletePlaylist,
   onRenamePlaylist,
+  onBulkUpdateCovers,
   onCacheArtistTracks,
   onToast,
 }) => {
   const es = resolveLanguage(lang) === 'es';
   const [filterText, setFilterText] = useState('');
-  const [visibleCount, setVisibleCount] = useState(120);
+  const [visibleCount, setVisibleCount] = useState(80);
   const [fetchingArtist, setFetchingArtist] = useState(false);
   const [fetchedArtistTracks, setFetchedArtistTracks] = useState<Track[]>([]);
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [coverDetailsOpen, setCoverDetailsOpen] = useState(false);
+  const [bulkCoverOpen, setBulkCoverOpen] = useState(false);
+  const [bulkCoverUrl, setBulkCoverUrl] = useState('');
+  const [bulkSelectedIds, setBulkSelectedIds] = useState<Set<string>>(() => new Set());
+  const [bulkCoverBusy, setBulkCoverBusy] = useState(false);
+  const menuRef = useRef<HTMLDivElement | null>(null);
+  const loadMoreSentinelRef = useRef<HTMLDivElement | null>(null);
+  const swipeUpStartRef = useRef<{ x: number; y: number; time: number } | null>(null);
 
   const targetIdentity = useMemo(() => {
     if (target.kind === 'playlist') return `playlist:${target.playlistId}`;
@@ -154,7 +179,26 @@ export const CollectionDetailView: React.FC<CollectionDetailViewProps> = ({
     setVisibleCount(120);
     setFetchedArtistTracks([]);
     setConfirmDelete(false);
+    setMenuOpen(false);
+    setCoverDetailsOpen(false);
   }, [targetIdentity]);
+
+  useEffect(() => {
+    if (!menuOpen) return;
+    const onOutside = (e: MouseEvent | TouchEvent) => {
+      const node = e.target as Node;
+      if (menuRef.current && !menuRef.current.contains(node)) {
+        setMenuOpen(false);
+        setConfirmDelete(false);
+      }
+    };
+    document.addEventListener('mousedown', onOutside);
+    document.addEventListener('touchstart', onOutside, { passive: true });
+    return () => {
+      document.removeEventListener('mousedown', onOutside);
+      document.removeEventListener('touchstart', onOutside);
+    };
+  }, [menuOpen]);
 
   const activePlaylist = useMemo(() => {
     if (target.kind !== 'playlist') return null;
@@ -239,7 +283,7 @@ export const CollectionDetailView: React.FC<CollectionDetailViewProps> = ({
     if (target.kind === 'album') {
       const albKey = normalizeText(target.title);
       const fromCatalog = allTracks.filter((t) => normalizeText(t.album || t.platform) === albKey);
-      const list = mergeUnique(target.tracks, fromCatalog);
+      const list = mergeUnique(fromCatalog, target.tracks);
       const primaryArtist =
         target.artist || list.find((t) => t.artist)?.artist || (es ? 'Varios artistas' : 'Various artists');
       const year = target.year || list.find((t) => t.year)?.year;
@@ -250,7 +294,7 @@ export const CollectionDetailView: React.FC<CollectionDetailViewProps> = ({
         subtitle: [primaryArtist, year, genre].filter(Boolean).join(' · '),
         artistName: primaryArtist,
         coverTrack: list[0],
-        coverUrl: target.cover || list[0]?.cover,
+        coverUrl: list[0]?.cover || target.cover,
         tracks: list,
         isRound: false,
       };
@@ -377,75 +421,514 @@ export const CollectionDetailView: React.FC<CollectionDetailViewProps> = ({
 
   const totalDurationLabel = formatTotalDuration(resolved.tracks, es);
   const heroCover = upgradeCoverUrl(resolved.coverUrl || '');
+  const actionTracks = filteredTracks.length > 0 ? filteredTracks : resolved.tracks;
+  const canBulkEditCovers = Boolean(
+    onBulkUpdateCovers &&
+      (target.kind === 'album' || target.kind === 'playlist') &&
+      resolved.tracks.length > 0
+  );
+
+  const openBulkCoverModal = () => {
+    setBulkSelectedIds(new Set(resolved.tracks.map((t) => t.id)));
+    setBulkCoverUrl(heroCover || '');
+    setBulkCoverOpen(true);
+  };
+
+  const handleBulkCoverFile = async (file: File) => {
+    setBulkCoverBusy(true);
+    try {
+      const dataUrl = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => {
+          const raw = typeof reader.result === 'string' ? reader.result : '';
+          if (!raw) {
+            reject(new Error('Empty file'));
+            return;
+          }
+          if (file.type === 'image/gif' && file.size <= 350_000) {
+            resolve(raw);
+            return;
+          }
+          const img = new Image();
+          img.onload = () => {
+            const maxDim = 512;
+            const scale = Math.min(1, maxDim / Math.max(img.width || maxDim, img.height || maxDim));
+            const canvas = document.createElement('canvas');
+            canvas.width = Math.max(1, Math.round(img.width * scale));
+            canvas.height = Math.max(1, Math.round(img.height * scale));
+            const ctx = canvas.getContext('2d');
+            if (!ctx) {
+              resolve(raw);
+              return;
+            }
+            ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+            resolve(canvas.toDataURL('image/jpeg', 0.85));
+          };
+          img.onerror = () => resolve(raw);
+          img.src = raw;
+        };
+        reader.onerror = () => reject(new Error('Read failed'));
+        reader.readAsDataURL(file);
+      });
+      setBulkCoverUrl(dataUrl);
+    } catch {
+      onToast(es ? 'No se pudo cargar la imagen' : 'Could not load image');
+    } finally {
+      setBulkCoverBusy(false);
+    }
+  };
+
+  const existingCoverChoices = useMemo(() => {
+    const out: string[] = [];
+    const seen = new Set<string>();
+    const add = (u?: string) => {
+      const clean = (u || '').trim();
+      if (!clean || seen.has(clean)) return;
+      seen.add(clean);
+      out.push(clean);
+    };
+    add(heroCover);
+    for (const tr of resolved.tracks) {
+      add(tr.cover);
+      if (out.length >= 10) break;
+    }
+    return out;
+  }, [heroCover, resolved.tracks]);
+
+  const handleLoadMoreBatch = () => {
+    if (filteredTracks.length > visibleCount) {
+      setVisibleCount((c) => Math.min(filteredTracks.length, c + 80));
+      return;
+    }
+    if (target.kind === 'artist' && !fetchingArtist) {
+      void fetchMoreArtistTracks(false);
+    }
+  };
+
+  useEffect(() => {
+    const el = loadMoreSentinelRef.current;
+    if (!el || typeof IntersectionObserver === 'undefined') return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) {
+          setVisibleCount((c) => (c < filteredTracks.length ? Math.min(filteredTracks.length, c + 80) : c));
+        }
+      },
+      { rootMargin: '220px' }
+    );
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [filteredTracks.length]);
+
+  const collectionStats = useMemo(() => {
+    const sources = new Set<string>();
+    const codecs = new Set<string>();
+    const genres = new Set<string>();
+    for (const tr of resolved.tracks) {
+      if (tr.platform) sources.add(tr.platform === 'youtube' ? 'MELODIC' : tr.platform.toUpperCase());
+      if (tr.codec) codecs.add(tr.codec);
+      else if (tr.mime) codecs.add(tr.mime.replace('audio/', '').toUpperCase());
+      if (tr.genre) genres.add(tr.genre);
+    }
+    return {
+      sources: Array.from(sources).slice(0, 4).join(', ') || 'MELODIC',
+      codecs: Array.from(codecs).slice(0, 3).join(' · ') || 'Stream',
+      genres: Array.from(genres).slice(0, 4).join(', '),
+    };
+  }, [resolved.tracks]);
+
+  const buildSongTextContent = (tracks: Track[]): string => {
+    const header = [
+      `Melodic · ${resolved.title} (${resolved.badge})`,
+      resolved.subtitle ? resolved.subtitle : '',
+      `${tracks.length} ${es ? 'canciones' : 'songs'}${totalDurationLabel ? ` · ${totalDurationLabel}` : ''}`,
+      '─'.repeat(36),
+    ]
+      .filter(Boolean)
+      .join('\n');
+
+    const lines = tracks.map((t, idx) => {
+      const dur = t.duration > 0 ? formatTime(t.duration) : 'LIVE';
+      const albumPart = t.album ? ` · ${t.album}` : '';
+      const ytLink = t.youtubeId ? ` | https://youtu.be/${t.youtubeId}` : /^https?:\/\//i.test(t.src || '') ? ` | ${t.src}` : '';
+      return `${String(idx + 1).padStart(2, '0')}. ${t.artist || (es ? 'Artista' : 'Artist')} - ${t.title}${albumPart} (${dur})${ytLink}`;
+    });
+
+    return `${header}\n\n${lines.join('\n')}\n`;
+  };
+
+  const triggerTextFileDownload = (filename: string, content: string, mimeType = 'text/plain;charset=utf-8') => {
+    try {
+      const blob = new Blob([content], { type: mimeType });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      window.setTimeout(() => URL.revokeObjectURL(url), 1500);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+
+  const handleExportTxt = async () => {
+    if (!actionTracks.length) {
+      onToast(es ? 'No hay canciones para exportar' : 'No songs to export');
+      return;
+    }
+    const text = buildSongTextContent(actionTracks);
+    const safeName = (resolved.title || 'melodic').replace(/[^\p{L}\p{N}_-]+/gu, '_').replace(/^_+|_+$/g, '') || 'melodic';
+    const ok = triggerTextFileDownload(`${safeName}_canciones.txt`, text);
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(text);
+      }
+    } catch {
+      // Ignore clipboard fallback
+    }
+    onToast(
+      ok
+        ? es
+          ? `Exportadas ${actionTracks.length} canciones (.txt)`
+          : `Exported ${actionTracks.length} songs (.txt)`
+        : es
+        ? 'Lista copiada al portapapeles'
+        : 'Song list copied to clipboard'
+    );
+  };
+
+  const handleExportM3u = () => {
+    if (!actionTracks.length) {
+      onToast(es ? 'No hay canciones para exportar' : 'No songs to export');
+      return;
+    }
+    const lines = ['#EXTM3U'];
+    for (const t of actionTracks) {
+      const dur = t.duration > 0 ? Math.round(t.duration) : -1;
+      lines.push(`#EXTINF:${dur},${t.artist || 'Artist'} - ${t.title}`);
+      lines.push(t.youtubeId ? `https://www.youtube.com/watch?v=${t.youtubeId}` : t.src || t.title);
+    }
+    const safeName = (resolved.title || 'melodic').replace(/[^\p{L}\p{N}_-]+/gu, '_').replace(/^_+|_+$/g, '') || 'melodic';
+    triggerTextFileDownload(`${safeName}.m3u`, `${lines.join('\n')}\n`, 'audio/x-mpegurl;charset=utf-8');
+    onToast(es ? 'Lista M3U exportada' : 'M3U playlist exported');
+  };
+
+  const handleCopySongList = async () => {
+    if (!actionTracks.length) return;
+    const text = buildSongTextContent(actionTracks);
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(text);
+        onToast(es ? 'Lista de canciones copiada' : 'Song list copied');
+        return;
+      }
+    } catch {
+      // Fall through to share/download
+    }
+    const ok = triggerTextFileDownload('melodic_canciones.txt', text);
+    if (ok) onToast(es ? 'Archivo de texto guardado' : 'Text file saved');
+  };
+
+  const handleShareCollection = async () => {
+    const summary = `${resolved.title} (${resolved.tracks.length} ${translate(lang, 'tracks').toLowerCase()})`;
+    const fullText = actionTracks.length ? buildSongTextContent(actionTracks.slice(0, 30)) : summary;
+    try {
+      if (navigator.share) {
+        await navigator.share({ title: resolved.title, text: fullText });
+        return;
+      }
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(fullText);
+        onToast(es ? 'Lista copiada para compartir' : 'List copied to share');
+      }
+    } catch {
+      // Ignore user share cancellation
+    }
+  };
 
   return (
-    <div className="space-y-5 pb-8 min-w-0 max-w-full overflow-x-hidden animate-[fadeIn_0.18s_ease-out]">
-      {/* Sticky Top Back Bar */}
-      <div className="sticky top-0 z-20 -mx-4 px-4 sm:-mx-8 sm:px-8 py-2.5 bg-[#09090d]/85 backdrop-blur-xl border-b border-white/[0.06] flex items-center justify-between gap-3">
+    <div className="space-y-5 pb-8 min-w-0 max-w-full overflow-x-clip animate-[fadeIn_0.18s_ease-out]">
+      {/* Sticky Top Bar: Back + Inline Song Search + Three-Dots Options */}
+      <div className="sticky top-0 z-20 -mx-4 px-3 sm:-mx-8 sm:px-8 py-2 bg-[#09090d]/90 backdrop-blur-xl border-b border-white/[0.06] flex items-center gap-2">
         <button
           type="button"
           onClick={onBack}
-          className="min-h-[40px] px-3 -ml-2 rounded-full hover:bg-white/10 text-zinc-100 inline-flex items-center gap-2 text-sm font-semibold transition-colors"
+          className="min-h-[40px] px-2.5 -ml-1 rounded-full hover:bg-white/10 text-zinc-100 inline-flex items-center gap-1.5 text-sm font-semibold transition-colors shrink-0"
+          aria-label={canGoBack ? (es ? 'Atrás' : 'Back') : es ? 'Volver' : 'Back'}
         >
           <ArrowLeft className="w-4 h-4 shrink-0" />
-          <span>{canGoBack ? (es ? 'Atrás' : 'Back') : es ? 'Volver' : 'Back'}</span>
+          <span className="hidden xs:inline sm:inline">{canGoBack ? (es ? 'Atrás' : 'Back') : es ? 'Volver' : 'Back'}</span>
         </button>
 
-        <span className="text-xs font-semibold text-zinc-400 truncate max-w-[50%]">{resolved.badge}</span>
-
-        <div className="flex items-center gap-1.5 shrink-0">
-          {target.kind === 'artist' && (
+        <div className="relative flex-1 min-w-0 flex items-center">
+          <Search className="w-4 h-4 text-zinc-400 absolute left-3 pointer-events-none" />
+          <input
+            type="text"
+            value={filterText}
+            onChange={(e) => setFilterText(e.target.value)}
+            placeholder={
+              es
+                ? `Buscar en ${resolved.title}...`
+                : `Search in ${resolved.title}...`
+            }
+            aria-label={es ? 'Buscar canciones' : 'Search songs'}
+            className="w-full h-10 pl-9 pr-9 rounded-full bg-zinc-900/90 border border-white/10 focus:border-white/25 focus:outline-none text-sm text-white placeholder:text-zinc-500"
+          />
+          {filterText && (
             <button
               type="button"
-              onClick={() => void fetchMoreArtistTracks(false)}
-              disabled={fetchingArtist}
-              className="min-h-[36px] px-3 rounded-full bg-white/10 hover:bg-white/15 border border-white/10 text-xs font-semibold text-zinc-100 inline-flex items-center gap-1.5 disabled:opacity-50"
+              onClick={() => setFilterText('')}
+              className="absolute right-1 w-8 h-8 rounded-full flex items-center justify-center text-zinc-400 hover:text-white"
+              aria-label={es ? 'Limpiar búsqueda' : 'Clear search'}
             >
-              <RefreshCw className={`w-3.5 h-3.5 ${fetchingArtist ? 'animate-spin' : ''}`} />
-              <span className="hidden sm:inline">{es ? 'Cargar más' : 'Load more'}</span>
+              <X className="w-3.5 h-3.5" />
             </button>
           )}
+        </div>
 
-          {target.kind === 'playlist' && activePlaylist && (
-            <button
-              type="button"
-              onClick={() => {
-                const next = window.prompt(es ? 'Nuevo nombre de la playlist' : 'New playlist name', activePlaylist.name);
-                if (next && next.trim() && next.trim() !== activePlaylist.name) {
-                  onRenamePlaylist(activePlaylist.id, next);
-                  onToast(es ? 'Playlist renombrada' : 'Playlist renamed');
-                }
-              }}
-              className="min-h-[36px] px-3 rounded-full bg-white/10 hover:bg-white/15 border border-white/10 text-xs font-semibold text-zinc-100 inline-flex items-center gap-1.5"
-              aria-label={es ? 'Renombrar playlist' : 'Rename playlist'}
-            >
-              <Pencil className="w-3.5 h-3.5" />
-              <span>{es ? 'Renombrar' : 'Rename'}</span>
-            </button>
-          )}
+        <div ref={menuRef} className="relative shrink-0">
+          <button
+            type="button"
+            onClick={() => setMenuOpen((v) => !v)}
+            className="w-10 h-10 rounded-full bg-white/10 hover:bg-white/15 border border-white/10 text-zinc-100 flex items-center justify-center transition-colors"
+            aria-label={es ? 'Más opciones' : 'More options'}
+            aria-expanded={menuOpen}
+          >
+            <MoreVertical className="w-4.5 h-4.5" />
+          </button>
 
-          {target.kind === 'playlist' && activePlaylist && (
-            <button
-              type="button"
-              onClick={() => {
-                if (!confirmDelete) {
-                  setConfirmDelete(true);
-                  onToast(es ? 'Pulsa de nuevo para eliminar la playlist' : 'Tap again to delete playlist');
-                  return;
-                }
-                onDeletePlaylist(activePlaylist.id);
-                onBack();
-              }}
-              className={`min-h-[36px] px-3 rounded-full text-xs font-semibold inline-flex items-center gap-1.5 transition-colors ${
-                confirmDelete
-                  ? 'bg-rose-500 text-white'
-                  : 'bg-rose-500/15 text-rose-300 hover:bg-rose-500/25'
-              }`}
-              aria-label={es ? 'Eliminar playlist' : 'Delete playlist'}
-            >
-              <Trash2 className="w-3.5 h-3.5" />
-              <span>{confirmDelete ? (es ? 'Confirmar' : 'Confirm') : es ? 'Eliminar' : 'Delete'}</span>
-            </button>
+          {menuOpen && (
+            <div className="absolute right-0 mt-2 w-64 rounded-2xl bg-zinc-950/95 backdrop-blur-xl border border-white/15 shadow-2xl p-1.5 space-y-0.5 z-40">
+              {actionTracks.length > 0 && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMenuOpen(false);
+                      onPlayQueue(actionTracks, 0);
+                    }}
+                    className="w-full px-3 py-2.5 rounded-xl hover:bg-white/10 text-xs font-semibold text-white flex items-center gap-2.5 text-left transition-colors"
+                  >
+                    <Play className="w-4 h-4 shrink-0" style={{ color: accentColor }} />
+                    <span className="truncate">{translate(lang, 'playAll')}</span>
+                  </button>
+
+                  {onPlayTracksNext && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMenuOpen(false);
+                        onPlayTracksNext(actionTracks);
+                      }}
+                      className="w-full px-3 py-2.5 rounded-xl hover:bg-white/10 text-xs font-medium text-white flex items-center gap-2.5 text-left transition-colors"
+                    >
+                      <ListPlus className="w-4 h-4 shrink-0 text-zinc-300" />
+                      <span className="truncate">{translate(lang, 'playNext')}</span>
+                    </button>
+                  )}
+
+                  {onAddTracksToQueue && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMenuOpen(false);
+                        onAddTracksToQueue(actionTracks);
+                      }}
+                      className="w-full px-3 py-2.5 rounded-xl hover:bg-white/10 text-xs font-medium text-white flex items-center gap-2.5 text-left transition-colors"
+                    >
+                      <ListEnd className="w-4 h-4 shrink-0 text-zinc-300" />
+                      <span className="truncate">
+                        {es ? `Añadir a la cola (${actionTracks.length})` : `Add to queue (${actionTracks.length})`}
+                      </span>
+                    </button>
+                  )}
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMenuOpen(false);
+                      onShuffleQueue(actionTracks);
+                    }}
+                    className="w-full px-3 py-2.5 rounded-xl hover:bg-white/10 text-xs font-medium text-white flex items-center gap-2.5 text-left transition-colors"
+                  >
+                    <Shuffle className="w-4 h-4 shrink-0 text-zinc-300" />
+                    <span className="truncate">{translate(lang, 'shuffle')}</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMenuOpen(false);
+                      onStartRadio(actionTracks[0]);
+                    }}
+                    className="w-full px-3 py-2.5 rounded-xl hover:bg-white/10 text-xs font-medium text-white flex items-center gap-2.5 text-left transition-colors"
+                  >
+                    <Radio className="w-4 h-4 shrink-0 text-zinc-300" />
+                    <span className="truncate">{translate(lang, 'startRadio')}</span>
+                  </button>
+
+                  <div className="my-1 border-t border-white/10" />
+                </>
+              )}
+
+              <button
+                type="button"
+                onClick={() => {
+                  setMenuOpen(false);
+                  void handleExportTxt();
+                }}
+                className="w-full px-3 py-2.5 rounded-xl hover:bg-white/10 text-xs font-medium text-white flex items-center gap-2.5 text-left transition-colors"
+              >
+                <FileText className="w-4 h-4 shrink-0" style={{ color: accentColor }} />
+                <span className="truncate">
+                  {es ? 'Exportar canciones (.txt)' : 'Export songs (.txt)'}
+                </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setMenuOpen(false);
+                  handleExportM3u();
+                }}
+                className="w-full px-3 py-2.5 rounded-xl hover:bg-white/10 text-xs font-medium text-white flex items-center gap-2.5 text-left transition-colors"
+              >
+                <Download className="w-4 h-4 shrink-0 text-zinc-300" />
+                <span className="truncate">
+                  {es ? 'Exportar playlist (.m3u)' : 'Export playlist (.m3u)'}
+                </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setMenuOpen(false);
+                  void handleCopySongList();
+                }}
+                className="w-full px-3 py-2.5 rounded-xl hover:bg-white/10 text-xs font-medium text-white flex items-center gap-2.5 text-left transition-colors"
+              >
+                <Copy className="w-4 h-4 shrink-0 text-zinc-300" />
+                <span className="truncate">
+                  {es ? 'Copiar lista en texto' : 'Copy text list'}
+                </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setMenuOpen(false);
+                  void handleShareCollection();
+                }}
+                className="w-full px-3 py-2.5 rounded-xl hover:bg-white/10 text-xs font-medium text-white flex items-center gap-2.5 text-left transition-colors"
+              >
+                <Share2 className="w-4 h-4 shrink-0 text-zinc-300" />
+                <span className="truncate">{translate(lang, 'share')}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setMenuOpen(false);
+                  setCoverDetailsOpen(true);
+                }}
+                className="w-full px-3 py-2.5 rounded-xl hover:bg-white/10 text-xs font-medium text-white flex items-center gap-2.5 text-left transition-colors"
+              >
+                <Disc3 className="w-4 h-4 shrink-0 text-zinc-300" />
+                <span className="truncate">
+                  {es ? 'Ver carátula y detalles' : 'View cover & details'}
+                </span>
+              </button>
+
+              {canBulkEditCovers && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMenuOpen(false);
+                    openBulkCoverModal();
+                  }}
+                  className="w-full px-3 py-2.5 rounded-xl hover:bg-white/10 text-xs font-semibold text-white flex items-center gap-2.5 text-left transition-colors"
+                >
+                  <ImagePlus className="w-4 h-4 shrink-0" style={{ color: accentColor }} />
+                  <span className="truncate">
+                    {es ? 'Cambiar carátulas en masivo' : 'Bulk change covers'}
+                  </span>
+                </button>
+              )}
+
+              {target.kind === 'artist' && (
+                <>
+                  <div className="my-1 border-t border-white/10" />
+                  <button
+                    type="button"
+                    disabled={fetchingArtist}
+                    onClick={() => {
+                      setMenuOpen(false);
+                      void fetchMoreArtistTracks(false);
+                    }}
+                    className="w-full px-3 py-2.5 rounded-xl hover:bg-white/10 text-xs font-medium text-white flex items-center gap-2.5 text-left transition-colors disabled:opacity-50"
+                  >
+                    <RefreshCw className={`w-4 h-4 shrink-0 text-zinc-300 ${fetchingArtist ? 'animate-spin' : ''}`} />
+                    <span className="truncate">{es ? 'Cargar más canciones' : 'Load more songs'}</span>
+                  </button>
+                </>
+              )}
+
+              {target.kind === 'playlist' && activePlaylist && (
+                <>
+                  <div className="my-1 border-t border-white/10" />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMenuOpen(false);
+                      const next = window.prompt(
+                        es ? 'Nuevo nombre de la playlist' : 'New playlist name',
+                        activePlaylist.name
+                      );
+                      if (next && next.trim() && next.trim() !== activePlaylist.name) {
+                        onRenamePlaylist(activePlaylist.id, next);
+                        onToast(es ? 'Playlist renombrada' : 'Playlist renamed');
+                      }
+                    }}
+                    className="w-full px-3 py-2.5 rounded-xl hover:bg-white/10 text-xs font-medium text-white flex items-center gap-2.5 text-left transition-colors"
+                  >
+                    <Pencil className="w-4 h-4 shrink-0 text-zinc-300" />
+                    <span className="truncate">{es ? 'Renombrar playlist' : 'Rename playlist'}</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (!confirmDelete) {
+                        setConfirmDelete(true);
+                        return;
+                      }
+                      setMenuOpen(false);
+                      onDeletePlaylist(activePlaylist.id);
+                      onBack();
+                    }}
+                    className={`w-full px-3 py-2.5 rounded-xl text-xs font-semibold flex items-center gap-2.5 text-left transition-colors ${
+                      confirmDelete
+                        ? 'bg-rose-500 text-white'
+                        : 'hover:bg-rose-500/15 text-rose-300'
+                    }`}
+                  >
+                    <Trash2 className="w-4 h-4 shrink-0" />
+                    <span className="truncate">
+                      {confirmDelete
+                        ? es
+                          ? 'Pulsa de nuevo para eliminar'
+                          : 'Tap again to confirm'
+                        : es
+                        ? 'Eliminar playlist'
+                        : 'Delete playlist'}
+                    </span>
+                  </button>
+                </>
+              )}
+            </div>
           )}
         </div>
       </div>
@@ -453,18 +936,20 @@ export const CollectionDetailView: React.FC<CollectionDetailViewProps> = ({
       {/* Hero Header */}
       <section className="rounded-3xl bg-gradient-to-b from-white/[0.06] to-zinc-900/50 border border-white/[0.08] p-4 sm:p-6">
         <div className="flex flex-col sm:flex-row sm:items-end gap-4 sm:gap-6">
-          <div
-            className={`w-36 h-36 sm:w-44 sm:h-44 mx-auto sm:mx-0 shrink-0 overflow-hidden bg-zinc-950 border border-white/15 shadow-2xl flex items-center justify-center ${
+          <button
+            type="button"
+            onClick={() => setCoverDetailsOpen(true)}
+            className={`group relative w-36 h-36 sm:w-44 sm:h-44 mx-auto sm:mx-0 shrink-0 overflow-hidden bg-zinc-950 border border-white/15 shadow-2xl flex items-center justify-center transition-transform active:scale-[0.98] ${
               resolved.isRound ? 'rounded-full' : 'rounded-2xl'
             }`}
+            aria-label={es ? 'Ver características y opciones de la carátula' : 'View cover details and options'}
           >
             {resolved.coverTrack ? (
               <CoverArt
                 track={resolved.coverTrack}
                 alt={resolved.title}
-                className="w-full h-full"
+                className="w-full h-full pointer-events-none"
                 rounded={resolved.isRound ? 'rounded-full' : 'rounded-2xl'}
-                zoom
               />
             ) : heroCover ? (
               <img
@@ -484,7 +969,8 @@ export const CollectionDetailView: React.FC<CollectionDetailViewProps> = ({
             ) : (
               <Music2 className="w-14 h-14 text-zinc-500" />
             )}
-          </div>
+            <span className="sr-only">{es ? 'Ver características' : 'View details'}</span>
+          </button>
 
           <div className="min-w-0 flex-1 text-center sm:text-left space-y-2">
             <span className="inline-block px-2.5 py-0.5 rounded-full bg-white/10 text-[11px] font-semibold uppercase tracking-wider text-zinc-300">
@@ -554,6 +1040,17 @@ export const CollectionDetailView: React.FC<CollectionDetailViewProps> = ({
                   <Radio className="w-4 h-4" />
                   <span>{es ? 'Emisora' : 'Radio'}</span>
                 </button>
+
+                {canBulkEditCovers && (
+                  <button
+                    type="button"
+                    onClick={openBulkCoverModal}
+                    className="min-h-[42px] px-4 rounded-full bg-zinc-900/90 hover:bg-zinc-800 border border-white/10 text-sm font-semibold text-zinc-200 inline-flex items-center gap-2 transition-transform active:scale-95"
+                  >
+                    <ImagePlus className="w-4 h-4" style={{ color: accentColor }} />
+                    <span>{es ? 'Carátulas' : 'Covers'}</span>
+                  </button>
+                )}
               </div>
             )}
           </div>
@@ -569,9 +1066,10 @@ export const CollectionDetailView: React.FC<CollectionDetailViewProps> = ({
           </h2>
           <div className="flex gap-3 overflow-x-auto no-scrollbar pb-1 -mx-4 px-4 sm:mx-0 sm:px-0">
             {artistAlbums.map((alb) => (
-              <button
+              <div
                 key={alb.name}
-                type="button"
+                role="button"
+                tabIndex={0}
                 onClick={() =>
                   onOpenTarget({
                     kind: 'album',
@@ -581,43 +1079,31 @@ export const CollectionDetailView: React.FC<CollectionDetailViewProps> = ({
                     tracks: alb.tracks,
                   })
                 }
-                className="w-36 shrink-0 text-left rounded-2xl bg-zinc-900/65 hover:bg-zinc-900 border border-white/[0.07] p-2.5 transition-colors"
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    onOpenTarget({
+                      kind: 'album',
+                      title: alb.name,
+                      artist: resolved.title,
+                      cover: alb.tracks[0]?.cover,
+                      tracks: alb.tracks,
+                    });
+                  }
+                }}
+                className="w-36 shrink-0 text-left rounded-2xl bg-zinc-900/65 hover:bg-zinc-900 border border-white/[0.07] p-2.5 transition-colors cursor-pointer"
               >
                 <div className="aspect-square rounded-xl overflow-hidden mb-2 border border-white/10">
-                  <CoverArt track={alb.tracks[0]} alt={alb.name} className="w-full h-full" rounded="rounded-xl" />
+                  <CoverArt track={alb.tracks[0]} alt={alb.name} className="w-full h-full" rounded="rounded-xl" zoom />
                 </div>
                 <p className="text-xs font-semibold text-white truncate">{alb.name}</p>
                 <p className="text-[11px] text-zinc-400 mt-0.5 font-mono-tabular">
                   {alb.tracks.length} {translate(lang, 'tracks').toLowerCase()}
                 </p>
-              </button>
+              </div>
             ))}
           </div>
         </section>
-      )}
-
-      {/* Search / Filter within large collections */}
-      {resolved.tracks.length >= 12 && (
-        <div className="relative flex items-center">
-          <Search className="w-4 h-4 text-zinc-400 absolute left-3.5 pointer-events-none" />
-          <input
-            type="text"
-            value={filterText}
-            onChange={(e) => setFilterText(e.target.value)}
-            placeholder={es ? 'Filtrar canciones aquí...' : 'Filter songs in this list...'}
-            className="w-full h-10 pl-10 pr-10 rounded-xl bg-zinc-900/80 border border-white/10 focus:border-white/25 focus:outline-none text-sm text-white placeholder:text-zinc-500"
-          />
-          {filterText && (
-            <button
-              type="button"
-              onClick={() => setFilterText('')}
-              className="absolute right-1.5 w-8 h-8 rounded-lg flex items-center justify-center text-zinc-400 hover:text-white"
-              aria-label="Clear filter"
-            >
-              <X className="w-3.5 h-3.5" />
-            </button>
-          )}
-        </div>
       )}
 
       {/* Tracklist */}
@@ -691,7 +1177,7 @@ export const CollectionDetailView: React.FC<CollectionDetailViewProps> = ({
                       {idx + 1}
                     </span>
 
-                    <CoverArt track={track} alt={track.title} className="w-11 h-11 shrink-0" rounded="rounded-lg" />
+                    <CoverArt track={track} alt={track.title} className="w-11 h-11 shrink-0" rounded="rounded-lg" zoom />
 
                     <div className="min-w-0 flex-1">
                       <p
@@ -754,20 +1240,484 @@ export const CollectionDetailView: React.FC<CollectionDetailViewProps> = ({
               })}
             </div>
 
-            {filteredTracks.length > visibleCount && (
-              <button
-                type="button"
-                onClick={() => setVisibleCount((c) => c + 150)}
-                className="w-full h-11 rounded-xl bg-zinc-900 hover:bg-zinc-800 border border-white/10 text-xs font-semibold text-zinc-200"
-              >
-                {es
-                  ? `Mostrar más (${filteredTracks.length - visibleCount} restantes)`
-                  : `Show more (${filteredTracks.length - visibleCount} remaining)`}
-              </button>
-            )}
+            <div
+              ref={loadMoreSentinelRef}
+              onTouchStart={(e) => {
+                if (e.touches.length !== 1) return;
+                swipeUpStartRef.current = {
+                  x: e.touches[0].clientX,
+                  y: e.touches[0].clientY,
+                  time: Date.now(),
+                };
+              }}
+              onTouchEnd={(e) => {
+                const st = swipeUpStartRef.current;
+                swipeUpStartRef.current = null;
+                if (!st || e.changedTouches.length !== 1) return;
+                const t = e.changedTouches[0];
+                const dy = t.clientY - st.y;
+                const dx = t.clientX - st.x;
+                if (dy < -36 && Math.abs(dy) > Math.abs(dx) && Date.now() - st.time < 900) {
+                  handleLoadMoreBatch();
+                }
+              }}
+              className="touch-pan-y"
+            >
+              {(filteredTracks.length > visibleCount || target.kind === 'artist') && (
+                <button
+                  type="button"
+                  onClick={handleLoadMoreBatch}
+                  disabled={fetchingArtist}
+                  className="w-full min-h-[46px] px-4 rounded-2xl bg-zinc-900/90 hover:bg-zinc-800 border border-white/10 text-xs font-semibold text-zinc-200 inline-flex items-center justify-center gap-2 transition-colors disabled:opacity-60"
+                >
+                  {fetchingArtist ? (
+                    <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <ArrowUp className="w-3.5 h-3.5" style={{ color: accentColor }} />
+                  )}
+                  <span>
+                    {fetchingArtist
+                      ? es
+                        ? 'Cargando más canciones…'
+                        : 'Loading more songs…'
+                      : filteredTracks.length > visibleCount
+                      ? es
+                        ? `Desliza arriba con un dedo o pulsa para cargar más (${filteredTracks.length - visibleCount} restantes)`
+                        : `Swipe up with one finger or tap to load more (${filteredTracks.length - visibleCount} remaining)`
+                      : es
+                      ? 'Desliza arriba con un dedo para cargar más música'
+                      : 'Swipe up with one finger to load more music'}
+                  </span>
+                </button>
+              )}
+            </div>
           </div>
         )}
       </section>
+
+      {coverDetailsOpen &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            role="dialog"
+            aria-label={resolved.title}
+            className="fixed inset-0 z-[95] bg-black/85 backdrop-blur-md flex items-end sm:items-center justify-center p-3 sm:p-6"
+            onClick={() => setCoverDetailsOpen(false)}
+          >
+            <div
+              className="w-full max-w-md max-h-[88vh] overflow-y-auto rounded-3xl bg-[#111114] border border-white/15 p-5 shadow-2xl space-y-4"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="flex items-start justify-between gap-3">
+                <div className="min-w-0">
+                  <span className="inline-block px-2 py-0.5 rounded-full bg-white/10 text-[10px] font-semibold uppercase tracking-wider text-zinc-300">
+                    {resolved.badge}
+                  </span>
+                  <h3 className="font-display text-lg font-bold text-white mt-1 break-words">
+                    {resolved.title}
+                  </h3>
+                  {resolved.subtitle && (
+                    <p className="text-xs text-zinc-400 mt-0.5 line-clamp-2">{resolved.subtitle}</p>
+                  )}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setCoverDetailsOpen(false)}
+                  className="w-9 h-9 rounded-full bg-white/10 hover:bg-white/15 flex items-center justify-center text-zinc-200 shrink-0"
+                  aria-label={translate(lang, 'close')}
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <div
+                className={`w-48 h-48 sm:w-56 sm:h-56 mx-auto overflow-hidden bg-zinc-950 border border-white/15 shadow-2xl flex items-center justify-center ${
+                  resolved.isRound ? 'rounded-full' : 'rounded-2xl'
+                }`}
+              >
+                {resolved.coverTrack ? (
+                  <CoverArt
+                    track={resolved.coverTrack}
+                    alt={resolved.title}
+                    className="w-full h-full pointer-events-none"
+                    rounded={resolved.isRound ? 'rounded-full' : 'rounded-2xl'}
+                  />
+                ) : heroCover ? (
+                  <img
+                    src={heroCover}
+                    alt={resolved.title}
+                    referrerPolicy="no-referrer"
+                    className="w-full h-full object-cover"
+                  />
+                ) : (
+                  <Disc3 className="w-16 h-16 text-zinc-500" />
+                )}
+              </div>
+
+              {/* Characteristics */}
+              <div className="grid grid-cols-2 gap-2.5 rounded-2xl bg-white/[0.04] border border-white/10 p-3 text-xs">
+                <div>
+                  <p className="text-[10px] uppercase tracking-wider text-zinc-500">
+                    {translate(lang, 'tracks')}
+                  </p>
+                  <p className="font-mono-tabular font-semibold text-white mt-0.5">
+                    {resolved.tracks.length}
+                  </p>
+                </div>
+                <div>
+                  <p className="text-[10px] uppercase tracking-wider text-zinc-500">
+                    {es ? 'Duración total' : 'Total duration'}
+                  </p>
+                  <p className="font-mono-tabular font-semibold text-white mt-0.5">
+                    {totalDurationLabel || '—'}
+                  </p>
+                </div>
+                <div>
+                  <p className="text-[10px] uppercase tracking-wider text-zinc-500">
+                    {es ? 'Fuente' : 'Source'}
+                  </p>
+                  <p className="font-semibold text-white mt-0.5 truncate">{collectionStats.sources}</p>
+                </div>
+                <div>
+                  <p className="text-[10px] uppercase tracking-wider text-zinc-500">
+                    {es ? 'Calidad / Formato' : 'Quality / Format'}
+                  </p>
+                  <p className="font-mono-tabular font-semibold text-white mt-0.5 truncate">
+                    {collectionStats.codecs}
+                  </p>
+                </div>
+                {(artistAlbums.length > 0 || collectionStats.genres) && (
+                  <div className="col-span-2 pt-1 border-t border-white/10 flex flex-wrap gap-x-4 gap-y-1">
+                    {artistAlbums.length > 0 && (
+                      <span className="text-zinc-300">
+                        <strong className="text-zinc-500 font-normal">
+                          {translate(lang, 'albums')}:{' '}
+                        </strong>
+                        {artistAlbums.length}
+                      </span>
+                    )}
+                    {collectionStats.genres && (
+                      <span className="text-zinc-300 truncate">
+                        <strong className="text-zinc-500 font-normal">
+                          {translate(lang, 'genre')}:{' '}
+                        </strong>
+                        {collectionStats.genres}
+                      </span>
+                    )}
+                  </div>
+                )}
+              </div>
+
+              {/* Quick Actions */}
+              {actionTracks.length > 0 && (
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setCoverDetailsOpen(false);
+                      onPlayQueue(actionTracks, 0);
+                    }}
+                    className="h-11 px-3 rounded-2xl text-xs font-semibold text-zinc-950 flex items-center justify-center gap-2"
+                    style={{ backgroundColor: accentColor }}
+                  >
+                    <Play className="w-4 h-4 fill-current" />
+                    <span>{translate(lang, 'playAll')}</span>
+                  </button>
+
+                  {onAddTracksToQueue ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setCoverDetailsOpen(false);
+                        onAddTracksToQueue(actionTracks);
+                      }}
+                      className="h-11 px-3 rounded-2xl bg-white/10 hover:bg-white/15 border border-white/10 text-xs font-semibold text-white flex items-center justify-center gap-2"
+                    >
+                      <ListEnd className="w-4 h-4" />
+                      <span>{es ? 'Añadir a la cola' : 'Add to queue'}</span>
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setCoverDetailsOpen(false);
+                        onShuffleQueue(actionTracks);
+                      }}
+                      className="h-11 px-3 rounded-2xl bg-white/10 hover:bg-white/15 border border-white/10 text-xs font-semibold text-white flex items-center justify-center gap-2"
+                    >
+                      <Shuffle className="w-4 h-4" />
+                      <span>{translate(lang, 'shuffle')}</span>
+                    </button>
+                  )}
+
+                  {onPlayTracksNext && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setCoverDetailsOpen(false);
+                        onPlayTracksNext(actionTracks);
+                      }}
+                      className="h-10 px-3 rounded-2xl bg-white/[0.06] hover:bg-white/12 border border-white/10 text-xs font-medium text-white flex items-center justify-center gap-2"
+                    >
+                      <ListPlus className="w-4 h-4" />
+                      <span>{translate(lang, 'playNext')}</span>
+                    </button>
+                  )}
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setCoverDetailsOpen(false);
+                      void handleExportTxt();
+                    }}
+                    className="h-10 px-3 rounded-2xl bg-white/[0.06] hover:bg-white/12 border border-white/10 text-xs font-medium text-white flex items-center justify-center gap-2"
+                  >
+                    <FileText className="w-4 h-4" />
+                    <span>{es ? 'Exportar .txt' : 'Export .txt'}</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setCoverDetailsOpen(false);
+                      onStartRadio(actionTracks[0]);
+                    }}
+                    className="h-10 px-3 rounded-2xl bg-white/[0.06] hover:bg-white/12 border border-white/10 text-xs font-medium text-white flex items-center justify-center gap-2"
+                  >
+                    <Radio className="w-4 h-4" />
+                    <span>{translate(lang, 'startRadio')}</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setCoverDetailsOpen(false);
+                      void handleShareCollection();
+                    }}
+                    className="h-10 px-3 rounded-2xl bg-white/[0.06] hover:bg-white/12 border border-white/10 text-xs font-medium text-white flex items-center justify-center gap-2"
+                  >
+                    <Share2 className="w-4 h-4" />
+                    <span>{translate(lang, 'share')}</span>
+                  </button>
+
+                  {canBulkEditCovers && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setCoverDetailsOpen(false);
+                        openBulkCoverModal();
+                      }}
+                      className="col-span-2 h-10 px-3 rounded-2xl bg-white/[0.08] hover:bg-white/14 border border-white/10 text-xs font-semibold text-white flex items-center justify-center gap-2"
+                    >
+                      <ImagePlus className="w-4 h-4" style={{ color: accentColor }} />
+                      <span>{es ? 'Cambiar carátulas en masivo' : 'Bulk change covers'}</span>
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
+          </div>,
+          document.body
+        )}
+
+      {bulkCoverOpen &&
+        canBulkEditCovers &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            role="dialog"
+            aria-label={es ? 'Cambiar carátulas en masivo' : 'Bulk change covers'}
+            className="fixed inset-0 z-[96] bg-black/85 backdrop-blur-md flex items-end sm:items-center justify-center p-3 sm:p-6"
+            onClick={() => setBulkCoverOpen(false)}
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="w-full max-w-lg max-h-[90vh] overflow-y-auto rounded-3xl bg-[#111114] border border-white/15 p-5 shadow-2xl space-y-4"
+            >
+              <div className="flex items-center justify-between gap-3">
+                <div className="min-w-0">
+                  <p className="text-[11px] uppercase tracking-wider text-zinc-400 font-semibold">
+                    {resolved.badge}
+                  </p>
+                  <h3 className="font-display text-lg font-bold text-white truncate">
+                    {es ? 'Cambiar carátulas en masivo' : 'Bulk change covers'}
+                  </h3>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setBulkCoverOpen(false)}
+                  className="w-9 h-9 rounded-full bg-white/10 hover:bg-white/15 flex items-center justify-center text-zinc-200 shrink-0"
+                  aria-label={translate(lang, 'close')}
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <div className="flex items-center gap-4">
+                <div className="w-24 h-24 rounded-2xl overflow-hidden bg-zinc-900 border border-white/15 flex items-center justify-center shrink-0">
+                  {bulkCoverUrl ? (
+                    <img
+                      src={bulkCoverUrl}
+                      alt={resolved.title}
+                      referrerPolicy="no-referrer"
+                      className="w-full h-full object-cover"
+                    />
+                  ) : (
+                    <Disc3 className="w-10 h-10 text-zinc-500" />
+                  )}
+                </div>
+
+                <div className="min-w-0 flex-1 space-y-2">
+                  <label className="w-full min-h-[40px] px-3.5 rounded-xl bg-white/10 hover:bg-white/15 border border-white/10 text-xs font-semibold text-white flex items-center justify-center gap-2 cursor-pointer transition-colors">
+                    <ImagePlus className="w-4 h-4 shrink-0" style={{ color: accentColor }} />
+                    <span>
+                      {bulkCoverBusy
+                        ? es
+                          ? 'Procesando imagen…'
+                          : 'Processing image…'
+                        : es
+                        ? 'Elegir imagen del dispositivo'
+                        : 'Choose image from device'}
+                    </span>
+                    <input
+                      type="file"
+                      accept="image/*,.jpg,.jpeg,.png,.webp,.gif"
+                      className="hidden"
+                      onChange={(e) => {
+                        const file = e.target.files?.[0];
+                        e.target.value = '';
+                        if (file) void handleBulkCoverFile(file);
+                      }}
+                    />
+                  </label>
+
+                  <input
+                    type="url"
+                    value={bulkCoverUrl}
+                    onChange={(e) => setBulkCoverUrl(e.target.value)}
+                    placeholder={es ? 'O pega una URL de imagen (https://...)' : 'Or paste an image URL (https://...)'}
+                    className="w-full h-10 px-3 rounded-xl bg-zinc-900 border border-white/10 focus:border-white/25 focus:outline-none text-xs text-white placeholder:text-zinc-500"
+                  />
+                </div>
+              </div>
+
+              {existingCoverChoices.length > 0 && (
+                <div className="space-y-1.5">
+                  <p className="text-[11px] uppercase tracking-wider text-zinc-400 font-semibold">
+                    {es ? 'Carátulas existentes' : 'Existing covers'}
+                  </p>
+                  <div className="flex gap-2 overflow-x-auto no-scrollbar pb-1 touch-pan-x">
+                    {existingCoverChoices.map((url) => {
+                      const picked = bulkCoverUrl === url;
+                      return (
+                        <button
+                          key={url}
+                          type="button"
+                          onClick={() => setBulkCoverUrl(url)}
+                          className={`w-12 h-12 rounded-xl overflow-hidden shrink-0 border-2 transition-all ${
+                            picked ? 'scale-105' : 'border-white/10 opacity-75 hover:opacity-100'
+                          }`}
+                          style={picked ? { borderColor: accentColor } : undefined}
+                        >
+                          <img src={url} alt="" referrerPolicy="no-referrer" className="w-full h-full object-cover" />
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              <div className="space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <p className="text-xs font-semibold text-zinc-300">
+                    {es
+                      ? `Canciones a actualizar (${bulkSelectedIds.size}/${resolved.tracks.length})`
+                      : `Songs to update (${bulkSelectedIds.size}/${resolved.tracks.length})`}
+                  </p>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setBulkSelectedIds(new Set(resolved.tracks.map((t) => t.id)))}
+                      className="text-[11px] font-semibold text-zinc-300 hover:text-white"
+                    >
+                      {es ? 'Todas' : 'All'}
+                    </button>
+                    <span className="text-zinc-600">·</span>
+                    <button
+                      type="button"
+                      onClick={() => setBulkSelectedIds(new Set())}
+                      className="text-[11px] font-semibold text-zinc-400 hover:text-white"
+                    >
+                      {es ? 'Ninguna' : 'None'}
+                    </button>
+                  </div>
+                </div>
+
+                <div className="max-h-52 overflow-y-auto divide-y divide-white/[0.05] rounded-2xl bg-zinc-900/70 border border-white/[0.07]">
+                  {resolved.tracks.map((tr) => {
+                    const checked = bulkSelectedIds.has(tr.id);
+                    return (
+                      <button
+                        key={`bulk_${tr.id}`}
+                        type="button"
+                        onClick={() =>
+                          setBulkSelectedIds((prev) => {
+                            const next = new Set(prev);
+                            if (next.has(tr.id)) next.delete(tr.id);
+                            else next.add(tr.id);
+                            return next;
+                          })
+                        }
+                        className="w-full px-3 py-2 flex items-center gap-2.5 text-left hover:bg-white/[0.04]"
+                      >
+                        {checked ? (
+                          <CheckSquare className="w-4 h-4 shrink-0" style={{ color: accentColor }} />
+                        ) : (
+                          <Square className="w-4 h-4 shrink-0 text-zinc-500" />
+                        )}
+                        <CoverArt track={tr} alt={tr.title} className="w-8 h-8 shrink-0" rounded="rounded-md" />
+                        <div className="min-w-0 flex-1">
+                          <p className="text-xs font-semibold text-white truncate">{tr.title}</p>
+                          <p className="text-[11px] text-zinc-400 truncate">{tr.artist}</p>
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="flex items-center justify-end gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => setBulkCoverOpen(false)}
+                  className="h-10 px-4 rounded-xl bg-white/10 hover:bg-white/15 text-xs font-semibold text-zinc-200"
+                >
+                  {translate(lang, 'cancel')}
+                </button>
+                <button
+                  type="button"
+                  disabled={!bulkCoverUrl.trim() || bulkSelectedIds.size === 0 || bulkCoverBusy}
+                  onClick={() => {
+                    const ids = Array.from(bulkSelectedIds);
+                    onBulkUpdateCovers?.(
+                      ids,
+                      bulkCoverUrl.trim(),
+                      target.kind === 'playlist' ? target.playlistId : undefined
+                    );
+                    setBulkCoverOpen(false);
+                  }}
+                  className="h-10 px-5 rounded-xl text-xs font-bold text-black disabled:opacity-40"
+                  style={{ backgroundColor: accentColor }}
+                >
+                  {es
+                    ? `Aplicar a ${bulkSelectedIds.size} canciones`
+                    : `Apply to ${bulkSelectedIds.size} songs`}
+                </button>
+              </div>
+            </div>
+          </div>,
+          document.body
+        )}
     </div>
   );
 };

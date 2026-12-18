@@ -1,7 +1,28 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { AlertTriangle, FolderSync, Heart, Loader2, Pause, Play, Plus, SkipForward, SlidersHorizontal } from 'lucide-react';
+import {
+  AlertTriangle,
+  ArrowDown,
+  Disc3,
+  Download,
+  FolderSync,
+  Heart,
+  ListEnd,
+  ListPlus,
+  Loader2,
+  Pause,
+  Play,
+  Plus,
+  Radio,
+  RefreshCw,
+  Share2,
+  SkipForward,
+  SlidersHorizontal,
+  User,
+  X,
+} from 'lucide-react';
 import { CoverArt } from './components/CoverArt';
+import { syncStreamingPlugin } from './lib/streamingPlugins';
 import { YTM_STATUS_KEY, fetchYtmLibrary, loadYtmCookie } from './lib/ytmLibrary';
 import { flushLastFmQueue, lastFmNowPlaying, lastFmScrobble } from './lib/lastfm';
 import { PLATFORM_CATALOGS } from './data/catalog';
@@ -142,6 +163,7 @@ const DEFAULT_DISPLAY_SETTINGS: DisplaySettings = {
 const DEFAULT_STREAMING_SETTINGS: StreamingSettings = {
   cloudStorages: [],
   networkStorages: [],
+  plugins: [],
   dlnaMediaServer: false,
   dlnaUpnpRenderer: false,
   networkIndexingFolders: [],
@@ -314,9 +336,10 @@ export default function App() {
   const [searchChip, setSearchChip] = useState<SearchChip>('all');
   const [remoteSearchTracks, setRemoteSearchTracks] = useState<Track[]>([]);
   const [isSearching, setIsSearching] = useState(false);
+  const [searchRefreshTick, setSearchRefreshTick] = useState(0);
 
   // Library UI State
-  const [libSubtab, setLibSubtab] = useState<LibrarySubtab>('playlists');
+  const [libSubtab, setLibSubtab] = useState<LibrarySubtab>('artists');
   const [libSortMode, setLibSortMode] = useState<SortMode>(
     () => (localStorage.getItem('melodic_lib_sort') as SortMode) || 'recent'
   );
@@ -400,10 +423,25 @@ export default function App() {
   const [contextTrack, setContextTrack] = useState<Track | null>(null);
   const [importLinkError, setImportLinkError] = useState<string | null>(null);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
-  const [coverZoom, setCoverZoom] = useState<{ title: string; artist: string; src?: string } | null>(null);
+  const [coverZoom, setCoverZoom] = useState<{
+    title: string;
+    artist: string;
+    src?: string;
+    track?: Partial<Track> | null;
+  } | null>(null);
   const mainScrollRef = useRef<HTMLElement | null>(null);
   const playerSwipeStartRef = useRef<{ x: number; y: number } | null>(null);
   const playerSwipeAtRef = useRef(0);
+  const [pullDistance, setPullDistance] = useState(0);
+  const pullDistanceRef = useRef(0);
+  const [isPullRefreshing, setIsPullRefreshing] = useState(false);
+  const [refreshTick, setRefreshTick] = useState(0);
+  const pullTouchRef = useRef<{
+    active: boolean;
+    startX: number;
+    startY: number;
+    mode: 'undecided' | 'pull' | 'ignore';
+  }>({ active: false, startX: 0, startY: 0, mode: 'ignore' });
   const [localScanState, setLocalScanState] = useState<{
     active: boolean;
     scanned: number;
@@ -450,6 +488,11 @@ export default function App() {
     Record<string, { cover: string; album?: string }>
   >(() => readJson<Record<string, { cover: string; album?: string }>>('melodic_cover_cache_v1', {}));
   const resolvedArtworkMapRef = useRef(resolvedArtworkMap);
+  const [customCovers, setCustomCovers] = useState<Record<string, string>>({});
+  const [discoverTracks, setDiscoverTracks] = useState<Track[]>([]);
+  const [isLoadingMultimedia, setIsLoadingMultimedia] = useState(false);
+  const discoverHydratedRef = useRef(false);
+  const multimediaBootstrappedRef = useRef(false);
   const shuffleSessionRef = useRef<number>(0);
   const pendingCloudDriveRef = useRef<boolean>(false);
 
@@ -501,24 +544,34 @@ export default function App() {
   const catalogHydratedRef = useRef(false);
   useEffect(() => {
     let active = true;
-    Promise.all([loadKv<Track[]>('imported_tracks'), loadKv<ImportedArtist[]>('imported_artists')]).then(
-      ([tracks, artists]) => {
-        if (!active) return;
-        if (tracks?.length) {
-          setImportedTracks((prev) => {
-            const ids = new Set(prev.map((t) => t.id));
-            return [...prev, ...tracks.filter((t) => !ids.has(t.id))];
-          });
-        }
-        if (artists?.length) {
-          setImportedArtists((prev) => {
-            const names = new Set(prev.map((a) => a.name.trim().toLowerCase()));
-            return [...prev, ...artists.filter((a) => !names.has(a.name.trim().toLowerCase()))];
-          });
-        }
-        catalogHydratedRef.current = true;
+    Promise.all([
+      loadKv<Track[]>('imported_tracks'),
+      loadKv<ImportedArtist[]>('imported_artists'),
+      loadKv<Record<string, string>>('custom_covers_v1'),
+      loadKv<Track[]>('discover_tracks_v1'),
+    ]).then(([tracks, artists, savedCustomCovers, savedDiscover]) => {
+      if (!active) return;
+      if (tracks?.length) {
+        setImportedTracks((prev) => {
+          const ids = new Set(prev.map((t) => t.id));
+          return [...prev, ...tracks.filter((t) => !ids.has(t.id))];
+        });
       }
-    );
+      if (artists?.length) {
+        setImportedArtists((prev) => {
+          const names = new Set(prev.map((a) => a.name.trim().toLowerCase()));
+          return [...prev, ...artists.filter((a) => !names.has(a.name.trim().toLowerCase()))];
+        });
+      }
+      if (savedCustomCovers && typeof savedCustomCovers === 'object') {
+        setCustomCovers(savedCustomCovers);
+      }
+      if (Array.isArray(savedDiscover) && savedDiscover.length) {
+        setDiscoverTracks(savedDiscover);
+      }
+      discoverHydratedRef.current = true;
+      catalogHydratedRef.current = true;
+    });
     return () => {
       active = false;
     };
@@ -543,8 +596,15 @@ export default function App() {
 
   useEffect(() => {
     const onCoverTap = (e: Event) => {
-      const d = (e as CustomEvent<{ title: string; artist: string; src?: string }>).detail;
-      if (d.src) setCoverZoom(d);
+      const d = (
+        e as CustomEvent<{
+          title: string;
+          artist: string;
+          src?: string;
+          track?: Partial<Track> | null;
+        }>
+      ).detail;
+      if (d.src || d.track) setCoverZoom(d);
       else showToast(d.artist ? `${d.title} · ${d.artist}` : d.title);
     };
     window.addEventListener('melodic-cover-tap', onCoverTap);
@@ -879,24 +939,28 @@ export default function App() {
     const map = new Map<string, Track>();
     const push = (rawTrack: Track) => {
       if (!rawTrack || !rawTrack.id || isTrackHidden(rawTrack, hiddenTrackIds) || isUnavailableTrack(rawTrack, unavailableVideoIds)) return;
+      const customCover = customCovers[rawTrack.id];
       const cachedArt = resolvedArtworkMap[rawTrack.id];
-      const t =
-        cachedArt?.cover && isGenericFallbackCover(rawTrack.cover)
-          ? {
-              ...rawTrack,
-              cover: cachedArt.cover,
-              album: isGenericAlbumLabel(rawTrack.album) && cachedArt.album ? cachedArt.album : rawTrack.album,
-            }
-          : rawTrack;
+      let t = rawTrack;
+      if (customCover) {
+        t = { ...rawTrack, cover: customCover };
+      } else if (cachedArt?.cover && isGenericFallbackCover(rawTrack.cover)) {
+        t = {
+          ...rawTrack,
+          cover: cachedArt.cover,
+          album: isGenericAlbumLabel(rawTrack.album) && cachedArt.album ? cachedArt.album : rawTrack.album,
+        };
+      }
       if (!map.has(t.id)) map.set(t.id, t);
     };
     offlineDownloads.forEach(push);
     recentHistory.forEach(push);
     importedTracks.forEach(push);
     playlists.forEach((pl) => pl.tracks.forEach(push));
+    discoverTracks.forEach(push);
     Object.values(PLATFORM_CATALOGS).forEach((arr) => arr.forEach(push));
     return Array.from(map.values());
-  }, [recentHistory, importedTracks, offlineDownloads, playlists, hiddenTrackIds, unavailableVideoIds, resolvedArtworkMap]);
+  }, [recentHistory, importedTracks, offlineDownloads, playlists, discoverTracks, customCovers, hiddenTrackIds, unavailableVideoIds, resolvedArtworkMap]);
 
   const visiblePlaylists = useMemo(
     () => playlists.map((playlist) => ({
@@ -1862,13 +1926,13 @@ export default function App() {
           setIsSearching(false);
         }
       }
-    }, 320);
+    }, 150);
 
     return () => {
       window.clearTimeout(timer);
       controller?.abort();
     };
-  }, [searchQuery, platform]);
+  }, [searchQuery, platform, searchRefreshTick]);
 
   // Last.fm: now playing on track change, scrobble after 50% (or 4 min) of a 30s+ track
   const scrobbleStateRef = useRef<{ id: string; startedAt: number; done: boolean } | null>(null);
@@ -1911,7 +1975,7 @@ export default function App() {
       window.clearTimeout(timer);
       controller?.abort();
     };
-  }, [searchQuery, searchChip]);
+  }, [searchQuery, searchChip, searchRefreshTick]);
 
   const searchDisplayTracks = useMemo(() => {
     const q = String(searchQuery || '').trim().toLowerCase();
@@ -2518,6 +2582,7 @@ export default function App() {
   const switchMainTab = useCallback((tab: NavTab) => {
     setDetailStack([]);
     setActiveTab(tab);
+    requestAnimationFrame(() => mainScrollRef.current?.scrollTo({ top: 0 }));
   }, []);
 
   const openArtistProfile = useCallback(
@@ -2964,6 +3029,169 @@ export default function App() {
     },
     [persistImportedCatalog]
   );
+
+  const handleBulkUpdateCovers = useCallback(
+    (trackIds: string[], coverUrl: string, _playlistId?: string) => {
+      const cleanCover = (coverUrl || '').trim();
+      const idSet = new Set(trackIds);
+      if (!cleanCover || idSet.size === 0) return;
+
+      if (currentTrackRef.current && idSet.has(currentTrackRef.current.id)) {
+        audioEngine.updateMediaMetadata({ cover: cleanCover });
+      }
+      setCurrentTrack((prev) => (prev && idSet.has(prev.id) ? { ...prev, cover: cleanCover } : prev));
+      setQueue((prev) =>
+        prev.some((tr) => idSet.has(tr.id))
+          ? prev.map((tr) => (idSet.has(tr.id) ? { ...tr, cover: cleanCover } : tr))
+          : prev
+      );
+      setShuffledQueue((prev) =>
+        prev.some((tr) => idSet.has(tr.id))
+          ? prev.map((tr) => (idSet.has(tr.id) ? { ...tr, cover: cleanCover } : tr))
+          : prev
+      );
+      setRecentHistory((prev) => {
+        if (!prev.some((tr) => idSet.has(tr.id))) return prev;
+        const next = prev.map((tr) => (idSet.has(tr.id) ? { ...tr, cover: cleanCover } : tr));
+        try {
+          localStorage.setItem('melodic_recent', JSON.stringify(next));
+        } catch {
+          // Ignore storage error
+        }
+        return next;
+      });
+      setPlaylists((prev) => {
+        if (!prev.some((pl) => pl.tracks.some((tr) => idSet.has(tr.id)))) return prev;
+        const next = prev.map((pl) => ({
+          ...pl,
+          tracks: pl.tracks.map((tr) => (idSet.has(tr.id) ? { ...tr, cover: cleanCover } : tr)),
+        }));
+        void savePlaylistsToDb(next);
+        return next;
+      });
+      setImportedTracks((prev) => {
+        if (!prev.some((tr) => idSet.has(tr.id))) return prev;
+        const next = prev.map((tr) => (idSet.has(tr.id) ? { ...tr, cover: cleanCover } : tr));
+        persistImportedCatalog(next);
+        return next;
+      });
+      setDiscoverTracks((prev) => {
+        if (!prev.some((tr) => idSet.has(tr.id))) return prev;
+        const next = prev.map((tr) => (idSet.has(tr.id) ? { ...tr, cover: cleanCover } : tr));
+        void saveKv('discover_tracks_v1', next);
+        return next;
+      });
+      setCustomCovers((prev) => {
+        const next = { ...prev };
+        idSet.forEach((id) => {
+          next[id] = cleanCover;
+        });
+        void saveKv('custom_covers_v1', next);
+        return next;
+      });
+      idSet.forEach((id) => {
+        void updateLocalAudioTrackMetadata(id, { cover: cleanCover });
+      });
+      showToast(
+        resolveLanguage(lang) === 'es'
+          ? `Carátulas actualizadas (${idSet.size} canciones)`
+          : `Updated covers (${idSet.size} songs)`
+      );
+    },
+    [lang, persistImportedCatalog, showToast]
+  );
+
+  const loadMultimediaCatalog = useCallback(
+    async (forceMore = false) => {
+      if (isLoadingMultimedia) return;
+      setIsLoadingMultimedia(true);
+      const queries = [
+        'synthwave electronic hits',
+        'deep house electronic',
+        'techno melodic mix',
+        'lofi chill beats',
+        'indie pop hits',
+        'retro 80s synth pop',
+        'dance electronic club',
+        'ambient electronic chill',
+      ];
+      try {
+        const existingIds = new Set(allTracks.map((t) => t.id));
+        const collected: Track[] = [];
+        const targetNew = forceMore ? 40 : Math.max(0, 100 - allTracks.length);
+        const startIdx = forceMore ? Math.floor(Math.random() * queries.length) : 0;
+
+        for (let step = 0; step < queries.length && collected.length < targetNew; step++) {
+          const q = queries[(startIdx + step) % queries.length];
+          let batch: Track[] = [];
+          const apiRes = await safeApiFetchJson<{ tracks?: Track[] }>(
+            `/api/search?q=${encodeURIComponent(q)}`,
+            { timeoutMs: 2800 }
+          );
+          if (apiRes?.tracks?.length) {
+            batch = apiRes.tracks;
+          } else {
+            batch = await searchMusicDirectClient(q, 24);
+          }
+          for (const raw of batch) {
+            if (!raw || !raw.id || existingIds.has(raw.id)) continue;
+            if (raw.codec?.toLowerCase().includes('preview')) continue;
+            existingIds.add(raw.id);
+            collected.push({
+              ...raw,
+              id: String(raw.id),
+              title: String(raw.title || 'Track'),
+              artist: String(raw.artist || 'Melodic'),
+              album: String(raw.album || 'Multimedia'),
+              platform: raw.platform || 'youtube',
+              duration: Number(raw.duration) || 0,
+              src: String(raw.src || raw.youtubeId || ''),
+              addedAt: raw.addedAt || Date.now() - collected.length * 1000,
+            });
+            if (collected.length >= targetNew) break;
+          }
+        }
+
+        if (collected.length > 0) {
+          setDiscoverTracks((prev) => {
+            const seen = new Set(prev.map((t) => t.id));
+            const next = [...prev, ...collected.filter((t) => !seen.has(t.id))].slice(0, 220);
+            void saveKv('discover_tracks_v1', next);
+            return next;
+          });
+          if (forceMore) {
+            showToast(
+              resolveLanguage(lang) === 'es'
+                ? `+${collected.length} canciones multimedia cargadas`
+                : `+${collected.length} multimedia songs loaded`
+            );
+          }
+        } else if (forceMore) {
+          showToast(
+            resolveLanguage(lang) === 'es'
+              ? 'Catálogo multimedia al día'
+              : 'Multimedia catalog is up to date'
+          );
+        }
+      } finally {
+        setIsLoadingMultimedia(false);
+      }
+    },
+    [allTracks, isLoadingMultimedia, lang, showToast]
+  );
+
+  useEffect(() => {
+    if (!discoverHydratedRef.current || multimediaBootstrappedRef.current) return;
+    if (allTracks.length >= 100) {
+      multimediaBootstrappedRef.current = true;
+      return;
+    }
+    multimediaBootstrappedRef.current = true;
+    const t = window.setTimeout(() => {
+      void loadMultimediaCatalog(false);
+    }, 450);
+    return () => window.clearTimeout(t);
+  }, [allTracks.length, loadMultimediaCatalog]);
 
   const resolveTrackArtworkNow = useCallback(
     async (track: Track, upgradeVideoThumb = false): Promise<void> => {
@@ -4244,6 +4472,122 @@ export default function App() {
     [lang, showToast]
   );
 
+  const handlePullToRefresh = useCallback(async () => {
+    if (isPullRefreshing) return;
+    setIsPullRefreshing(true);
+    setPullDistance(56);
+    pullDistanceRef.current = 56;
+    const startedAt = Date.now();
+    const es = resolveLanguage(lang) === 'es';
+
+    try {
+      setRefreshTick((n) => n + 1);
+
+      // 1. Sync any enabled streaming plugins in the background
+      const activePlugins = (streamingSettings.plugins || []).filter((p) => p.enabled);
+      if (activePlugins.length > 0) {
+        const pluginResults = await Promise.all(
+          activePlugins.map(async (plg) => ({ plg, res: await syncStreamingPlugin(plg) }))
+        );
+        const collectedFromPlugins: Track[] = [];
+        const updatedStats = new Map<string, { count: number; syncedAt: number }>();
+        for (const { plg, res } of pluginResults) {
+          if (res.ok && res.tracks.length > 0) {
+            collectedFromPlugins.push(...res.tracks);
+            updatedStats.set(plg.id, { count: res.tracks.length, syncedAt: Date.now() });
+          }
+        }
+        if (collectedFromPlugins.length > 0) {
+          setImportedTracks((prev) => {
+            const seen = new Set(prev.map((t) => t.id));
+            const fresh = collectedFromPlugins.filter((t) => !seen.has(t.id));
+            if (!fresh.length) return prev;
+            const next = [...fresh, ...prev];
+            persistImportedCatalog(next);
+            return next;
+          });
+        }
+        if (updatedStats.size > 0) {
+          setStreamingSettings((prev) => {
+            const next: StreamingSettings = {
+              ...prev,
+              plugins: (prev.plugins || []).map((p) => {
+                const st = updatedStats.get(p.id);
+                return st ? { ...p, trackCount: st.count, lastSyncAt: st.syncedAt } : p;
+              }),
+            };
+            try {
+              localStorage.setItem('melodic_streaming_settings', JSON.stringify(next));
+            } catch {
+              // Ignore
+            }
+            return next;
+          });
+        }
+      }
+
+      // 2. Active-tab specific refresh
+      if (detailStack.length === 0 && activeTab === 'home') {
+        await loadMultimediaCatalog(true);
+        if (loadYtmCookie()) {
+          window.dispatchEvent(new CustomEvent('melodic-ytm-sync-request'));
+        }
+      } else if (detailStack.length === 0 && activeTab === 'library') {
+        if (isAndroidApkRuntime()) {
+          await syncAndroidDeviceAudioRef.current?.(false);
+        } else if (registeredFolders.length > 0) {
+          await handleRescanPowerampFolders();
+        } else {
+          await loadMultimediaCatalog(true);
+        }
+      } else if (detailStack.length === 0 && activeTab === 'search') {
+        if (searchQuery.trim().length >= 2) {
+          setSearchRefreshTick((n) => n + 1);
+        } else {
+          await loadMultimediaCatalog(true);
+        }
+      } else if (detailStack.length === 0 && activeTab === 'streaming') {
+        if (activePlugins.length === 0) {
+          await loadMultimediaCatalog(false);
+        }
+      } else {
+        await loadMultimediaCatalog(false);
+      }
+
+      const elapsed = Date.now() - startedAt;
+      if (elapsed < 420) {
+        await new Promise((r) => window.setTimeout(r, 420 - elapsed));
+      }
+
+      if (detailStack.length === 0 && activeTab === 'home') {
+        showToast(es ? 'Página principal actualizada' : 'Home refreshed');
+      } else if (detailStack.length === 0 && activeTab === 'library') {
+        showToast(es ? 'Biblioteca actualizada' : 'Library refreshed');
+      } else if (detailStack.length === 0 && activeTab === 'search') {
+        showToast(es ? 'Búsqueda actualizada' : 'Search refreshed');
+      } else if (detailStack.length === 0 && activeTab === 'streaming') {
+        showToast(es ? 'Streaming actualizado' : 'Streaming refreshed');
+      } else {
+        showToast(es ? 'Actualizado' : 'Refreshed');
+      }
+    } finally {
+      setIsPullRefreshing(false);
+      pullDistanceRef.current = 0;
+      setPullDistance(0);
+    }
+  }, [
+    activeTab,
+    detailStack.length,
+    isPullRefreshing,
+    lang,
+    loadMultimediaCatalog,
+    persistImportedCatalog,
+    registeredFolders.length,
+    searchQuery,
+    showToast,
+    streamingSettings.plugins,
+  ]);
+
   useEffect(() => {
     let cancelled = false;
     if (homeHero === 'customvisual://home_hero') {
@@ -4681,12 +5025,125 @@ export default function App() {
           }`}
           aria-hidden="true"
         />
+        {(pullDistance > 8 || isPullRefreshing) && (
+          <div
+            className="fixed top-[max(0.85rem,calc(env(safe-area-inset-top,0px)+0.45rem))] left-1/2 -translate-x-1/2 z-40 pointer-events-none"
+            aria-live="polite"
+          >
+            <div className="px-3.5 py-2 rounded-full bg-zinc-950/92 backdrop-blur-xl border border-white/15 shadow-2xl flex items-center gap-2 text-xs font-semibold text-white">
+              {isPullRefreshing ? (
+                <RefreshCw className="w-3.5 h-3.5 animate-spin" style={{ color: accentColor }} />
+              ) : (
+                <ArrowDown
+                  className="w-3.5 h-3.5 transition-transform duration-150"
+                  style={{
+                    color: pullDistance >= 56 ? accentColor : '#d4d4d8',
+                    transform: pullDistance >= 56 ? 'rotate(180deg)' : 'rotate(0deg)',
+                  }}
+                />
+              )}
+              <span>
+                {isPullRefreshing
+                  ? resolveLanguage(lang) === 'es'
+                    ? 'Actualizando…'
+                    : 'Refreshing…'
+                  : pullDistance >= 56
+                  ? resolveLanguage(lang) === 'es'
+                    ? 'Suelta para actualizar'
+                    : 'Release to refresh'
+                  : resolveLanguage(lang) === 'es'
+                  ? 'Desliza para actualizar'
+                  : 'Pull to refresh'}
+              </span>
+            </div>
+          </div>
+        )}
         <main
           ref={mainScrollRef}
+          onTouchStart={(e) => {
+            if (isPullRefreshing || e.touches.length !== 1) return;
+            const el = mainScrollRef.current;
+            if (!el || el.scrollTop > 2) return;
+            const target = e.target as HTMLElement | null;
+            if (
+              target &&
+              target.closest('input, textarea, select, [data-no-pull-refresh], .fixed')
+            ) {
+              return;
+            }
+            const t = e.touches[0];
+            pullTouchRef.current = {
+              active: true,
+              startX: t.clientX,
+              startY: t.clientY,
+              mode: 'undecided',
+            };
+          }}
+          onTouchMove={(e) => {
+            const st = pullTouchRef.current;
+            if (!st.active || st.mode === 'ignore' || e.touches.length !== 1) return;
+            const el = mainScrollRef.current;
+            const t = e.touches[0];
+            const dx = t.clientX - st.startX;
+            const dy = t.clientY - st.startY;
+            if (st.mode === 'undecided') {
+              if (Math.abs(dx) < 8 && Math.abs(dy) < 8) return;
+              if (dy <= 0 || Math.abs(dx) >= Math.abs(dy) * 0.9 || (el?.scrollTop ?? 0) > 2) {
+                st.mode = 'ignore';
+                if (pullDistanceRef.current !== 0) {
+                  pullDistanceRef.current = 0;
+                  setPullDistance(0);
+                }
+                return;
+              }
+              st.mode = 'pull';
+            }
+            if (dy <= 0 || (el?.scrollTop ?? 0) > 4) {
+              if (pullDistanceRef.current !== 0) {
+                pullDistanceRef.current = 0;
+                setPullDistance(0);
+              }
+              return;
+            }
+            const dist = Math.min(96, Math.round(Math.pow(dy, 0.85) * 1.15));
+            pullDistanceRef.current = dist;
+            setPullDistance(dist);
+          }}
+          onTouchEnd={() => {
+            const st = pullTouchRef.current;
+            const wasPull = st.active && st.mode === 'pull';
+            st.active = false;
+            st.mode = 'ignore';
+            if (wasPull && pullDistanceRef.current >= 56 && !isPullRefreshing) {
+              void handlePullToRefresh();
+            } else if (!isPullRefreshing && pullDistanceRef.current !== 0) {
+              pullDistanceRef.current = 0;
+              setPullDistance(0);
+            }
+          }}
+          onTouchCancel={() => {
+            pullTouchRef.current.active = false;
+            pullTouchRef.current.mode = 'ignore';
+            if (!isPullRefreshing && pullDistanceRef.current !== 0) {
+              pullDistanceRef.current = 0;
+              setPullDistance(0);
+            }
+          }}
           className={`flex-1 overflow-y-auto overflow-x-hidden px-4 sm:px-8 ${
             detailStack.length === 0 && activeTab === 'home' ? '' : 'pt-safe-top'
           } ${currentTrack ? 'pb-40' : 'pb-24'} max-w-7xl w-full mx-auto`}
         >
+          <div
+            className="transition-[height] duration-150 shrink-0"
+            style={{
+              height: isPullRefreshing
+                ? 48
+                : pullDistance > 0
+                ? Math.round(pullDistance * 0.58)
+                : 0,
+            }}
+            aria-hidden="true"
+          />
           {detailStack.length > 0 ? (
             <CollectionDetailView
               target={detailStack[detailStack.length - 1]}
@@ -4708,6 +5165,34 @@ export default function App() {
                 const shuffled = generateShuffled(tracks);
                 startPlaybackQueue(shuffled, 0);
               }}
+              onAddTracksToQueue={(tracks) => {
+                const playable = tracks.filter((tr) => !isUnavailableTrack(tr, unavailableVideoIds));
+                if (!playable.length) return;
+                setQueue((prev) => [...prev, ...playable]);
+                if (isShuffle) setShuffledQueue((prev) => [...prev, ...playable]);
+                showToast(
+                  resolveLanguage(lang) === 'es'
+                    ? `${playable.length} añadida${playable.length === 1 ? '' : 's'} a la cola`
+                    : `${playable.length} added to queue`
+                );
+              }}
+              onPlayTracksNext={(tracks) => {
+                const playable = tracks.filter((tr) => !isUnavailableTrack(tr, unavailableVideoIds));
+                if (!playable.length) return;
+                setQueue((prev) => {
+                  const next = [...prev];
+                  next.splice(Math.max(0, currentIndex + 1), 0, ...playable);
+                  return next;
+                });
+                if (isShuffle) {
+                  setShuffledQueue((prev) => {
+                    const next = [...prev];
+                    next.splice(Math.max(0, currentIndex + 1), 0, ...playable);
+                    return next;
+                  });
+                }
+                showToast(translate(lang, 'playNextToast'));
+              }}
               onStartRadio={(t) => void startTrackRadio(t)}
               onToggleLike={toggleLike}
               onOpenContext={(t) => {
@@ -4724,6 +5209,7 @@ export default function App() {
                 });
               }}
               onRenamePlaylist={renamePlaylist}
+              onBulkUpdateCovers={handleBulkUpdateCovers}
               onDeletePlaylist={(plId) => {
                 setPlaylists((prev) => {
                   const next = prev.filter((p) => p.id !== plId);
@@ -4800,6 +5286,15 @@ export default function App() {
                 localStorage.removeItem('melodic_custom_bg');
                 showToast(resolveLanguage(lang) === 'es' ? 'Fondo quitado' : 'Background removed');
               }}
+              onLoadMoreMultimedia={() => void loadMultimediaCatalog(true)}
+              isLoadingMultimedia={isLoadingMultimedia}
+              onToast={showToast}
+              onAddTracksToQueue={(tracksToAdd) => {
+                setQueue((prev) => [...prev, ...tracksToAdd]);
+                if (isShuffle) setShuffledQueue((prev) => [...prev, ...tracksToAdd]);
+                showToast(translate(lang, 'addedQueue'));
+              }}
+              refreshTick={refreshTick}
             />
           )}
 
@@ -4834,6 +5329,31 @@ export default function App() {
                 setContextTrack(t);
                 setActiveSheet('trackContext');
               }}
+              allTracks={allTracks}
+              onAddTrackToPlaylist={(plId, tr) => {
+                setPlaylists((prev) => {
+                  const next = prev.map((p) => {
+                    if (p.id !== plId) return p;
+                    const exists = p.tracks.some(
+                      (x) => x.id === tr.id || (tr.youtubeId && x.youtubeId === tr.youtubeId)
+                    );
+                    return exists ? p : { ...p, tracks: [...p.tracks, tr] };
+                  });
+                  void savePlaylistsToDb(next);
+                  return next;
+                });
+                showToast(resolveLanguage(lang) === 'es' ? 'Añadida a la playlist' : 'Added to playlist');
+              }}
+              onRemoveTrackFromPlaylist={(plId, trId) => {
+                setPlaylists((prev) => {
+                  const next = prev.map((p) =>
+                    p.id === plId ? { ...p, tracks: p.tracks.filter((t) => t.id !== trId) } : p
+                  );
+                  void savePlaylistsToDb(next);
+                  return next;
+                });
+              }}
+              onCreatePlaylist={(name) => createPlaylist(name, '', [])}
             />
           )}
 
@@ -4903,6 +5423,35 @@ export default function App() {
                 setActiveSheet('trackContext');
               }}
               onToast={showToast}
+              onAddTracksToQueue={(tracksToAdd) => {
+                setQueue((prev) => [...prev, ...tracksToAdd]);
+                if (isShuffle) setShuffledQueue((prev) => [...prev, ...tracksToAdd]);
+                showToast(translate(lang, 'addedQueue'));
+              }}
+              onAddTrackToPlaylist={(plId, tr) => {
+                setPlaylists((prev) => {
+                  const next = prev.map((p) => {
+                    if (p.id !== plId) return p;
+                    const exists = p.tracks.some(
+                      (x) => x.id === tr.id || (tr.youtubeId && x.youtubeId === tr.youtubeId)
+                    );
+                    return exists ? p : { ...p, tracks: [...p.tracks, tr] };
+                  });
+                  void savePlaylistsToDb(next);
+                  return next;
+                });
+                showToast(resolveLanguage(lang) === 'es' ? 'Añadida a la playlist' : 'Added to playlist');
+              }}
+              onRemoveTrackFromPlaylist={(plId, trId) => {
+                setPlaylists((prev) => {
+                  const next = prev.map((p) =>
+                    p.id === plId ? { ...p, tracks: p.tracks.filter((t) => t.id !== trId) } : p
+                  );
+                  void savePlaylistsToDb(next);
+                  return next;
+                });
+              }}
+              onCreatePlaylistWithReturn={(name) => createPlaylist(name, '', [])}
             />
           )}
 
@@ -4929,6 +5478,17 @@ export default function App() {
                 setActiveSheet('googleLogin');
               }}
               onImportStreamUrl={handleImportLink}
+              onImportPluginTracks={(pluginTracks, sourceName) => {
+                if (!pluginTracks.length) return;
+                setImportedTracks((prev) => {
+                  const seen = new Set(prev.map((t) => t.id));
+                  const fresh = pluginTracks.filter((t) => !seen.has(t.id));
+                  const next = [...fresh, ...prev];
+                  persistImportedCatalog(next);
+                  return next;
+                });
+                createPlaylist(sourceName, `${pluginTracks.length} tracks`, pluginTracks);
+              }}
               onToast={showToast}
             />
           )}
@@ -5155,34 +5715,34 @@ export default function App() {
             forcePhone ? '' : 'lg:absolute'
           } bottom-0 left-0 right-0 z-30 flex flex-col pointer-events-none transform-gpu`}
           style={{ transform: 'translate3d(0, 0, 0)' }}
-          onTouchStart={(event) => {
-            const touch = event.touches.length === 1 ? event.touches[0] : null;
-            playerSwipeStartRef.current = touch ? { x: touch.clientX, y: touch.clientY } : null;
-          }}
-          onTouchEnd={(event) => {
-            const start = playerSwipeStartRef.current;
-            playerSwipeStartRef.current = null;
-            if (!start || !currentTrack || event.changedTouches.length !== 1) return;
-            const touch = event.changedTouches[0];
-            const dx = touch.clientX - start.x;
-            const dy = touch.clientY - start.y;
-            if (dy < -32 && Math.abs(dy) > Math.abs(dx) * 1.15) {
-              playerSwipeAtRef.current = Date.now();
-              setFullPlayerOpen(true);
-            }
-          }}
-          onTouchCancel={() => { playerSwipeStartRef.current = null; }}
-          onClickCapture={(event) => {
-            if (Date.now() - playerSwipeAtRef.current < 700) {
-              event.preventDefault();
-              event.stopPropagation();
-            }
-          }}
         >
           {currentTrack && (
             <div
               role="button"
               tabIndex={0}
+              onTouchStart={(event) => {
+                const touch = event.touches.length === 1 ? event.touches[0] : null;
+                playerSwipeStartRef.current = touch ? { x: touch.clientX, y: touch.clientY } : null;
+              }}
+              onTouchEnd={(event) => {
+                const start = playerSwipeStartRef.current;
+                playerSwipeStartRef.current = null;
+                if (!start || event.changedTouches.length !== 1) return;
+                const touch = event.changedTouches[0];
+                const dx = touch.clientX - start.x;
+                const dy = touch.clientY - start.y;
+                if (dy < -32 && Math.abs(dy) > Math.abs(dx) * 1.15) {
+                  playerSwipeAtRef.current = Date.now();
+                  setFullPlayerOpen(true);
+                }
+              }}
+              onTouchCancel={() => { playerSwipeStartRef.current = null; }}
+              onClickCapture={(event) => {
+                if (Date.now() - playerSwipeAtRef.current < 700) {
+                  event.preventDefault();
+                  event.stopPropagation();
+                }
+              }}
               onClick={() => setFullPlayerOpen(true)}
               onKeyDown={(e) => { if (e.key === 'Enter') setFullPlayerOpen(true); }}
               className="pointer-events-auto relative overflow-hidden mx-2 mb-1.5 flex items-center gap-3 rounded-2xl bg-zinc-900/95 backdrop-blur-xl border border-white/10 px-2.5 py-2 shadow-2xl cursor-pointer active:bg-zinc-800/90"
@@ -5235,11 +5795,12 @@ export default function App() {
             </div>
           )}
 
-          {/* Mobile Translucent Bottom Nav Bar (fixed geometry, no jitter) */}
+          {/* Mobile Translucent Bottom Nav Bar (fixed geometry, instant tap, no swipe-capture interference) */}
           <nav
+            onTouchStart={(e) => e.stopPropagation()}
             className={`${
               forcePhone ? '' : 'lg:hidden'
-            } pointer-events-auto w-full min-h-[64px] pt-1 pb-safe grid grid-cols-4 items-center px-2 bg-[#09090d]/88 backdrop-blur-md border-t border-white/[0.06] shadow-[0_-4px_18px_rgba(0,0,0,0.28)] select-none`}
+            } pointer-events-auto w-full min-h-[64px] pt-1 pb-safe grid grid-cols-4 items-center px-2 bg-[#09090d]/88 backdrop-blur-md border-t border-white/[0.06] shadow-[0_-4px_18px_rgba(0,0,0,0.28)] select-none touch-manipulation`}
             style={{ contain: 'layout style paint' }}
             aria-label="Mobile navigation"
           >
@@ -5252,7 +5813,7 @@ export default function App() {
                   type="button"
                   onClick={() => switchMainTab(item.id)}
                   aria-label={item.label}
-                  className={`h-[52px] w-full px-1 flex flex-col items-center justify-center gap-1 transition-colors ${
+                  className={`h-[52px] w-full px-1 flex flex-col items-center justify-center gap-1 transition-colors touch-manipulation ${
                     active ? 'text-white' : 'text-zinc-300/75 hover:text-white'
                   }`}
                   style={active ? { color: accentColor } : undefined}
@@ -5606,28 +6167,299 @@ export default function App() {
         </div>
       )}
 
-      {coverZoom?.src &&
+      {coverZoom &&
         typeof document !== 'undefined' &&
-        createPortal(
-          <div
-            role="dialog"
-            aria-label={coverZoom.title}
-            className="fixed inset-0 z-[95] bg-black/90 backdrop-blur-sm flex flex-col items-center justify-center p-6 gap-4"
-            onClick={() => setCoverZoom(null)}
-          >
-            <img
-              src={coverZoom.src}
-              alt={coverZoom.title}
-              referrerPolicy="no-referrer"
-              className="max-w-full max-h-[70vh] w-auto h-auto rounded-2xl object-contain shadow-2xl"
-            />
-            <div className="text-center max-w-full">
-              <p className="text-base font-bold text-white truncate">{coverZoom.title}</p>
-              {coverZoom.artist && <p className="text-sm text-zinc-400 truncate">{coverZoom.artist}</p>}
-            </div>
-          </div>,
-          document.body
-        )}
+        (() => {
+          const es = resolveLanguage(lang) === 'es';
+          const matchedTrack = coverZoom.track?.id
+            ? allTracks.find((t) => t.id === coverZoom.track?.id) || null
+            : null;
+          const resolvedTrack: Track | null =
+            matchedTrack ||
+            (coverZoom.track?.src
+              ? {
+                  id: coverZoom.track.id || `cover_${coverZoom.title}`,
+                  title: coverZoom.track.title || coverZoom.title,
+                  artist: coverZoom.track.artist || coverZoom.artist || (es ? 'Desconocido' : 'Unknown'),
+                  platform: coverZoom.track.platform || 'youtube',
+                  duration: typeof coverZoom.track.duration === 'number' ? coverZoom.track.duration : 0,
+                  src: coverZoom.track.src,
+                  ...coverZoom.track,
+                }
+              : null);
+          const meta = resolvedTrack || coverZoom.track || null;
+          const isLiked = resolvedTrack ? likedTrackIds.has(resolvedTrack.id) : false;
+          const isOffline = resolvedTrack ? offlineDownloads.some((d) => d.id === resolvedTrack.id) : false;
+          const durationLabel =
+            typeof meta?.duration === 'number'
+              ? meta.duration > 0
+                ? formatTime(meta.duration)
+                : meta.platform === 'radio'
+                ? 'LIVE'
+                : '—'
+              : '—';
+          const platformLabel = meta?.platform
+            ? meta.platform === 'youtube'
+              ? 'YT MUSIC'
+              : meta.platform === 'local'
+              ? es
+                ? 'Archivo local'
+                : 'Local file'
+              : meta.platform.toUpperCase()
+            : 'Melodic';
+          const formatLabel = meta?.codec || meta?.mime || (meta?.platform === 'local' ? 'Audio' : 'Stream');
+          const sizeLabel =
+            typeof meta?.fileSize === 'number' && meta.fileSize > 0
+              ? `${(meta.fileSize / (1024 * 1024)).toFixed(1)} MB`
+              : '';
+          const characteristics: Array<{ label: string; value: string }> = [
+            { label: es ? 'Álbum' : 'Album', value: meta?.album || (es ? 'Sencillo' : 'Single') },
+            { label: es ? 'Duración' : 'Duration', value: durationLabel },
+            { label: es ? 'Fuente' : 'Source', value: platformLabel },
+            { label: es ? 'Formato' : 'Format', value: formatLabel },
+            ...(meta?.genre ? [{ label: es ? 'Género' : 'Genre', value: meta.genre }] : []),
+            ...(meta?.year ? [{ label: es ? 'Año' : 'Year', value: meta.year }] : []),
+            ...(sizeLabel ? [{ label: es ? 'Tamaño' : 'Size', value: sizeLabel }] : []),
+            ...(meta?.folder ? [{ label: es ? 'Carpeta' : 'Folder', value: meta.folder }] : []),
+            ...(meta?.bpm ? [{ label: 'BPM', value: meta.bpm }] : []),
+          ];
+
+          return createPortal(
+            <div
+              role="dialog"
+              aria-label={coverZoom.title}
+              className="fixed inset-0 z-[95] bg-black/85 backdrop-blur-md flex items-end sm:items-center justify-center p-3 sm:p-6"
+              onClick={() => setCoverZoom(null)}
+            >
+              <div
+                onClick={(e) => e.stopPropagation()}
+                className="w-full max-w-md max-h-[88vh] overflow-y-auto rounded-3xl bg-[#121216] border border-white/15 p-5 shadow-2xl space-y-4"
+              >
+                <div className="flex items-center justify-between gap-3">
+                  <div className="min-w-0">
+                    <p className="text-[11px] uppercase tracking-wider text-zinc-400 font-semibold">
+                      {es ? 'Carátula y detalles' : 'Cover & details'}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setCoverZoom(null)}
+                    className="w-9 h-9 rounded-full bg-white/10 hover:bg-white/20 text-zinc-200 flex items-center justify-center shrink-0 transition-colors"
+                    aria-label={es ? 'Cerrar' : 'Close'}
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+
+                <div className="flex flex-col items-center text-center gap-3">
+                  {coverZoom.src ? (
+                    <img
+                      src={coverZoom.src}
+                      alt={coverZoom.title}
+                      referrerPolicy="no-referrer"
+                      className="w-56 h-56 sm:w-64 sm:h-64 rounded-2xl object-cover shadow-2xl border border-white/10 bg-zinc-900"
+                    />
+                  ) : (
+                    <div className="w-52 h-52 rounded-2xl bg-gradient-to-br from-zinc-800 via-zinc-900 to-black border border-white/10 flex items-center justify-center shadow-2xl">
+                      <Disc3 className="w-20 h-20 text-zinc-500" />
+                    </div>
+                  )}
+
+                  <div className="w-full min-w-0 space-y-1">
+                    <p className="text-lg font-bold text-white truncate">{coverZoom.title}</p>
+                    {coverZoom.artist && (
+                      <p className="text-sm text-zinc-300 truncate">{coverZoom.artist}</p>
+                    )}
+                    <p className="text-[11px] text-zinc-500 truncate">
+                      {[platformLabel, meta?.album, meta?.year].filter(Boolean).join(' · ')}
+                    </p>
+                  </div>
+                </div>
+
+                <div className="space-y-2">
+                  <p className="text-xs font-semibold uppercase tracking-wider text-zinc-400">
+                    {es ? 'Características' : 'Characteristics'}
+                  </p>
+                  <div className="grid grid-cols-2 gap-2">
+                    {characteristics.map((item) => (
+                      <div
+                        key={item.label}
+                        className="rounded-2xl bg-white/[0.04] border border-white/[0.07] px-3 py-2 min-w-0"
+                      >
+                        <p className="text-[10px] uppercase tracking-wider text-zinc-500">{item.label}</p>
+                        <p className="text-xs font-semibold text-white truncate mt-0.5">{item.value}</p>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+
+                {resolvedTrack && (
+                  <div className="space-y-2">
+                    <p className="text-xs font-semibold uppercase tracking-wider text-zinc-400">
+                      {es ? 'Opciones' : 'Options'}
+                    </p>
+                    <div className="grid grid-cols-2 gap-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          startPlaybackQueue([resolvedTrack], 0);
+                          setCoverZoom(null);
+                        }}
+                        className="min-h-[42px] px-3 rounded-2xl text-black font-semibold text-xs flex items-center justify-center gap-2 transition-transform active:scale-[0.98]"
+                        style={{ backgroundColor: accentColor }}
+                      >
+                        <Play className="w-4 h-4 fill-current" />
+                        <span>{es ? 'Reproducir' : 'Play'}</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setQueue((prev) => {
+                            const next = [...prev];
+                            next.splice(Math.max(0, currentIndex + 1), 0, resolvedTrack);
+                            return next;
+                          });
+                          if (isShuffle) {
+                            setShuffledQueue((prev) => {
+                              const next = [...prev];
+                              next.splice(Math.max(0, currentIndex + 1), 0, resolvedTrack);
+                              return next;
+                            });
+                          }
+                          showToast(translate(lang, 'playNextToast'));
+                          setCoverZoom(null);
+                        }}
+                        className="min-h-[42px] px-3 rounded-2xl bg-white/[0.08] hover:bg-white/[0.14] text-white text-xs font-semibold flex items-center justify-center gap-2 transition-colors"
+                      >
+                        <ListEnd className="w-4 h-4" />
+                        <span className="truncate">{translate(lang, 'playNext')}</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setQueue((prev) => [...prev, resolvedTrack]);
+                          if (isShuffle) setShuffledQueue((prev) => [...prev, resolvedTrack]);
+                          showToast(translate(lang, 'addedQueue'));
+                          setCoverZoom(null);
+                        }}
+                        className="min-h-[42px] px-3 rounded-2xl bg-white/[0.07] hover:bg-white/[0.12] text-zinc-100 text-xs font-medium flex items-center justify-center gap-2 transition-colors"
+                      >
+                        <ListPlus className="w-4 h-4" />
+                        <span className="truncate">{es ? 'Añadir a la cola' : 'Add to queue'}</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => toggleLike(resolvedTrack)}
+                        className="min-h-[42px] px-3 rounded-2xl bg-white/[0.07] hover:bg-white/[0.12] text-zinc-100 text-xs font-medium flex items-center justify-center gap-2 transition-colors"
+                      >
+                        <Heart
+                          className="w-4 h-4"
+                          style={isLiked ? { color: accentColor, fill: accentColor } : undefined}
+                        />
+                        <span className="truncate">
+                          {isLiked ? (es ? 'En favoritos' : 'Favorited') : translate(lang, 'favorites')}
+                        </span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          void startTrackRadio(resolvedTrack);
+                          setCoverZoom(null);
+                        }}
+                        className="min-h-[42px] px-3 rounded-2xl bg-white/[0.07] hover:bg-white/[0.12] text-zinc-100 text-xs font-medium flex items-center justify-center gap-2 transition-colors"
+                      >
+                        <Radio className="w-4 h-4" />
+                        <span className="truncate">{translate(lang, 'startRadio')}</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setPendingTrackForPlaylist(resolvedTrack);
+                          setCoverZoom(null);
+                          setActiveSheet('playlistModal');
+                        }}
+                        className="min-h-[42px] px-3 rounded-2xl bg-white/[0.07] hover:bg-white/[0.12] text-zinc-100 text-xs font-medium flex items-center justify-center gap-2 transition-colors"
+                      >
+                        <Plus className="w-4 h-4" />
+                        <span className="truncate">{es ? 'Añadir a playlist' : 'Add to playlist'}</span>
+                      </button>
+
+                      {resolvedTrack.artist && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setCoverZoom(null);
+                            openArtistProfile(resolvedTrack.artist);
+                          }}
+                          className="min-h-[42px] px-3 rounded-2xl bg-white/[0.07] hover:bg-white/[0.12] text-zinc-100 text-xs font-medium flex items-center justify-center gap-2 transition-colors"
+                        >
+                          <User className="w-4 h-4" />
+                          <span className="truncate">{es ? 'Ir al artista' : 'Go to artist'}</span>
+                        </button>
+                      )}
+
+                      {resolvedTrack.album && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setCoverZoom(null);
+                            openAlbumProfile(resolvedTrack.album!, resolvedTrack);
+                          }}
+                          className="min-h-[42px] px-3 rounded-2xl bg-white/[0.07] hover:bg-white/[0.12] text-zinc-100 text-xs font-medium flex items-center justify-center gap-2 transition-colors"
+                        >
+                          <Disc3 className="w-4 h-4" />
+                          <span className="truncate">{es ? 'Ver álbum' : 'View album'}</span>
+                        </button>
+                      )}
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          void handleSaveOfflineTrack(resolvedTrack);
+                        }}
+                        className="min-h-[42px] px-3 rounded-2xl bg-white/[0.07] hover:bg-white/[0.12] text-zinc-100 text-xs font-medium flex items-center justify-center gap-2 transition-colors"
+                      >
+                        <Download className="w-4 h-4" />
+                        <span className="truncate">
+                          {isOffline ? (es ? 'Sin conexión' : 'Saved') : translate(lang, 'download')}
+                        </span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          void shareTrackSafely(resolvedTrack);
+                        }}
+                        className="min-h-[42px] px-3 rounded-2xl bg-white/[0.07] hover:bg-white/[0.12] text-zinc-100 text-xs font-medium flex items-center justify-center gap-2 transition-colors"
+                      >
+                        <Share2 className="w-4 h-4" />
+                        <span className="truncate">{translate(lang, 'share')}</span>
+                      </button>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setContextTrack(resolvedTrack);
+                        setCoverZoom(null);
+                        setActiveSheet('trackContext');
+                      }}
+                      className="w-full min-h-[40px] px-4 rounded-2xl bg-white/[0.05] hover:bg-white/[0.1] border border-white/10 text-zinc-200 text-xs font-semibold transition-colors"
+                    >
+                      {es ? 'Más opciones y editar etiquetas' : 'More options & edit tags'}
+                    </button>
+                  </div>
+                )}
+              </div>
+            </div>,
+            document.body
+          );
+        })()}
 
       {/* Toast Notification */}
       {toastMsg &&

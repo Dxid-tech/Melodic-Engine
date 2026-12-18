@@ -91,9 +91,37 @@ export interface RegisteredFolder {
   needsPermission?: boolean;
 }
 
+export type StreamingPluginId =
+  | 'navidrome'
+  | 'subsonic'
+  | 'opensubsonic'
+  | 'monochrome'
+  | 'airsonic'
+  | 'jellyfin'
+  | 'plex'
+  | 'ampache'
+  | 'funkwhale'
+  | 'radio_browser'
+  | 'internet_archive'
+  | 'custom_m3u';
+
+export interface StreamingPluginEntry {
+  id: string;
+  pluginId: StreamingPluginId;
+  name: string;
+  serverUrl: string;
+  username?: string;
+  tokenOrPassword?: string;
+  enabled: boolean;
+  trackCount?: number;
+  lastSyncAt?: number;
+  addedAt: number;
+}
+
 export interface StreamingSettings {
   cloudStorages: CloudStorageEntry[];
   networkStorages: NetworkStorageEntry[];
+  plugins?: StreamingPluginEntry[];
   dlnaMediaServer: boolean;
   dlnaUpnpRenderer: boolean;
   networkIndexingFolders: string[];

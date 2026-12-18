@@ -63,12 +63,18 @@ export const CoverArt: React.FC<CoverArtProps> = ({
 
   const announce = (e?: React.MouseEvent) => {
     const title = track?.title || alt;
-    if (!title) return;
-    const canZoom = zoom && Boolean(imgSrc) && !failed;
-    if (canZoom) e?.stopPropagation();
+    if (!title && !track) return;
+    const hasImg = Boolean(imgSrc) && !failed;
+    const canInspect = zoom && (hasImg || Boolean(track));
+    if (canInspect) e?.stopPropagation();
     window.dispatchEvent(
       new CustomEvent('melodic-cover-tap', {
-        detail: { title, artist: track?.artist || '', src: canZoom ? imgSrc : undefined },
+        detail: {
+          title: title || 'Melodic',
+          artist: track?.artist || '',
+          src: hasImg && zoom ? imgSrc : undefined,
+          track: zoom ? track || undefined : undefined,
+        },
       })
     );
   };
@@ -76,7 +82,9 @@ export const CoverArt: React.FC<CoverArtProps> = ({
   if (failed || !imgSrc) {
     return (
       <div
-        className={`${className} ${rounded} bg-gradient-to-br from-zinc-800 via-zinc-900 to-black border border-white/10 flex items-center justify-center shrink-0 overflow-hidden`}
+        className={`${className} ${rounded} bg-gradient-to-br from-zinc-800 via-zinc-900 to-black border border-white/10 flex items-center justify-center shrink-0 overflow-hidden ${
+          zoom ? 'cursor-pointer' : ''
+        }`}
         aria-label={alt}
         onClick={(e) => announce(e)}
       >
@@ -100,7 +108,7 @@ export const CoverArt: React.FC<CoverArtProps> = ({
       }}
       onError={tryNextCandidate}
       onClick={(e) => announce(e)}
-      className={`${className} ${rounded} object-cover bg-zinc-900 shrink-0`}
+      className={`${className} ${rounded} object-cover bg-zinc-900 shrink-0 ${zoom ? 'cursor-pointer' : ''}`}
     />
   );
 };

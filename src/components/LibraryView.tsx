@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
   ArrowDown,
@@ -6,17 +6,23 @@ import {
   ArrowUpDown,
   ChevronRight,
   Download,
+  ExternalLink,
   FileAudio,
+  FileText,
   Folder,
   FolderSync,
   HardDrive,
   Heart,
+  LayoutGrid,
+  ListPlus,
   MoreVertical,
   Music2,
+  Play,
   Plus,
   RefreshCw,
   Search,
   Shuffle,
+  SlidersHorizontal,
   UserPlus,
   Users,
   X,
@@ -24,6 +30,7 @@ import {
 import { CoverArt } from './CoverArt';
 import { FolderTree } from './FolderTree';
 import type { CollectionDetailTarget } from './CollectionDetailView';
+import { PlaylistSongAdderModal } from './PlaylistSongAdderModal';
 import { formatTime } from '../lib/importers';
 import { isAndroidApkRuntime } from '../lib/androidBridge';
 import { createCalmTapHandler } from '../lib/touchGuard';
@@ -74,6 +81,10 @@ interface LibraryViewProps {
   onRemoveImportedArtist: (artistId: string) => void;
   onOpenContext: (track: Track) => void;
   onToast: (msg: string) => void;
+  onAddTracksToQueue?: (tracks: Track[]) => void;
+  onAddTrackToPlaylist?: (playlistId: string, track: Track) => void;
+  onRemoveTrackFromPlaylist?: (playlistId: string, trackId: string) => void;
+  onCreatePlaylistWithReturn?: (name: string) => Playlist | void;
 }
 
 interface ArtistEntry {
@@ -136,16 +147,82 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
   onRemoveImportedArtist,
   onOpenContext,
   onToast,
+  onAddTracksToQueue,
+  onAddTrackToPlaylist,
+  onRemoveTrackFromPlaylist,
+  onCreatePlaylistWithReturn,
 }) => {
   const es = resolveLanguage(lang) === 'es';
+  const [visibleSongsCount, setVisibleSongsCount] = useState(80);
+  const [cardFlowMode, setCardFlowMode] = useState<'horizontal' | 'grid'>('grid');
+  const [playlistQuery, setPlaylistQuery] = useState('');
+  const [adderModalOpen, setAdderModalOpen] = useState(false);
+  const [adderPlaylistId, setAdderPlaylistId] = useState<string | null>(null);
+  const [collectionMenu, setCollectionMenu] = useState<{
+    title: string;
+    subtitle?: string;
+    tracks: Track[];
+    cover?: string;
+    target: CollectionDetailTarget;
+    importedArtistId?: string;
+  } | null>(null);
+  const songsLoadSentinelRef = useRef<HTMLDivElement | null>(null);
+  const songsSwipeStartRef = useRef<{ x: number; y: number; time: number } | null>(null);
+
+  const handleExportLibraryCollectionTxt = async (title: string, tracks: Track[]) => {
+    if (!tracks.length) {
+      onToast(es ? 'No hay canciones para exportar' : 'No songs to export');
+      return;
+    }
+    const header = `${title}\n${'='.repeat(Math.min(48, title.length || 12))}`;
+    const lines = tracks.map((t, idx) => {
+      const dur = t.duration > 0 ? formatTime(t.duration) : 'LIVE';
+      const albumPart = t.album ? ` · ${t.album}` : '';
+      return `${String(idx + 1).padStart(2, '0')}. ${t.artist || (es ? 'Artista' : 'Artist')} - ${t.title}${albumPart} (${dur})`;
+    });
+    const text = `${header}\n\n${lines.join('\n')}\n`;
+    const safeName =
+      (title || 'melodic').replace(/[^\p{L}\p{N}_-]+/gu, '_').replace(/^_+|_+$/g, '') || 'melodic';
+    let downloaded = false;
+    try {
+      const blob = new Blob([text], { type: 'text/plain;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `${safeName}_canciones.txt`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      window.setTimeout(() => URL.revokeObjectURL(url), 1500);
+      downloaded = true;
+    } catch {
+      downloaded = false;
+    }
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(text);
+      }
+    } catch {
+      // Ignore clipboard fallback
+    }
+    onToast(
+      downloaded
+        ? es
+          ? `Exportadas ${tracks.length} canciones (.txt)`
+          : `Exported ${tracks.length} songs (.txt)`
+        : es
+        ? 'Lista copiada al portapapeles'
+        : 'Song list copied to clipboard'
+    );
+  };
   const subtabs: Array<{ id: LibrarySubtab; label: string }> = [
+    { id: 'artists', label: translate(lang, 'artists') },
     { id: 'songs', label: translate(lang, 'allSongs') },
+    { id: 'playlists', label: translate(lang, 'playlists') },
     { id: 'folders', label: translate(lang, 'folders') },
     { id: 'albums', label: translate(lang, 'albums') },
-    { id: 'artists', label: translate(lang, 'artists') },
     { id: 'genres', label: translate(lang, 'genres') },
     { id: 'favorites', label: translate(lang, 'favorites') },
-    { id: 'playlists', label: translate(lang, 'playlists') },
     { id: 'explorer', label: translate(lang, 'explorer') },
     { id: 'all', label: translate(lang, 'all') },
   ];
@@ -208,6 +285,15 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
   );
 
   const sortedPlaylists = sortItems(playlists, (p) => String(p.name || ''), (p) => (p.tracks || []).length);
+  const visibleLibraryPlaylists = playlistQuery.trim()
+    ? sortedPlaylists.filter((p) => {
+        const q = playlistQuery.trim().toLowerCase();
+        return (
+          String(p.name || '').toLowerCase().includes(q) ||
+          String(p.desc || '').toLowerCase().includes(q)
+        );
+      })
+    : sortedPlaylists;
 
   const sortedSongs = sortItems(allTracks, (t) => String(t.title || ''), (t) => t.duration || 0);
   const favoriteTracks = sortedSongs.filter((t) => likedTrackIds.has(t.id));
@@ -223,80 +309,142 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
       ? 'Cantidad'
       : 'Count';
 
-  const TrackListRows = ({ tracks }: { tracks: Track[] }) => (
-    <div className="space-y-1">
-      <div className="flex items-center justify-between px-1 pb-2 text-xs text-zinc-400">
-        <span className="font-mono-tabular">
-          {tracks.length} {translate(lang, 'tracks').toLowerCase()}
-        </span>
-        <button
-          type="button"
-          onClick={onCycleSort}
-          className="inline-flex items-center gap-1.5 text-zinc-200 font-medium hover:text-white"
-        >
-          <ArrowUpDown className="w-3.5 h-3.5" />
-          <span>{sortLabel}</span>
-        </button>
-      </div>
+  useEffect(() => {
+    setVisibleSongsCount(80);
+  }, [subtab, sortMode, sortAsc]);
 
-      <div className="divide-y divide-white/[0.04]">
-        {tracks.map((track, idx) => {
-          const active = track.id === currentTrackId;
-          const badge = getTrackCodecBadge(track);
-          return (
-            <div
-              key={`${track.id}_${idx}`}
-              role="button"
-              tabIndex={0}
-              {...createCalmTapHandler(() => onPlayQueue(tracks, idx))}
-              className={`flex items-center gap-3 py-2.5 px-2 -mx-2 rounded-2xl cursor-pointer transition-colors hover:bg-white/[0.04] select-none touch-pan-y ${
-                active ? 'bg-white/[0.06]' : ''
-              }`}
-            >
-              <CoverArt track={track} alt={track.title} className="w-12 h-12 shrink-0" rounded="rounded-xl" />
+  useEffect(() => {
+    const el = songsLoadSentinelRef.current;
+    if (!el || typeof IntersectionObserver === 'undefined') return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) {
+          setVisibleSongsCount((c) => c + 80);
+        }
+      },
+      { rootMargin: '220px' }
+    );
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [subtab]);
 
-              <div className="min-w-0 flex-1">
-                <div className="flex items-center gap-2 min-w-0">
-                  <p
-                    className="text-sm font-semibold text-white truncate"
-                    style={active ? { color: accentColor } : undefined}
-                  >
-                    {track.title}
-                  </p>
-                  <span className="px-1.5 py-0.5 rounded bg-sky-500/15 text-sky-400 text-[10px] font-mono-tabular font-bold tracking-wide shrink-0">
-                    {badge}
-                  </span>
-                </div>
-                <p className="text-xs text-zinc-400 truncate mt-0.5">
-                  {track.artist}
-                  {track.album ? ` · ${track.album}` : ''}
-                </p>
-              </div>
+  const TrackListRows = ({ tracks }: { tracks: Track[] }) => {
+    const visibleTracks = tracks.slice(0, visibleSongsCount);
+    const remaining = Math.max(0, tracks.length - visibleSongsCount);
+    return (
+      <div className="space-y-2">
+        <div className="flex items-center justify-between px-1 pb-1 text-xs text-zinc-400">
+          <span className="font-mono-tabular">
+            {tracks.length} {translate(lang, 'tracks').toLowerCase()}
+          </span>
+          <button
+            type="button"
+            onClick={onCycleSort}
+            className="inline-flex items-center gap-1.5 text-zinc-200 font-medium hover:text-white"
+          >
+            <ArrowUpDown className="w-3.5 h-3.5" />
+            <span>{sortLabel}</span>
+          </button>
+        </div>
 
-              <span className="text-xs font-mono-tabular text-zinc-400 shrink-0">
-                {track.duration > 0 ? formatTime(track.duration) : 'LIVE'}
-              </span>
-
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  onOpenContext(track);
-                }}
-                className="min-w-[38px] min-h-[38px] flex items-center justify-center rounded-full text-zinc-400 hover:text-white hover:bg-white/10 shrink-0"
-                aria-label="Track options"
+        <div className="divide-y divide-white/[0.04]">
+          {visibleTracks.map((track, idx) => {
+            const active = track.id === currentTrackId;
+            const badge = getTrackCodecBadge(track);
+            return (
+              <div
+                key={`${track.id}_${idx}`}
+                role="button"
+                tabIndex={0}
+                {...createCalmTapHandler(() => onPlayQueue(tracks, idx))}
+                className={`flex items-center gap-3 py-2.5 px-2 -mx-2 rounded-2xl cursor-pointer transition-colors hover:bg-white/[0.04] select-none touch-pan-y ${
+                  active ? 'bg-white/[0.06]' : ''
+                }`}
               >
-                <MoreVertical className="w-4 h-4" />
-              </button>
-            </div>
-          );
-        })}
+                <CoverArt track={track} alt={track.title} className="w-12 h-12 shrink-0" rounded="rounded-xl" zoom />
+
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <p
+                      className="text-sm font-semibold text-white truncate"
+                      style={active ? { color: accentColor } : undefined}
+                    >
+                      {track.title}
+                    </p>
+                    <span className="px-1.5 py-0.5 rounded bg-sky-500/15 text-sky-400 text-[10px] font-mono-tabular font-bold tracking-wide shrink-0">
+                      {badge}
+                    </span>
+                  </div>
+                  <p className="text-xs text-zinc-400 truncate mt-0.5">
+                    {track.artist}
+                    {track.album ? ` · ${track.album}` : ''}
+                  </p>
+                </div>
+
+                <span className="text-xs font-mono-tabular text-zinc-400 shrink-0">
+                  {track.duration > 0 ? formatTime(track.duration) : 'LIVE'}
+                </span>
+
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onOpenContext(track);
+                  }}
+                  className="min-w-[38px] min-h-[38px] flex items-center justify-center rounded-full text-zinc-400 hover:text-white hover:bg-white/10 shrink-0"
+                  aria-label="Track options"
+                >
+                  <MoreVertical className="w-4 h-4" />
+                </button>
+              </div>
+            );
+          })}
+        </div>
+
+        <div
+          ref={songsLoadSentinelRef}
+          onTouchStart={(e) => {
+            if (e.touches.length !== 1) return;
+            songsSwipeStartRef.current = {
+              x: e.touches[0].clientX,
+              y: e.touches[0].clientY,
+              time: Date.now(),
+            };
+          }}
+          onTouchEnd={(e) => {
+            const st = songsSwipeStartRef.current;
+            songsSwipeStartRef.current = null;
+            if (!st || e.changedTouches.length !== 1) return;
+            const t = e.changedTouches[0];
+            const dy = t.clientY - st.y;
+            const dx = t.clientX - st.x;
+            if (dy < -36 && Math.abs(dy) > Math.abs(dx) && Date.now() - st.time < 900) {
+              setVisibleSongsCount((c) => c + 80);
+            }
+          }}
+          className="touch-pan-y"
+        >
+          {remaining > 0 && (
+            <button
+              type="button"
+              onClick={() => setVisibleSongsCount((c) => c + 80)}
+              className="w-full min-h-[44px] px-4 rounded-2xl bg-zinc-900/90 hover:bg-zinc-800 border border-white/10 text-xs font-semibold text-zinc-200 inline-flex items-center justify-center gap-2"
+            >
+              <ArrowUp className="w-3.5 h-3.5" style={{ color: accentColor }} />
+              <span>
+                {es
+                  ? `Desliza arriba con un dedo o pulsa para cargar más (${remaining} restantes)`
+                  : `Swipe up with one finger or tap to load more (${remaining} remaining)`}
+              </span>
+            </button>
+          )}
+        </div>
       </div>
-    </div>
-  );
+    );
+  };
 
   return (
-    <div className="space-y-4 sm:space-y-5 pb-6 min-w-0 max-w-full overflow-x-hidden">
+    <div className="space-y-4 sm:space-y-5 pb-6 min-w-0 max-w-full overflow-x-clip">
       {/* Compact Adaptive Header & Controls */}
       <div className="space-y-2.5 min-w-0">
         <div className="flex items-center justify-between gap-2 min-w-0">
@@ -350,6 +498,31 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
           <div className="flex items-center gap-1.5 shrink-0">
             <button
               type="button"
+              onClick={() =>
+                setCardFlowMode((m) => (m === 'horizontal' ? 'grid' : 'horizontal'))
+              }
+              className="min-h-[34px] px-2.5 rounded-xl bg-zinc-900/90 border border-white/10 hover:border-white/20 text-xs font-medium text-zinc-200 inline-flex items-center gap-1.5 whitespace-nowrap"
+              aria-label={es ? 'Cambiar vista de tarjetas' : 'Toggle card layout'}
+              title={es ? 'Desplazamiento lateral / Cuadrícula' : 'Horizontal swipe / Grid'}
+            >
+              {cardFlowMode === 'horizontal' ? (
+                <SlidersHorizontal className="w-3.5 h-3.5 shrink-0" style={{ color: accentColor }} />
+              ) : (
+                <LayoutGrid className="w-3.5 h-3.5 shrink-0" />
+              )}
+              <span className="hidden sm:inline">
+                {cardFlowMode === 'horizontal'
+                  ? es
+                    ? 'Lateral'
+                    : 'Swipe'
+                  : es
+                  ? 'Cuadrícula'
+                  : 'Grid'}
+              </span>
+            </button>
+
+            <button
+              type="button"
               onClick={onGoSearch}
               className="min-w-[34px] min-h-[34px] rounded-xl bg-zinc-900/90 border border-white/10 hover:border-white/20 flex items-center justify-center text-zinc-200"
               aria-label={translate(lang, 'search')}
@@ -374,7 +547,10 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
       </div>
 
       {/* Segmented Subtabs (edge-to-edge swipeable without scrollbar) */}
-      <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5 -mx-4 px-4 sm:mx-0 sm:px-0">
+      <div
+        className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5 -mx-4 px-4 sm:mx-0 sm:px-0"
+        style={{ touchAction: 'pan-x pan-y', WebkitOverflowScrolling: 'touch' }}
+      >
         {subtabs.map((st) => {
           const active = subtab === st.id;
           return (
@@ -775,198 +951,558 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
         </div>
       )}
 
-      {/* Grid for Playlists / Folders / Albums / Genres / Artists / All */}
+      {/* Playlist Search & Quick Song Adder (visible in Playlists tab) */}
+      {subtab === 'playlists' && (
+        <div className="flex flex-wrap items-center gap-2 px-3.5 py-2.5 rounded-2xl bg-[#121215] border border-white/[0.08]">
+          <div className="relative flex-1 min-w-[180px]">
+            <Search className="w-4 h-4 text-zinc-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <input
+              type="search"
+              value={playlistQuery}
+              onChange={(e) => setPlaylistQuery(e.target.value)}
+              placeholder={es ? 'Buscar playlist…' : 'Search playlist…'}
+              className="w-full h-10 pl-9 pr-8 rounded-xl bg-zinc-900 border border-white/10 focus:border-white/30 focus:outline-none text-xs sm:text-sm text-white placeholder:text-zinc-500"
+            />
+            {playlistQuery && (
+              <button
+                type="button"
+                onClick={() => setPlaylistQuery('')}
+                className="absolute right-2 top-1/2 -translate-y-1/2 w-6 h-6 rounded-full text-zinc-400 hover:text-white flex items-center justify-center"
+                aria-label="Clear playlist search"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            )}
+          </div>
+          {onAddTrackToPlaylist && (
+            <button
+              type="button"
+              onClick={() => {
+                setAdderPlaylistId(null);
+                setAdderModalOpen(true);
+              }}
+              className="min-h-[40px] px-3.5 rounded-full text-xs font-semibold text-black inline-flex items-center gap-1.5 shrink-0 transition-transform active:scale-95"
+              style={{ backgroundColor: accentColor }}
+            >
+              <Plus className="w-3.5 h-3.5" />
+              <span>{es ? 'Añadir a playlist' : 'Add to playlist'}</span>
+            </button>
+          )}
+        </div>
+      )}
+
+      {/* Acceso rápido Cards for Playlists / Folders / Albums / Genres / Artists / All */}
       {subtab !== 'songs' && subtab !== 'favorites' && subtab !== 'explorer' && (
-        <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-5 gap-3 sm:gap-4 min-w-0">
+        <div
+          className={
+            cardFlowMode === 'horizontal'
+              ? 'grid grid-flow-col grid-rows-2 auto-cols-[9.5rem] sm:auto-cols-[11rem] gap-3 overflow-x-auto no-scrollbar pb-1 snap-x -mx-4 px-4 sm:mx-0 sm:px-0'
+              : 'grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-5 gap-3 sm:gap-4 min-w-0'
+          }
+          style={
+            cardFlowMode === 'horizontal'
+              ? { touchAction: 'pan-x pan-y', WebkitOverflowScrolling: 'touch' }
+              : undefined
+          }
+        >
           {(subtab === 'playlists' || subtab === 'all') && (
             <>
               {/* Favorites Card */}
-              <button
-                type="button"
+              <div
+                role="button"
+                tabIndex={0}
                 {...createCalmTapHandler(() => onOpenCollection({ kind: 'favorites' }))}
-                className="group text-left rounded-2xl bg-zinc-900/60 hover:bg-zinc-900 border border-white/5 hover:border-white/15 p-3 transition-colors select-none touch-pan-y"
+                className="group relative aspect-square snap-start rounded-2xl overflow-hidden bg-zinc-900 border border-white/[0.08] hover:border-white/20 transition-all cursor-pointer select-none shadow-lg touch-pan-y"
+                style={cardFlowMode === 'horizontal' ? { touchAction: 'pan-x pan-y' } : undefined}
               >
-                <div className="aspect-square rounded-xl bg-gradient-to-br from-rose-950/70 via-zinc-900 to-zinc-950 border border-white/10 flex items-center justify-center mb-3">
-                  <Heart className="w-10 h-10 text-rose-400" />
+                <div className="w-full h-full bg-gradient-to-br from-rose-950/80 via-zinc-900 to-zinc-950 flex items-center justify-center">
+                  <Heart className="w-12 h-12 text-rose-400" />
                 </div>
-                <p className="text-sm font-semibold text-white truncate">{translate(lang, 'favorites')}</p>
-                <p className="text-xs text-zinc-400 mt-0.5 font-mono-tabular">
-                  {likedTrackIds.size} {translate(lang, 'tracks')}
-                </p>
-              </button>
+                <div className="absolute inset-0 bg-gradient-to-t from-black/92 via-black/35 to-transparent pointer-events-none" />
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setCollectionMenu({
+                      title: translate(lang, 'favorites'),
+                      subtitle: `${likedTrackIds.size} ${translate(lang, 'tracks')}`,
+                      tracks: allTracks.filter((t) => likedTrackIds.has(t.id)),
+                      target: { kind: 'favorites' },
+                    });
+                  }}
+                  className="absolute top-1.5 right-1.5 w-8 h-8 rounded-full bg-black/65 backdrop-blur-sm border border-white/10 text-white hover:bg-black/90 flex items-center justify-center opacity-95 sm:opacity-0 sm:group-hover:opacity-100 focus:opacity-100 transition-opacity z-10"
+                  aria-label={es ? 'Opciones de favoritos' : 'Favorites options'}
+                >
+                  <MoreVertical className="w-3.5 h-3.5" />
+                </button>
+                <div className="absolute inset-x-0 bottom-0 p-2 sm:p-2.5 pointer-events-none">
+                  <p className="text-xs sm:text-[13px] font-bold text-white truncate leading-tight">
+                    {translate(lang, 'favorites')}
+                  </p>
+                  <p className="text-[11px] text-zinc-300 mt-0.5 font-mono-tabular truncate">
+                    {likedTrackIds.size} {translate(lang, 'tracks')}
+                  </p>
+                </div>
+              </div>
 
               {/* Downloads Card */}
-              <button
-                type="button"
+              <div
+                role="button"
+                tabIndex={0}
                 {...createCalmTapHandler(() => onOpenCollection({ kind: 'downloads' }))}
-                className="group text-left rounded-2xl bg-zinc-900/60 hover:bg-zinc-900 border border-white/5 hover:border-white/15 p-3 transition-colors select-none touch-pan-y"
+                className="group relative aspect-square snap-start rounded-2xl overflow-hidden bg-zinc-900 border border-white/[0.08] hover:border-white/20 transition-all cursor-pointer select-none shadow-lg touch-pan-y"
+                style={cardFlowMode === 'horizontal' ? { touchAction: 'pan-x pan-y' } : undefined}
               >
-                <div className="aspect-square rounded-xl bg-gradient-to-br from-amber-950/50 via-zinc-900 to-zinc-950 border border-white/10 flex items-center justify-center mb-3">
-                  <Download className="w-10 h-10 text-amber-400" />
+                <div className="w-full h-full bg-gradient-to-br from-amber-950/60 via-zinc-900 to-zinc-950 flex items-center justify-center">
+                  <Download className="w-12 h-12 text-amber-400" />
                 </div>
-                <p className="text-sm font-semibold text-white truncate">{translate(lang, 'downloads')}</p>
-                <p className="text-xs text-zinc-400 mt-0.5 font-mono-tabular">
-                  {offlineDownloads.length} {translate(lang, 'tracks')}
-                </p>
-              </button>
+                <div className="absolute inset-0 bg-gradient-to-t from-black/92 via-black/35 to-transparent pointer-events-none" />
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setCollectionMenu({
+                      title: translate(lang, 'downloads'),
+                      subtitle: `${offlineDownloads.length} ${translate(lang, 'tracks')}`,
+                      tracks: offlineDownloads,
+                      target: { kind: 'downloads' },
+                    });
+                  }}
+                  className="absolute top-1.5 right-1.5 w-8 h-8 rounded-full bg-black/65 backdrop-blur-sm border border-white/10 text-white hover:bg-black/90 flex items-center justify-center opacity-95 sm:opacity-0 sm:group-hover:opacity-100 focus:opacity-100 transition-opacity z-10"
+                  aria-label={es ? 'Opciones de descargas' : 'Downloads options'}
+                >
+                  <MoreVertical className="w-3.5 h-3.5" />
+                </button>
+                <div className="absolute inset-x-0 bottom-0 p-2 sm:p-2.5 pointer-events-none">
+                  <p className="text-xs sm:text-[13px] font-bold text-white truncate leading-tight">
+                    {translate(lang, 'downloads')}
+                  </p>
+                  <p className="text-[11px] text-zinc-300 mt-0.5 font-mono-tabular truncate">
+                    {offlineDownloads.length} {translate(lang, 'tracks')}
+                  </p>
+                </div>
+              </div>
 
               {/* User Playlists */}
-              {sortedPlaylists.map((pl) => (
-                <button
+              {visibleLibraryPlaylists.map((pl) => (
+                <div
                   key={pl.id}
-                  type="button"
+                  role="button"
+                  tabIndex={0}
                   {...createCalmTapHandler(() => onOpenCollection({ kind: 'playlist', playlistId: pl.id }))}
-                  className="group text-left rounded-2xl bg-zinc-900/60 hover:bg-zinc-900 border border-white/5 hover:border-white/15 p-3 transition-colors select-none touch-pan-y"
+                  className="group relative aspect-square snap-start rounded-2xl overflow-hidden bg-zinc-900 border border-white/[0.08] hover:border-white/20 transition-all cursor-pointer select-none shadow-lg touch-pan-y"
+                  style={cardFlowMode === 'horizontal' ? { touchAction: 'pan-x pan-y' } : undefined}
                 >
-                  <div className="aspect-square rounded-xl overflow-hidden bg-zinc-950 border border-white/10 flex items-center justify-center mb-3">
-                    {pl.tracks[0] ? (
-                      <CoverArt track={pl.tracks[0]} alt={pl.name} className="w-full h-full" rounded="rounded-xl" />
-                    ) : (
+                  {pl.tracks[0] ? (
+                    <CoverArt track={pl.tracks[0]} alt={pl.name} className="w-full h-full" rounded="rounded-none" />
+                  ) : (
+                    <div className="w-full h-full bg-zinc-950 flex items-center justify-center">
                       <Music2 className="w-10 h-10 text-zinc-600" />
-                    )}
+                    </div>
+                  )}
+                  <div className="absolute inset-0 bg-gradient-to-t from-black/92 via-black/35 to-transparent pointer-events-none" />
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setCollectionMenu({
+                        title: pl.name,
+                        subtitle: `${pl.tracks.length} ${translate(lang, 'tracks')}`,
+                        tracks: pl.tracks,
+                        cover: pl.tracks[0]?.cover,
+                        target: { kind: 'playlist', playlistId: pl.id },
+                      });
+                    }}
+                    className="absolute top-1.5 right-1.5 w-8 h-8 rounded-full bg-black/65 backdrop-blur-sm border border-white/10 text-white hover:bg-black/90 flex items-center justify-center opacity-95 sm:opacity-0 sm:group-hover:opacity-100 focus:opacity-100 transition-opacity z-10"
+                    aria-label={es ? `Opciones de ${pl.name}` : `Options for ${pl.name}`}
+                  >
+                    <MoreVertical className="w-3.5 h-3.5" />
+                  </button>
+                  <div className="absolute inset-x-0 bottom-0 p-2 sm:p-2.5 pointer-events-none">
+                    <p className="text-xs sm:text-[13px] font-bold text-white truncate leading-tight">
+                      {pl.name}
+                    </p>
+                    <p className="text-[11px] text-zinc-300 mt-0.5 font-mono-tabular truncate">
+                      {pl.tracks.length} {translate(lang, 'tracks')}
+                    </p>
                   </div>
-                  <p className="text-sm font-semibold text-white truncate">{pl.name}</p>
-                  <p className="text-xs text-zinc-400 mt-0.5 font-mono-tabular">
-                    {pl.tracks.length} {translate(lang, 'tracks')}
-                  </p>
-                </button>
+                </div>
               ))}
             </>
           )}
 
           {subtab === 'folders' &&
             sortedFolders.map(([name, list]) => (
-              <button
+              <div
                 key={`fld_${name}`}
-                type="button"
+                role="button"
+                tabIndex={0}
                 {...createCalmTapHandler(() =>
                   onOpenCollection({ kind: 'folder', title: name, tracks: list })
                 )}
-                className="group text-left rounded-2xl bg-zinc-900/60 hover:bg-zinc-900 border border-white/5 hover:border-white/15 p-3 transition-colors select-none touch-pan-y"
+                className="group relative aspect-square snap-start rounded-2xl overflow-hidden bg-zinc-900 border border-white/[0.08] hover:border-white/20 transition-all cursor-pointer select-none shadow-lg touch-pan-y"
+                style={cardFlowMode === 'horizontal' ? { touchAction: 'pan-x pan-y' } : undefined}
               >
-                <div className="aspect-square rounded-xl overflow-hidden bg-zinc-950 border border-white/10 mb-3 relative">
-                  <CoverArt track={list[0]} alt={name} className="w-full h-full" rounded="rounded-xl" />
-                  <span className="absolute top-2 left-2 px-2 py-0.5 rounded-md bg-black/70 text-[10px] font-semibold text-zinc-200">
-                    <Folder className="w-3 h-3 inline mr-1" />
-                    {list.length}
-                  </span>
+                <CoverArt track={list[0]} alt={name} className="w-full h-full" rounded="rounded-none" />
+                <div className="absolute inset-0 bg-gradient-to-t from-black/92 via-black/35 to-transparent pointer-events-none" />
+                <span className="absolute top-2 left-2 px-2 py-0.5 rounded-md bg-black/70 text-[10px] font-semibold text-zinc-200 pointer-events-none">
+                  <Folder className="w-3 h-3 inline mr-1" />
+                  {list.length}
+                </span>
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setCollectionMenu({
+                      title: name,
+                      subtitle: `${list.length} ${translate(lang, 'tracks')}`,
+                      tracks: list,
+                      cover: list[0]?.cover,
+                      target: { kind: 'folder', title: name, tracks: list },
+                    });
+                  }}
+                  className="absolute top-1.5 right-1.5 w-8 h-8 rounded-full bg-black/65 backdrop-blur-sm border border-white/10 text-white hover:bg-black/90 flex items-center justify-center opacity-95 sm:opacity-0 sm:group-hover:opacity-100 focus:opacity-100 transition-opacity z-10"
+                  aria-label={es ? `Opciones de ${name}` : `Options for ${name}`}
+                >
+                  <MoreVertical className="w-3.5 h-3.5" />
+                </button>
+                <div className="absolute inset-x-0 bottom-0 p-2 sm:p-2.5 pointer-events-none">
+                  <p className="text-xs sm:text-[13px] font-bold text-white truncate leading-tight">
+                    {name}
+                  </p>
+                  <p className="text-[11px] text-zinc-300 mt-0.5 font-mono-tabular truncate">
+                    {list.length} {translate(lang, 'tracks')}
+                  </p>
                 </div>
-                <p className="text-sm font-semibold text-white truncate">{name}</p>
-                <p className="text-xs text-zinc-400 mt-0.5 font-mono-tabular">
-                  {list.length} {translate(lang, 'tracks')}
-                </p>
-              </button>
+              </div>
             ))}
 
           {subtab === 'genres' &&
             sortedGenres.map(([name, list]) => (
-              <button
+              <div
                 key={`gen_${name}`}
-                type="button"
+                role="button"
+                tabIndex={0}
                 {...createCalmTapHandler(() =>
                   onOpenCollection({ kind: 'genre', title: name, tracks: list })
                 )}
-                className="group text-left rounded-2xl bg-zinc-900/60 hover:bg-zinc-900 border border-white/5 hover:border-white/15 p-3 transition-colors select-none touch-pan-y"
+                className="group relative aspect-square snap-start rounded-2xl overflow-hidden bg-zinc-900 border border-white/[0.08] hover:border-white/20 transition-all cursor-pointer select-none shadow-lg touch-pan-y"
+                style={cardFlowMode === 'horizontal' ? { touchAction: 'pan-x pan-y' } : undefined}
               >
-                <div className="aspect-square rounded-xl overflow-hidden border border-white/10 mb-3">
-                  <CoverArt track={list[0]} alt={name} className="w-full h-full" rounded="rounded-xl" />
+                <CoverArt track={list[0]} alt={name} className="w-full h-full" rounded="rounded-none" />
+                <div className="absolute inset-0 bg-gradient-to-t from-black/92 via-black/35 to-transparent pointer-events-none" />
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setCollectionMenu({
+                      title: name,
+                      subtitle: `${list.length} ${translate(lang, 'tracks')}`,
+                      tracks: list,
+                      cover: list[0]?.cover,
+                      target: { kind: 'genre', title: name, tracks: list },
+                    });
+                  }}
+                  className="absolute top-1.5 right-1.5 w-8 h-8 rounded-full bg-black/65 backdrop-blur-sm border border-white/10 text-white hover:bg-black/90 flex items-center justify-center opacity-95 sm:opacity-0 sm:group-hover:opacity-100 focus:opacity-100 transition-opacity z-10"
+                  aria-label={es ? `Opciones de ${name}` : `Options for ${name}`}
+                >
+                  <MoreVertical className="w-3.5 h-3.5" />
+                </button>
+                <div className="absolute inset-x-0 bottom-0 p-2 sm:p-2.5 pointer-events-none">
+                  <p className="text-xs sm:text-[13px] font-bold text-white truncate leading-tight">
+                    {name}
+                  </p>
+                  <p className="text-[11px] text-zinc-300 mt-0.5 font-mono-tabular truncate">
+                    {list.length} {translate(lang, 'tracks')}
+                  </p>
                 </div>
-                <p className="text-sm font-semibold text-white truncate">{name}</p>
-                <p className="text-xs text-zinc-400 mt-0.5 font-mono-tabular">
-                  {list.length} {translate(lang, 'tracks')}
-                </p>
-              </button>
+              </div>
             ))}
 
           {(subtab === 'albums' || subtab === 'all') &&
-            sortedAlbums.map(([name, list]) => (
-              <button
-                key={`alb_${name}`}
-                type="button"
-                {...createCalmTapHandler(() =>
-                  onOpenCollection({
-                    kind: 'album',
-                    title: name,
-                    artist: list[0]?.artist,
-                    cover: list[0]?.cover,
-                    year: list[0]?.year,
-                    genre: list[0]?.genre,
-                    tracks: list,
-                  })
-                )}
-                className="group text-left rounded-2xl bg-zinc-900/60 hover:bg-zinc-900 border border-white/5 hover:border-white/15 p-3 transition-colors select-none touch-pan-y"
-              >
-                <div className="aspect-square rounded-xl overflow-hidden border border-white/10 mb-3">
-                  <CoverArt track={list[0]} alt={name} className="w-full h-full" rounded="rounded-xl" />
+            sortedAlbums.map(([name, list]) => {
+              const target: CollectionDetailTarget = {
+                kind: 'album',
+                title: name,
+                artist: list[0]?.artist,
+                cover: list[0]?.cover,
+                year: list[0]?.year,
+                genre: list[0]?.genre,
+                tracks: list,
+              };
+              return (
+                <div
+                  key={`alb_${name}`}
+                  role="button"
+                  tabIndex={0}
+                  {...createCalmTapHandler(() => onOpenCollection(target))}
+                  className="group relative aspect-square snap-start rounded-2xl overflow-hidden bg-zinc-900 border border-white/[0.08] hover:border-white/20 transition-all cursor-pointer select-none shadow-lg touch-pan-y"
+                  style={cardFlowMode === 'horizontal' ? { touchAction: 'pan-x pan-y' } : undefined}
+                >
+                  <CoverArt track={list[0]} alt={name} className="w-full h-full" rounded="rounded-none" />
+                  <div className="absolute inset-0 bg-gradient-to-t from-black/92 via-black/35 to-transparent pointer-events-none" />
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setCollectionMenu({
+                        title: name,
+                        subtitle: `${list[0]?.artist || ''} · ${list.length} ${translate(lang, 'tracks')}`,
+                        tracks: list,
+                        cover: list[0]?.cover,
+                        target,
+                      });
+                    }}
+                    className="absolute top-1.5 right-1.5 w-8 h-8 rounded-full bg-black/65 backdrop-blur-sm border border-white/10 text-white hover:bg-black/90 flex items-center justify-center opacity-95 sm:opacity-0 sm:group-hover:opacity-100 focus:opacity-100 transition-opacity z-10"
+                    aria-label={es ? `Opciones de ${name}` : `Options for ${name}`}
+                  >
+                    <MoreVertical className="w-3.5 h-3.5" />
+                  </button>
+                  <div className="absolute inset-x-0 bottom-0 p-2 sm:p-2.5 pointer-events-none">
+                    <p className="text-xs sm:text-[13px] font-bold text-white truncate leading-tight">
+                      {name}
+                    </p>
+                    <p className="text-[11px] text-zinc-300 truncate mt-0.5">
+                      {list[0]?.artist || `${list.length} ${translate(lang, 'tracks')}`}
+                    </p>
+                  </div>
                 </div>
-                <p className="text-sm font-semibold text-white truncate">{name}</p>
-                <p className="text-xs text-zinc-400 truncate mt-0.5">{list[0]?.artist || ''}</p>
-                <p className="text-[11px] text-zinc-500 mt-0.5 font-mono-tabular">
-                  {list.length} {translate(lang, 'tracks')}
-                </p>
-              </button>
-            ))}
+              );
+            })}
 
           {(subtab === 'artists' || subtab === 'all') &&
             sortedArtists.map((entry) => {
               const { name, tracks: list, imported } = entry;
               const previewCover = imported?.cover || list[0]?.cover;
+              const target: CollectionDetailTarget = {
+                kind: 'artist',
+                title: name,
+                cover: previewCover,
+                genre: imported?.genre,
+                tracks: list,
+              };
               return (
                 <div
                   key={`art_${name.toLowerCase()}`}
                   role="button"
                   tabIndex={0}
-                  {...createCalmTapHandler(() =>
-                    onOpenCollection({
-                      kind: 'artist',
-                      title: name,
-                      cover: previewCover,
-                      genre: imported?.genre,
-                      tracks: list,
-                    })
-                  )}
-                  className="relative group text-left rounded-2xl bg-zinc-900/60 hover:bg-zinc-900 border border-white/5 hover:border-white/15 p-3 transition-colors cursor-pointer select-none touch-pan-y"
+                  {...createCalmTapHandler(() => onOpenCollection(target))}
+                  className="group relative aspect-square snap-start rounded-2xl overflow-hidden bg-zinc-900 border border-white/[0.08] hover:border-white/20 transition-all cursor-pointer select-none shadow-lg touch-pan-y"
+                  style={cardFlowMode === 'horizontal' ? { touchAction: 'pan-x pan-y' } : undefined}
                 >
-                  {imported && (
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        onRemoveImportedArtist(imported.id);
-                      }}
-                      className="absolute top-2 right-2 z-10 w-7 h-7 rounded-full bg-black/70 text-zinc-300 hover:text-white opacity-90 sm:opacity-0 sm:group-hover:opacity-100 flex items-center justify-center transition-opacity"
-                      aria-label={`${translate(lang, 'remove')} ${name}`}
-                    >
-                      <X className="w-3.5 h-3.5" />
-                    </button>
-                  )}
-                  <div className="aspect-square rounded-full overflow-hidden border border-white/10 mb-3 bg-zinc-950 flex items-center justify-center">
-                    {list[0] ? (
-                      <CoverArt track={list[0]} alt={name} className="w-full h-full" rounded="rounded-full" />
-                    ) : previewCover ? (
-                      <img
-                        src={previewCover}
-                        alt={name}
-                        loading="lazy"
-                        referrerPolicy="no-referrer"
-                        className="w-full h-full object-cover"
-                      />
-                    ) : (
-                      <span className="font-display text-2xl font-bold text-zinc-400">
+                  {list[0] ? (
+                    <CoverArt track={list[0]} alt={name} className="w-full h-full" rounded="rounded-none" />
+                  ) : previewCover ? (
+                    <img
+                      src={previewCover}
+                      alt={name}
+                      loading="lazy"
+                      referrerPolicy="no-referrer"
+                      className="w-full h-full object-cover"
+                    />
+                  ) : (
+                    <div className="w-full h-full bg-zinc-950 flex items-center justify-center">
+                      <span className="font-display text-3xl font-bold text-zinc-400">
                         {name.slice(0, 2).toUpperCase()}
                       </span>
-                    )}
+                    </div>
+                  )}
+                  <div className="absolute inset-0 bg-gradient-to-t from-black/92 via-black/35 to-transparent pointer-events-none" />
+
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setCollectionMenu({
+                        title: name,
+                        subtitle:
+                          list.length > 0
+                            ? `${list.length} ${translate(lang, 'tracks')}`
+                            : imported?.genre || (es ? 'Ver perfil' : 'View profile'),
+                        tracks: list,
+                        cover: previewCover,
+                        target,
+                        importedArtistId: imported?.id,
+                      });
+                    }}
+                    className="absolute top-1.5 right-1.5 w-8 h-8 rounded-full bg-black/65 backdrop-blur-sm border border-white/10 text-white hover:bg-black/90 flex items-center justify-center opacity-95 sm:opacity-0 sm:group-hover:opacity-100 focus:opacity-100 transition-opacity z-10"
+                    aria-label={es ? `Opciones de ${name}` : `Options for ${name}`}
+                  >
+                    <MoreVertical className="w-3.5 h-3.5" />
+                  </button>
+
+                  <div className="absolute inset-x-0 bottom-0 p-2 sm:p-2.5 pointer-events-none">
+                    <p className="text-xs sm:text-[13px] font-bold text-white truncate leading-tight">
+                      {name}
+                    </p>
+                    <p className="text-[11px] text-zinc-300 mt-0.5 font-mono-tabular truncate">
+                      {list.length > 0
+                        ? `${list.length} ${translate(lang, 'tracks')}`
+                        : imported?.genre || (es ? 'Ver perfil' : 'View profile')}
+                    </p>
                   </div>
-                  <p className="text-sm font-semibold text-white truncate text-center">{name}</p>
-                  <p className="text-xs text-zinc-400 mt-0.5 font-mono-tabular text-center truncate">
-                    {list.length > 0
-                      ? `${list.length} ${translate(lang, 'tracks')}`
-                      : imported?.genre || (es ? 'Ver perfil' : 'View profile')}
-                  </p>
                 </div>
               );
             })}
         </div>
+      )}
+
+      {/* Three-dots Quick Options Sheet for Library Collection Cards */}
+      {collectionMenu && (
+        <div
+          className="fixed inset-0 z-[95] bg-black/75 backdrop-blur-sm flex items-end sm:items-center justify-center p-3 sm:p-6"
+          onClick={() => setCollectionMenu(null)}
+        >
+          <div
+            className="w-full max-w-md rounded-3xl bg-[#141417] border border-white/15 p-4 space-y-2 shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center gap-3 pb-2 border-b border-white/10">
+              <div className="w-12 h-12 rounded-xl overflow-hidden bg-zinc-900 shrink-0 border border-white/10">
+                <CoverArt
+                  track={collectionMenu.tracks[0]}
+                  src={collectionMenu.cover}
+                  alt={collectionMenu.title}
+                  className="w-full h-full"
+                  rounded="rounded-xl"
+                />
+              </div>
+              <div className="min-w-0 flex-1">
+                <p className="text-sm font-bold text-white truncate">{collectionMenu.title}</p>
+                {collectionMenu.subtitle && (
+                  <p className="text-xs text-zinc-400 truncate mt-0.5">{collectionMenu.subtitle}</p>
+                )}
+              </div>
+              <button
+                type="button"
+                onClick={() => setCollectionMenu(null)}
+                className="w-9 h-9 rounded-full hover:bg-white/10 text-zinc-400 hover:text-white flex items-center justify-center shrink-0"
+                aria-label={es ? 'Cerrar' : 'Close'}
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => {
+                const target = collectionMenu.target;
+                setCollectionMenu(null);
+                onOpenCollection(target);
+              }}
+              className="w-full px-3.5 py-3 rounded-2xl hover:bg-white/10 text-sm font-medium text-white flex items-center gap-3 text-left transition-colors"
+            >
+              <ExternalLink className="w-4 h-4 shrink-0" style={{ color: accentColor }} />
+              <span>{es ? 'Ver canciones y carátulas' : 'View songs & covers'}</span>
+            </button>
+
+            {collectionMenu.tracks.length > 0 && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const list = collectionMenu.tracks;
+                    setCollectionMenu(null);
+                    onPlayQueue(list, 0);
+                  }}
+                  className="w-full px-3.5 py-3 rounded-2xl hover:bg-white/10 text-sm font-medium text-white flex items-center gap-3 text-left transition-colors"
+                >
+                  <Play className="w-4 h-4 shrink-0 text-zinc-300" />
+                  <span>{translate(lang, 'playAll')}</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    const list = [...collectionMenu.tracks].sort(() => Math.random() - 0.5);
+                    setCollectionMenu(null);
+                    onPlayQueue(list, 0);
+                  }}
+                  className="w-full px-3.5 py-3 rounded-2xl hover:bg-white/10 text-sm font-medium text-white flex items-center gap-3 text-left transition-colors"
+                >
+                  <Shuffle className="w-4 h-4 shrink-0 text-zinc-300" />
+                  <span>{es ? 'Reproducir en aleatorio' : 'Shuffle play'}</span>
+                </button>
+
+                {onAddTracksToQueue && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const list = collectionMenu.tracks;
+                      setCollectionMenu(null);
+                      onAddTracksToQueue(list);
+                    }}
+                    className="w-full px-3.5 py-3 rounded-2xl hover:bg-white/10 text-sm font-medium text-white flex items-center gap-3 text-left transition-colors"
+                  >
+                    <ListPlus className="w-4 h-4 shrink-0 text-zinc-300" />
+                    <span>{translate(lang, 'toQueue')}</span>
+                  </button>
+                )}
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    const item = collectionMenu;
+                    setCollectionMenu(null);
+                    void handleExportLibraryCollectionTxt(item.title, item.tracks);
+                  }}
+                  className="w-full px-3.5 py-3 rounded-2xl hover:bg-white/10 text-sm font-medium text-white flex items-center gap-3 text-left transition-colors"
+                >
+                  <FileText className="w-4 h-4 shrink-0 text-zinc-300" />
+                  <span>{es ? 'Exportar canciones (.txt)' : 'Export songs (.txt)'}</span>
+                </button>
+              </>
+            )}
+
+            {onAddTrackToPlaylist && collectionMenu.target.kind === 'playlist' && (
+              <button
+                type="button"
+                onClick={() => {
+                  const target = collectionMenu.target;
+                  setCollectionMenu(null);
+                  if (target.kind === 'playlist') {
+                    setAdderPlaylistId(target.playlistId);
+                    setAdderModalOpen(true);
+                  }
+                }}
+                className="w-full px-3.5 py-3 rounded-2xl hover:bg-white/10 text-sm font-medium text-white flex items-center gap-3 text-left transition-colors"
+              >
+                <Plus className="w-4 h-4 shrink-0" style={{ color: accentColor }} />
+                <span>{es ? 'Buscar y añadir canciones' : 'Search & add songs'}</span>
+              </button>
+            )}
+
+            {collectionMenu.importedArtistId && (
+              <button
+                type="button"
+                onClick={() => {
+                  const id = collectionMenu.importedArtistId!;
+                  setCollectionMenu(null);
+                  onRemoveImportedArtist(id);
+                }}
+                className="w-full px-3.5 py-3 rounded-2xl hover:bg-rose-500/15 text-sm font-medium text-rose-300 flex items-center gap-3 text-left transition-colors"
+              >
+                <X className="w-4 h-4 shrink-0" />
+                <span>{translate(lang, 'remove')}</span>
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
+      {onAddTrackToPlaylist && (
+        <PlaylistSongAdderModal
+          isOpen={adderModalOpen}
+          lang={lang}
+          accentColor={accentColor}
+          playlists={sortedPlaylists}
+          allTracks={allTracks}
+          initialPlaylistId={adderPlaylistId}
+          onClose={() => setAdderModalOpen(false)}
+          onAddTrackToPlaylist={onAddTrackToPlaylist}
+          onRemoveTrackFromPlaylist={onRemoveTrackFromPlaylist}
+          onCreatePlaylist={onCreatePlaylistWithReturn}
+        />
       )}
     </div>
   );

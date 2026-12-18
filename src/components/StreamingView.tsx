@@ -4,22 +4,32 @@ import {
   ChevronRight,
   Cloud,
   CloudOff,
+  Disc3,
   Globe,
   ListMusic,
   MoreVertical,
+  Plug,
   Plus,
   Radio,
+  RefreshCw,
   Server,
   Trash2,
   X,
 } from 'lucide-react';
 import { resolveLanguage, translate } from '../i18n';
+import {
+  STREAMING_PLUGIN_CATALOG,
+  syncStreamingPlugin,
+  type StreamingPluginMeta,
+} from '../lib/streamingPlugins';
 import type {
   CloudStorageEntry,
   Language,
   NetworkStorageEntry,
+  StreamingPluginEntry,
   StreamingSettings,
   GoogleAccount,
+  Track,
 } from '../types';
 
 interface StreamingViewProps {
@@ -31,6 +41,7 @@ interface StreamingViewProps {
   onOpenBrowserLinkImport: () => void;
   onOpenGoogleLogin: () => void;
   onImportStreamUrl: (url: string, title?: string, artist?: string) => Promise<void>;
+  onImportPluginTracks?: (tracks: Track[], sourceName: string) => void;
   onToast: (msg: string) => void;
 }
 
@@ -43,6 +54,7 @@ export const StreamingView: React.FC<StreamingViewProps> = ({
   onOpenBrowserLinkImport,
   onOpenGoogleLogin,
   onImportStreamUrl,
+  onImportPluginTracks,
   onToast,
 }) => {
   const es = resolveLanguage(lang) === 'es';
@@ -59,6 +71,97 @@ export const StreamingView: React.FC<StreamingViewProps> = ({
   const [browserOpen, setBrowserOpen] = useState(false);
   const [browserUrl, setBrowserUrl] = useState('');
   const [browserLoading, setBrowserLoading] = useState(false);
+  const [pluginModalMeta, setPluginModalMeta] = useState<StreamingPluginMeta | null>(null);
+  const [pluginName, setPluginName] = useState('');
+  const [pluginUrl, setPluginUrl] = useState('');
+  const [pluginUser, setPluginUser] = useState('');
+  const [pluginSecret, setPluginSecret] = useState('');
+  const [syncingPluginId, setSyncingPluginId] = useState<string | null>(null);
+
+  const installedPlugins = streaming.plugins || [];
+
+  const handleSyncPlugin = async (entry: StreamingPluginEntry) => {
+    setSyncingPluginId(entry.id);
+    try {
+      const res = await syncStreamingPlugin(entry);
+      if (res.ok && res.tracks.length > 0) {
+        onImportPluginTracks?.(res.tracks, entry.name);
+        onUpdateStreaming({
+          plugins: installedPlugins.map((p) =>
+            p.id === entry.id
+              ? { ...p, trackCount: res.tracks.length, lastSyncAt: Date.now() }
+              : p
+          ),
+        });
+        onToast(
+          es
+            ? `${entry.name}: ${res.tracks.length} pistas cargadas`
+            : `${entry.name}: ${res.tracks.length} tracks loaded`
+        );
+      } else {
+        onToast(
+          res.error
+            ? `${entry.name}: ${res.error}`
+            : es
+            ? `${entry.name}: sin pistas encontradas`
+            : `${entry.name}: no tracks found`
+        );
+      }
+    } finally {
+      setSyncingPluginId(null);
+    }
+  };
+
+  const openPluginSetup = (meta: StreamingPluginMeta) => {
+    setPluginModalMeta(meta);
+    setPluginName(meta.name);
+    setPluginUrl(meta.defaultUrl);
+    setPluginUser('');
+    setPluginSecret('');
+  };
+
+  const handleInstallPlugin = async () => {
+    if (!pluginModalMeta) return;
+    if (pluginModalMeta.needsServerUrl && !pluginUrl.trim()) {
+      onToast(es ? 'Introduce la URL del servidor o plugin' : 'Enter server or plugin URL');
+      return;
+    }
+    const entry: StreamingPluginEntry = {
+      id: `plg_${pluginModalMeta.id}_${Date.now()}`,
+      pluginId: pluginModalMeta.id,
+      name: pluginName.trim() || pluginModalMeta.name,
+      serverUrl: pluginUrl.trim() || pluginModalMeta.defaultUrl,
+      username: pluginUser.trim() || undefined,
+      tokenOrPassword: pluginSecret.trim() || undefined,
+      enabled: true,
+      addedAt: Date.now(),
+    };
+    const nextPlugins = [entry, ...installedPlugins];
+    onUpdateStreaming({ plugins: nextPlugins });
+    setPluginModalMeta(null);
+    onToast(es ? `Plugin añadido: ${entry.name}` : `Plugin added: ${entry.name}`);
+    setSyncingPluginId(entry.id);
+    try {
+      const res = await syncStreamingPlugin(entry);
+      if (res.ok && res.tracks.length > 0) {
+        onImportPluginTracks?.(res.tracks, entry.name);
+        onUpdateStreaming({
+          plugins: nextPlugins.map((p) =>
+            p.id === entry.id
+              ? { ...p, trackCount: res.tracks.length, lastSyncAt: Date.now() }
+              : p
+          ),
+        });
+        onToast(
+          es
+            ? `${entry.name}: ${res.tracks.length} pistas añadidas`
+            : `${entry.name}: ${res.tracks.length} tracks added`
+        );
+      }
+    } finally {
+      setSyncingPluginId(null);
+    }
+  };
 
   const Toggle = ({ active, label, onClick }: { active: boolean; label: string; onClick: () => void }) => (
     <button
@@ -161,6 +264,140 @@ export const StreamingView: React.FC<StreamingViewProps> = ({
           <span className="text-sm font-medium text-zinc-200">{es ? 'Navegador' : 'Browser'}</span>
         </button>
       </div>
+
+      {/* Streaming Plugins & Self-Hosted Servers (Navidrome, Subsonic/SBB, Jellyfin, Plex, Funkwhale, Radio Browser, etc.) */}
+      <section className="space-y-3">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2 min-w-0">
+            <Plug className="w-5 h-5 shrink-0" style={{ color: accentColor }} />
+            <h2 className="font-display text-lg font-bold text-zinc-200 truncate">
+              {es ? 'Plugins y Servidores' : 'Plugins & Music Servers'}
+            </h2>
+          </div>
+          <span className="text-[11px] font-mono-tabular text-zinc-400 shrink-0">
+            {STREAMING_PLUGIN_CATALOG.length} {es ? 'disponibles' : 'available'}
+          </span>
+        </div>
+
+        {/* Horizontal Touch-Swipeable Plugin Catalog */}
+        <div
+          className="flex gap-3 overflow-x-auto no-scrollbar pb-1 snap-x -mx-4 px-4 sm:mx-0 sm:px-0"
+          style={{ touchAction: 'pan-x pan-y', WebkitOverflowScrolling: 'touch' }}
+        >
+          {STREAMING_PLUGIN_CATALOG.map((meta) => {
+            const installedCount = installedPlugins.filter((p) => p.pluginId === meta.id).length;
+            return (
+              <button
+                key={meta.id}
+                type="button"
+                onClick={() => openPluginSetup(meta)}
+                className="group relative w-40 sm:w-44 shrink-0 snap-start rounded-2xl bg-zinc-900/85 hover:bg-zinc-900 border border-white/[0.08] hover:border-white/20 p-3.5 text-left transition-all flex flex-col justify-between gap-2.5"
+                style={{ touchAction: 'pan-x pan-y' }}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span
+                    className="px-2 py-0.5 rounded-md text-[10px] font-mono-tabular font-bold tracking-wide text-black"
+                    style={{ backgroundColor: meta.color }}
+                  >
+                    {meta.shortBadge}
+                  </span>
+                  {installedCount > 0 ? (
+                    <span className="text-[10px] font-semibold text-emerald-400">
+                      ✓ {installedCount}
+                    </span>
+                  ) : (
+                    <Plus className="w-4 h-4 text-zinc-400 group-hover:text-white" />
+                  )}
+                </div>
+
+                <div>
+                  <p className="text-sm font-bold text-white truncate">{meta.name}</p>
+                  <p className="text-[11px] text-zinc-400 line-clamp-2 mt-0.5 leading-snug">
+                    {es ? meta.descEs : meta.descEn}
+                  </p>
+                </div>
+              </button>
+            );
+          })}
+        </div>
+
+        {/* Installed Plugins List */}
+        {installedPlugins.length > 0 && (
+          <div className="space-y-2.5 pt-1">
+            {installedPlugins.map((plg) => {
+              const meta = STREAMING_PLUGIN_CATALOG.find((m) => m.id === plg.pluginId);
+              const isSyncing = syncingPluginId === plg.id;
+              return (
+                <div
+                  key={plg.id}
+                  className="rounded-2xl bg-zinc-900/75 border border-white/10 px-4 py-3.5 flex items-center justify-between gap-3"
+                >
+                  <div className="flex items-center gap-3 min-w-0 flex-1">
+                    <div
+                      className="w-10 h-10 rounded-xl flex items-center justify-center shrink-0 text-black"
+                      style={{ backgroundColor: meta?.color || accentColor }}
+                    >
+                      <Disc3 className="w-5 h-5" />
+                    </div>
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <p className="text-sm font-semibold text-white truncate">{plg.name}</p>
+                        <span className="px-1.5 py-0.5 rounded bg-white/10 text-[10px] font-mono-tabular text-zinc-300 shrink-0">
+                          {meta?.shortBadge || plg.pluginId.toUpperCase()}
+                        </span>
+                      </div>
+                      <p className="text-xs text-zinc-400 truncate mt-0.5">
+                        {plg.serverUrl || meta?.defaultUrl}
+                        {typeof plg.trackCount === 'number'
+                          ? ` · ${plg.trackCount} ${translate(lang, 'tracks')}`
+                          : ''}
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <button
+                      type="button"
+                      disabled={isSyncing}
+                      onClick={() => void handleSyncPlugin(plg)}
+                      className="min-h-[34px] px-2.5 rounded-full bg-white/10 hover:bg-white/20 text-xs font-semibold text-white inline-flex items-center gap-1.5 disabled:opacity-50"
+                      title={es ? 'Sincronizar pistas' : 'Sync tracks'}
+                    >
+                      <RefreshCw className={`w-3.5 h-3.5 ${isSyncing ? 'animate-spin' : ''}`} />
+                      <span className="hidden sm:inline">{es ? 'Cargar' : 'Sync'}</span>
+                    </button>
+
+                    <Toggle
+                      active={plg.enabled}
+                      label={plg.name}
+                      onClick={() =>
+                        onUpdateStreaming({
+                          plugins: installedPlugins.map((p) =>
+                            p.id === plg.id ? { ...p, enabled: !p.enabled } : p
+                          ),
+                        })
+                      }
+                    />
+
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onUpdateStreaming({
+                          plugins: installedPlugins.filter((p) => p.id !== plg.id),
+                        })
+                      }
+                      className="min-w-[36px] min-h-[36px] rounded-full hover:bg-white/10 flex items-center justify-center text-zinc-400 hover:text-rose-400"
+                      aria-label={translate(lang, 'remove')}
+                    >
+                      <Trash2 className="w-4 h-4" />
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </section>
 
       {/* Cloud Storage */}
       <section className="space-y-3">
@@ -655,6 +892,111 @@ export const StreamingView: React.FC<StreamingViewProps> = ({
                 style={{ backgroundColor: accentColor }}
               >
                 {browserLoading ? '...' : es ? 'Abrir' : 'Open'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+      {/* Plugin Configuration Modal */}
+      {pluginModalMeta && (
+        <div className="fixed inset-0 z-[70] flex items-center justify-center p-4">
+          <div
+            className="absolute inset-0 bg-black/75 backdrop-blur-sm"
+            onClick={() => setPluginModalMeta(null)}
+          />
+          <div className="relative z-10 w-full max-w-md rounded-3xl bg-[#1f1f23] border border-white/10 p-6 shadow-2xl space-y-4">
+            <div className="flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <span
+                  className="px-2 py-0.5 rounded-md text-[10px] font-mono-tabular font-bold text-black shrink-0"
+                  style={{ backgroundColor: pluginModalMeta.color }}
+                >
+                  {pluginModalMeta.shortBadge}
+                </span>
+                <h3 className="font-display text-lg font-bold text-white truncate">
+                  {pluginModalMeta.name}
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setPluginModalMeta(null)}
+                className="w-8 h-8 rounded-full hover:bg-white/10 flex items-center justify-center text-zinc-400"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <p className="text-xs text-zinc-400">
+              {es ? pluginModalMeta.descEs : pluginModalMeta.descEn}
+            </p>
+
+            <div className="space-y-3">
+              <input
+                value={pluginName}
+                onChange={(e) => setPluginName(e.target.value)}
+                placeholder={es ? 'Nombre del conector' : 'Plugin name'}
+                className="w-full h-11 px-3.5 rounded-xl bg-zinc-950 border border-white/10 text-sm text-white"
+              />
+
+              <input
+                value={pluginUrl}
+                onChange={(e) => setPluginUrl(e.target.value)}
+                placeholder={pluginModalMeta.urlPlaceholder}
+                className="w-full h-11 px-3.5 rounded-xl bg-zinc-950 border border-white/10 text-sm text-white"
+              />
+
+              {pluginModalMeta.needsAuth && (
+                <div className="grid grid-cols-2 gap-2.5">
+                  <input
+                    value={pluginUser}
+                    onChange={(e) => setPluginUser(e.target.value)}
+                    placeholder={
+                      pluginModalMeta.id === 'monochrome'
+                        ? es
+                          ? 'Usuario (opcional)'
+                          : 'Username (optional)'
+                        : es
+                        ? 'Usuario'
+                        : 'Username'
+                    }
+                    className="h-10 px-3 rounded-xl bg-zinc-950 border border-white/10 text-sm text-white"
+                  />
+                  <input
+                    type="password"
+                    value={pluginSecret}
+                    onChange={(e) => setPluginSecret(e.target.value)}
+                    placeholder={
+                      pluginModalMeta.id === 'jellyfin' || pluginModalMeta.id === 'plex'
+                        ? 'API Key / Token'
+                        : pluginModalMeta.id === 'monochrome'
+                        ? es
+                          ? 'Token / Pass (opcional)'
+                          : 'Token / Pass (optional)'
+                        : es
+                        ? 'Contraseña / Token'
+                        : 'Password / Token'
+                    }
+                    className="h-10 px-3 rounded-xl bg-zinc-950 border border-white/10 text-sm text-white"
+                  />
+                </div>
+              )}
+            </div>
+
+            <div className="flex justify-end gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => setPluginModalMeta(null)}
+                className="px-4 py-2.5 text-xs font-semibold text-zinc-300 hover:bg-white/10 rounded-xl"
+              >
+                {translate(lang, 'cancel')}
+              </button>
+              <button
+                type="button"
+                onClick={() => void handleInstallPlugin()}
+                className="px-5 py-2.5 text-xs font-semibold text-zinc-950 rounded-xl"
+                style={{ backgroundColor: accentColor }}
+              >
+                {es ? 'Conectar y cargar' : 'Connect & load'}
               </button>
             </div>
           </div>

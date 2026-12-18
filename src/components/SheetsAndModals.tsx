@@ -22,6 +22,7 @@ import {
   Radio,
   RefreshCw,
   RotateCcw,
+  Search,
   Share2,
   Trash2,
   User,
@@ -746,6 +747,7 @@ export const SheetsAndModals: React.FC<SheetsAndModalsProps> = ({
   const es = resolveLanguage(lang) === 'es';
   const [plName, setPlName] = useState('');
   const [plDesc, setPlDesc] = useState('');
+  const [plFilterQuery, setPlFilterQuery] = useState('');
   const [linkUrl, setLinkUrl] = useState('');
   const [linkTitle, setLinkTitle] = useState('');
   const [linkArtist, setLinkArtist] = useState('');
@@ -963,21 +965,47 @@ export const SheetsAndModals: React.FC<SheetsAndModalsProps> = ({
               <p className="text-xs font-medium text-zinc-400">
                 {es ? 'Añadir a playlist existente' : 'Add to existing playlist'}
               </p>
-              <div className="space-y-1 max-h-44 overflow-y-auto">
-                {playlists.map((pl) => (
+              <div className="relative">
+                <Search className="w-4 h-4 text-zinc-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  type="search"
+                  value={plFilterQuery}
+                  onChange={(e) => setPlFilterQuery(e.target.value)}
+                  placeholder={es ? 'Buscar playlist…' : 'Search playlist…'}
+                  className="w-full h-10 pl-9 pr-8 rounded-xl bg-zinc-900 border border-white/10 text-xs sm:text-sm text-white placeholder:text-zinc-500"
+                />
+                {plFilterQuery && (
                   <button
-                    key={pl.id}
                     type="button"
-                    onClick={() => {
-                      onAddTrackToExistingPlaylist(pl.id, pendingTrackForPlaylist);
-                      onClose();
-                    }}
-                    className="w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl bg-zinc-900 hover:bg-zinc-800 text-left"
+                    onClick={() => setPlFilterQuery('')}
+                    className="absolute right-2 top-1/2 -translate-y-1/2 w-6 h-6 rounded-full text-zinc-400 hover:text-white flex items-center justify-center"
                   >
-                    <span className="text-sm font-medium text-white truncate">{pl.name}</span>
-                    <span className="text-xs font-mono-tabular text-zinc-400">{pl.tracks.length}</span>
+                    <X className="w-3.5 h-3.5" />
                   </button>
-                ))}
+                )}
+              </div>
+              <div className="space-y-1 max-h-44 overflow-y-auto">
+                {playlists
+                  .filter(
+                    (pl) =>
+                      !plFilterQuery.trim() ||
+                      pl.name.toLowerCase().includes(plFilterQuery.trim().toLowerCase())
+                  )
+                  .map((pl) => (
+                    <button
+                      key={pl.id}
+                      type="button"
+                      onClick={() => {
+                        onAddTrackToExistingPlaylist(pl.id, pendingTrackForPlaylist);
+                        setPlFilterQuery('');
+                        onClose();
+                      }}
+                      className="w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl bg-zinc-900 hover:bg-zinc-800 text-left"
+                    >
+                      <span className="text-sm font-medium text-white truncate">{pl.name}</span>
+                      <span className="text-xs font-mono-tabular text-zinc-400">{pl.tracks.length}</span>
+                    </button>
+                  ))}
               </div>
               <div className="border-t border-white/10 pt-3" />
             </div>

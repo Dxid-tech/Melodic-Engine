@@ -1,10 +1,11 @@
-import React, { useEffect, useMemo, useState } from 'react';
-import { Bell, BellRing, Disc3, Globe, MoreVertical, Radio, Search, User, X } from 'lucide-react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { ArrowUp, Bell, BellRing, Disc3, Globe, MoreVertical, Plus, Radio, Search, User, X } from 'lucide-react';
 import { CoverArt } from './CoverArt';
 import type { CollectionDetailTarget } from './CollectionDetailView';
+import { PlaylistSongAdderModal } from './PlaylistSongAdderModal';
 import { formatTime } from '../lib/importers';
 import { createCalmTapHandler } from '../lib/touchGuard';
-import { translate } from '../i18n';
+import { resolveLanguage, translate } from '../i18n';
 import type { Language, PlatformId, Playlist, RemoteCollection, SearchChip, Track } from '../types';
 
 interface SearchViewProps {
@@ -29,6 +30,10 @@ interface SearchViewProps {
   onStartRadio: (track: Track) => void;
   onOpenCollection: (target: CollectionDetailTarget) => void;
   onOpenContext: (track: Track) => void;
+  allTracks?: Track[];
+  onAddTrackToPlaylist?: (playlistId: string, track: Track) => void;
+  onRemoveTrackFromPlaylist?: (playlistId: string, trackId: string) => void;
+  onCreatePlaylist?: (name: string) => Playlist | void;
 }
 
 export const SearchView: React.FC<SearchViewProps> = ({
@@ -53,19 +58,48 @@ export const SearchView: React.FC<SearchViewProps> = ({
   onStartRadio,
   onOpenCollection,
   onOpenContext,
+  allTracks,
+  onAddTrackToPlaylist,
+  onRemoveTrackFromPlaylist,
+  onCreatePlaylist,
 }) => {
+  const es = resolveLanguage(lang) === 'es';
   const [inputQuery, setInputQuery] = useState(query);
   const [isComposing, setIsComposing] = useState(false);
+  const [visibleLimit, setVisibleLimit] = useState(60);
+  const [adderModalOpen, setAdderModalOpen] = useState(false);
+  const [adderPlaylistId, setAdderPlaylistId] = useState<string | null>(null);
+  const loadSentinelRef = useRef<HTMLDivElement | null>(null);
+  const swipeUpStartRef = useRef<{ x: number; y: number; time: number } | null>(null);
 
   useEffect(() => {
     setInputQuery(query);
   }, [query]);
 
   useEffect(() => {
+    setVisibleLimit(60);
+  }, [query, activeChip]);
+
+  useEffect(() => {
     if (isComposing || inputQuery === query) return;
-    const timer = window.setTimeout(() => onQueryChange(inputQuery), 400);
+    const timer = window.setTimeout(() => onQueryChange(inputQuery), 150);
     return () => window.clearTimeout(timer);
   }, [inputQuery, isComposing, onQueryChange, query]);
+
+  useEffect(() => {
+    const el = loadSentinelRef.current;
+    if (!el || typeof IntersectionObserver === 'undefined') return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) {
+          setVisibleLimit((c) => c + 60);
+        }
+      },
+      { rootMargin: '200px' }
+    );
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [activeChip]);
 
 
   const remoteSection = (kind: 'playlist' | 'artist') => {
@@ -115,11 +149,11 @@ export const SearchView: React.FC<SearchViewProps> = ({
   };
 
   const chips: Array<{ id: SearchChip; label: string }> = [
-    { id: 'all', label: translate(lang, 'all') },
+    { id: 'artists', label: translate(lang, 'artists') },
     { id: 'tracks', label: translate(lang, 'tracks') },
     { id: 'albums', label: translate(lang, 'albums') },
-    { id: 'artists', label: translate(lang, 'artists') },
     { id: 'playlists', label: translate(lang, 'playlists') },
+    { id: 'all', label: translate(lang, 'all') },
   ];
 
   const qLower = String(query || '').trim().toLowerCase();
@@ -177,6 +211,11 @@ export const SearchView: React.FC<SearchViewProps> = ({
           type="text"
           value={inputQuery}
           onChange={(e) => setInputQuery(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter') {
+              onQueryChange(e.currentTarget.value);
+            }
+          }}
           onCompositionStart={() => setIsComposing(true)}
           onCompositionEnd={(e) => {
             setInputQuery(e.currentTarget.value);
@@ -202,7 +241,10 @@ export const SearchView: React.FC<SearchViewProps> = ({
       </div>
 
       {/* Segmented Filter Controls */}
-      <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-1">
+      <div
+        className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-1"
+        style={{ touchAction: 'pan-x pan-y', WebkitOverflowScrolling: 'touch' }}
+      >
         {chips.map((c) => {
           const active = activeChip === c.id;
           return (
@@ -226,36 +268,81 @@ export const SearchView: React.FC<SearchViewProps> = ({
       )}
 
       {activeChip === 'playlists' ? (
-        matchedPlaylists.length === 0 ? (
-          remoteCollections.some((c) => c.kind === 'playlist') ? (
-            remoteSection('playlist')
-          ) : (
-            <div className="py-12 text-center text-sm text-zinc-500">{translate(lang, 'noResults')}</div>
-          )
-        ) : (
-          <>
-          <div className="divide-y divide-white/[0.05] rounded-2xl bg-[#0e0e10] border border-white/[0.06] overflow-hidden">
-            {matchedPlaylists.map((pl) => (
-              <div
-                key={pl.id}
-                {...createCalmTapHandler(() => onOpenCollection({ kind: 'playlist', playlistId: pl.id }))}
-                role="button"
-                tabIndex={0}
-                className="flex items-center gap-3.5 px-4 py-3 cursor-pointer hover:bg-white/[0.04] transition-colors select-none touch-pan-y"
-              >
-                <CoverArt track={pl.tracks[0]} alt={pl.name} className="w-12 h-12" rounded="rounded-lg" />
-                <div className="min-w-0 flex-1">
-                  <p className="text-sm font-semibold text-white truncate">{pl.name}</p>
-                  <p className="text-xs text-zinc-400 mt-0.5">
-                    {pl.tracks.length} {translate(lang, 'tracks')}
-                  </p>
-                </div>
+        <div className="space-y-3">
+          {onAddTrackToPlaylist && (
+            <div className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 rounded-2xl bg-[#121215] border border-white/[0.08]">
+              <div className="min-w-0">
+                <p className="text-xs font-semibold text-white truncate">
+                  {es
+                    ? 'Buscar playlist y elegir canciones para añadir'
+                    : 'Find a playlist & search songs to add'}
+                </p>
+                <p className="text-[11px] text-zinc-400 truncate">
+                  {es
+                    ? 'Busca cualquier playlist y añade canciones al instante'
+                    : 'Search any playlist and add songs right away'}
+                </p>
               </div>
-            ))}
-          </div>
-          {remoteSection('playlist')}
-          </>
-        )
+              <button
+                type="button"
+                onClick={() => {
+                  setAdderPlaylistId(null);
+                  setAdderModalOpen(true);
+                }}
+                className="min-h-[36px] px-3.5 rounded-full text-xs font-semibold text-black inline-flex items-center gap-1.5 shrink-0"
+                style={{ backgroundColor: accentColor }}
+              >
+                <Plus className="w-3.5 h-3.5" />
+                <span>{es ? 'Añadir a playlist' : 'Add to playlist'}</span>
+              </button>
+            </div>
+          )}
+
+          {matchedPlaylists.length === 0 ? (
+            remoteCollections.some((c) => c.kind === 'playlist') ? (
+              remoteSection('playlist')
+            ) : (
+              <div className="py-12 text-center text-sm text-zinc-500">{translate(lang, 'noResults')}</div>
+            )
+          ) : (
+            <>
+              <div className="divide-y divide-white/[0.05] rounded-2xl bg-[#0e0e10] border border-white/[0.06] overflow-hidden">
+                {matchedPlaylists.map((pl) => (
+                  <div
+                    key={pl.id}
+                    {...createCalmTapHandler(() => onOpenCollection({ kind: 'playlist', playlistId: pl.id }))}
+                    role="button"
+                    tabIndex={0}
+                    className="flex items-center gap-3.5 px-4 py-3 cursor-pointer hover:bg-white/[0.04] transition-colors select-none touch-pan-y"
+                  >
+                    <CoverArt track={pl.tracks[0]} alt={pl.name} className="w-12 h-12" rounded="rounded-lg" />
+                    <div className="min-w-0 flex-1">
+                      <p className="text-sm font-semibold text-white truncate">{pl.name}</p>
+                      <p className="text-xs text-zinc-400 mt-0.5">
+                        {pl.tracks.length} {translate(lang, 'tracks')}
+                      </p>
+                    </div>
+                    {onAddTrackToPlaylist && (
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setAdderPlaylistId(pl.id);
+                          setAdderModalOpen(true);
+                        }}
+                        className="min-h-[34px] px-3 rounded-full bg-white/10 hover:bg-white/20 border border-white/10 text-xs font-semibold text-white inline-flex items-center gap-1.5 shrink-0"
+                      >
+                        <Plus className="w-3.5 h-3.5" style={{ color: accentColor }} />
+                        <span>{es ? 'Añadir' : 'Add'}</span>
+                      </button>
+                    )}
+                  </div>
+                ))}
+              </div>
+              {remoteSection('playlist')}
+            </>
+          )}
+        </div>
       ) : activeChip === 'artists' ? (
         groupedArtists.length === 0 && !isSearching && !remoteCollections.some((c) => c.kind === 'artist') ? (
           <div className="py-16 text-center flex flex-col items-center gap-3 text-zinc-500">
@@ -263,34 +350,65 @@ export const SearchView: React.FC<SearchViewProps> = ({
             <p className="text-sm">{translate(lang, 'noResults')}</p>
           </div>
         ) : (
-          <>
-          <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3">
-            {groupedArtists.map((art) => (
-              <button
-                key={`sr_art_${art.name}`}
-                type="button"
-                {...createCalmTapHandler(() =>
-                  onOpenCollection({
-                    kind: 'artist',
-                    title: art.name,
-                    cover: art.tracks[0]?.cover,
-                    tracks: art.tracks,
-                  })
-                )}
-                className="text-left rounded-2xl bg-zinc-900/60 hover:bg-zinc-900 border border-white/5 hover:border-white/15 p-3 transition-colors select-none touch-pan-y"
-              >
-                <div className="aspect-square rounded-full overflow-hidden border border-white/10 mb-3 bg-zinc-950">
-                  <CoverArt track={art.tracks[0]} alt={art.name} className="w-full h-full" rounded="rounded-full" />
+          <div className="space-y-3">
+            <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3 sm:gap-4">
+              {groupedArtists.slice(0, visibleLimit).map((art) => (
+                <div
+                  key={`sr_art_${art.name}`}
+                  role="button"
+                  tabIndex={0}
+                  {...createCalmTapHandler(() =>
+                    onOpenCollection({
+                      kind: 'artist',
+                      title: art.name,
+                      cover: art.tracks[0]?.cover,
+                      tracks: art.tracks,
+                    })
+                  )}
+                  className="group relative aspect-square rounded-2xl overflow-hidden bg-zinc-900 border border-white/[0.08] hover:border-white/20 transition-all cursor-pointer select-none shadow-lg touch-pan-y"
+                >
+                  <CoverArt track={art.tracks[0]} alt={art.name} className="w-full h-full" rounded="rounded-none" />
+                  <div className="absolute inset-0 bg-gradient-to-t from-black/92 via-black/35 to-transparent pointer-events-none" />
+                  {art.tracks[0] && (
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onOpenContext(art.tracks[0]);
+                      }}
+                      className="absolute top-1.5 right-1.5 w-8 h-8 rounded-full bg-black/65 backdrop-blur-sm border border-white/10 text-white hover:bg-black/90 flex items-center justify-center opacity-95 sm:opacity-0 sm:group-hover:opacity-100 focus:opacity-100 transition-opacity z-10"
+                      aria-label={`Opciones · ${art.name}`}
+                    >
+                      <MoreVertical className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+                  <div className="absolute inset-x-0 bottom-0 p-2 sm:p-2.5 pointer-events-none">
+                    <p className="text-xs sm:text-[13px] font-bold text-white truncate leading-tight">
+                      {art.name}
+                    </p>
+                    <p className="text-[11px] text-zinc-300 mt-0.5 font-mono-tabular truncate">
+                      {art.tracks.length} {translate(lang, 'tracks')}
+                    </p>
+                  </div>
                 </div>
-                <p className="text-sm font-semibold text-white truncate text-center">{art.name}</p>
-                <p className="text-xs text-zinc-400 mt-0.5 font-mono-tabular text-center">
-                  {art.tracks.length} {translate(lang, 'tracks')}
-                </p>
+              ))}
+            </div>
+            {groupedArtists.length > visibleLimit && (
+              <button
+                type="button"
+                onClick={() => setVisibleLimit((c) => c + 60)}
+                className="w-full min-h-[44px] px-4 rounded-2xl bg-zinc-900/90 hover:bg-zinc-800 border border-white/10 text-xs font-semibold text-zinc-200 inline-flex items-center justify-center gap-2"
+              >
+                <ArrowUp className="w-3.5 h-3.5" style={{ color: accentColor }} />
+                <span>
+                  {es
+                    ? `Cargar más artistas (${groupedArtists.length - visibleLimit} restantes)`
+                    : `Load more artists (${groupedArtists.length - visibleLimit} remaining)`}
+                </span>
               </button>
-            ))}
+            )}
+            {remoteSection('artist')}
           </div>
-          {remoteSection('artist')}
-          </>
         )
       ) : activeChip === 'albums' ? (
         groupedAlbums.length === 0 && !isSearching ? (
@@ -299,32 +417,64 @@ export const SearchView: React.FC<SearchViewProps> = ({
             <p className="text-sm">{translate(lang, 'noResults')}</p>
           </div>
         ) : (
-          <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3">
-            {groupedAlbums.map((alb) => (
-              <button
-                key={`sr_alb_${alb.name}`}
-                type="button"
-                {...createCalmTapHandler(() =>
-                  onOpenCollection({
-                    kind: 'album',
-                    title: alb.name,
-                    artist: alb.artist,
-                    cover: alb.tracks[0]?.cover,
-                    tracks: alb.tracks,
-                  })
-                )}
-                className="text-left rounded-2xl bg-zinc-900/60 hover:bg-zinc-900 border border-white/5 hover:border-white/15 p-3 transition-colors select-none touch-pan-y"
-              >
-                <div className="aspect-square rounded-xl overflow-hidden border border-white/10 mb-3 bg-zinc-950">
-                  <CoverArt track={alb.tracks[0]} alt={alb.name} className="w-full h-full" rounded="rounded-xl" />
+          <div className="space-y-3">
+            <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3 sm:gap-4">
+              {groupedAlbums.slice(0, visibleLimit).map((alb) => (
+                <div
+                  key={`sr_alb_${alb.name}`}
+                  role="button"
+                  tabIndex={0}
+                  {...createCalmTapHandler(() =>
+                    onOpenCollection({
+                      kind: 'album',
+                      title: alb.name,
+                      artist: alb.artist,
+                      cover: alb.tracks[0]?.cover,
+                      tracks: alb.tracks,
+                    })
+                  )}
+                  className="group relative aspect-square rounded-2xl overflow-hidden bg-zinc-900 border border-white/[0.08] hover:border-white/20 transition-all cursor-pointer select-none shadow-lg touch-pan-y"
+                >
+                  <CoverArt track={alb.tracks[0]} alt={alb.name} className="w-full h-full" rounded="rounded-none" />
+                  <div className="absolute inset-0 bg-gradient-to-t from-black/92 via-black/35 to-transparent pointer-events-none" />
+                  {alb.tracks[0] && (
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onOpenContext(alb.tracks[0]);
+                      }}
+                      className="absolute top-1.5 right-1.5 w-8 h-8 rounded-full bg-black/65 backdrop-blur-sm border border-white/10 text-white hover:bg-black/90 flex items-center justify-center opacity-95 sm:opacity-0 sm:group-hover:opacity-100 focus:opacity-100 transition-opacity z-10"
+                      aria-label={`Opciones · ${alb.name}`}
+                    >
+                      <MoreVertical className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+                  <div className="absolute inset-x-0 bottom-0 p-2 sm:p-2.5 pointer-events-none">
+                    <p className="text-xs sm:text-[13px] font-bold text-white truncate leading-tight">
+                      {alb.name}
+                    </p>
+                    <p className="text-[11px] text-zinc-300 truncate mt-0.5">
+                      {alb.artist || `${alb.tracks.length} ${translate(lang, 'tracks')}`}
+                    </p>
+                  </div>
                 </div>
-                <p className="text-sm font-semibold text-white truncate">{alb.name}</p>
-                <p className="text-xs text-zinc-400 truncate mt-0.5">{alb.artist}</p>
-                <p className="text-[11px] text-zinc-500 mt-0.5 font-mono-tabular">
-                  {alb.tracks.length} {translate(lang, 'tracks')}
-                </p>
+              ))}
+            </div>
+            {groupedAlbums.length > visibleLimit && (
+              <button
+                type="button"
+                onClick={() => setVisibleLimit((c) => c + 60)}
+                className="w-full min-h-[44px] px-4 rounded-2xl bg-zinc-900/90 hover:bg-zinc-800 border border-white/10 text-xs font-semibold text-zinc-200 inline-flex items-center justify-center gap-2"
+              >
+                <ArrowUp className="w-3.5 h-3.5" style={{ color: accentColor }} />
+                <span>
+                  {es
+                    ? `Cargar más álbumes (${groupedAlbums.length - visibleLimit} restantes)`
+                    : `Load more albums (${groupedAlbums.length - visibleLimit} remaining)`}
+                </span>
               </button>
-            ))}
+            )}
           </div>
         )
       ) : tracks.length === 0 && !isSearching ? (
@@ -333,60 +483,115 @@ export const SearchView: React.FC<SearchViewProps> = ({
           <p className="text-sm">{translate(lang, 'noResults')}</p>
         </div>
       ) : (
-        <div className="divide-y divide-white/[0.05] rounded-2xl bg-[#0e0e10] border border-white/[0.06] overflow-hidden">
-          {tracks.map((track, idx) => {
-            const active = track.id === currentTrackId;
-            return (
-              <div
-                key={`${track.id}_${idx}`}
-                {...createCalmTapHandler(() => onPlayQueue(tracks, idx))}
-                role="button"
-                tabIndex={0}
-                className={`flex items-center gap-3.5 px-4 py-2.5 cursor-pointer hover:bg-white/[0.04] transition-colors select-none touch-pan-y ${
-                  active ? 'bg-white/[0.06]' : ''
-                }`}
-              >
-                <CoverArt track={track} alt={track.title} className="w-12 h-12" rounded="rounded-lg" />
-                <div className="min-w-0 flex-1">
-                  <p className="text-sm font-semibold truncate" style={active ? { color: accentColor } : undefined}>
-                    {track.title}
-                  </p>
-                  <p className="text-xs text-zinc-400 truncate mt-0.5">
-                    {track.artist || 'Unknown'}
-                    {showPlatformTag ? ` · ${(track.platform === 'youtube' ? 'YT MUSIC' : String(track.platform || 'youtube').toUpperCase())}` : ''}
-                    {track.album ? ` · ${track.album}` : ''}
-                  </p>
+        <div className="space-y-2.5">
+          <div className="divide-y divide-white/[0.05] rounded-2xl bg-[#0e0e10] border border-white/[0.06] overflow-hidden">
+            {safeTracks.slice(0, visibleLimit).map((track, idx) => {
+              const active = track.id === currentTrackId;
+              return (
+                <div
+                  key={`${track.id}_${idx}`}
+                  {...createCalmTapHandler(() => onPlayQueue(safeTracks, idx))}
+                  role="button"
+                  tabIndex={0}
+                  className={`flex items-center gap-3.5 px-4 py-2.5 cursor-pointer hover:bg-white/[0.04] transition-colors select-none touch-pan-y ${
+                    active ? 'bg-white/[0.06]' : ''
+                  }`}
+                >
+                  <CoverArt track={track} alt={track.title} className="w-12 h-12" rounded="rounded-lg" zoom />
+                  <div className="min-w-0 flex-1">
+                    <p className="text-sm font-semibold truncate" style={active ? { color: accentColor } : undefined}>
+                      {track.title}
+                    </p>
+                    <p className="text-xs text-zinc-400 truncate mt-0.5">
+                      {track.artist || 'Unknown'}
+                      {showPlatformTag ? ` · ${(track.platform === 'youtube' ? 'YT MUSIC' : String(track.platform || 'youtube').toUpperCase())}` : ''}
+                      {track.album ? ` · ${track.album}` : ''}
+                    </p>
+                  </div>
+                  <span className="text-xs font-mono-tabular text-zinc-500 hidden sm:inline shrink-0">
+                    {track.duration > 0 ? formatTime(track.duration) : 'LIVE'}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onStartRadio(track);
+                    }}
+                    className="min-w-[44px] min-h-[44px] flex items-center justify-center rounded-full text-zinc-400 hover:text-white hover:bg-white/10 transition-colors shrink-0"
+                    aria-label={`${translate(lang, 'startRadio')} · ${track.title}`}
+                    title={translate(lang, 'startRadio')}
+                  >
+                    <Radio className="w-4 h-4" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onOpenContext(track);
+                    }}
+                    className="min-w-[44px] min-h-[44px] flex items-center justify-center rounded-full text-zinc-400 hover:text-white hover:bg-white/10 transition-colors shrink-0"
+                    aria-label="Track options"
+                  >
+                    <MoreVertical className="w-4 h-4" />
+                  </button>
                 </div>
-                <span className="text-xs font-mono-tabular text-zinc-500 hidden sm:inline shrink-0">
-                  {track.duration > 0 ? formatTime(track.duration) : 'LIVE'}
+              );
+            })}
+          </div>
+
+          <div
+            ref={loadSentinelRef}
+            onTouchStart={(e) => {
+              if (e.touches.length !== 1) return;
+              swipeUpStartRef.current = {
+                x: e.touches[0].clientX,
+                y: e.touches[0].clientY,
+                time: Date.now(),
+              };
+            }}
+            onTouchEnd={(e) => {
+              const st = swipeUpStartRef.current;
+              swipeUpStartRef.current = null;
+              if (!st || e.changedTouches.length !== 1) return;
+              const t = e.changedTouches[0];
+              const dy = t.clientY - st.y;
+              const dx = t.clientX - st.x;
+              if (dy < -36 && Math.abs(dy) > Math.abs(dx) && Date.now() - st.time < 900) {
+                setVisibleLimit((c) => c + 60);
+              }
+            }}
+            className="touch-pan-y"
+          >
+            {safeTracks.length > visibleLimit && (
+              <button
+                type="button"
+                onClick={() => setVisibleLimit((c) => c + 60)}
+                className="w-full min-h-[44px] px-4 rounded-2xl bg-zinc-900/90 hover:bg-zinc-800 border border-white/10 text-xs font-semibold text-zinc-200 inline-flex items-center justify-center gap-2"
+              >
+                <ArrowUp className="w-3.5 h-3.5" style={{ color: accentColor }} />
+                <span>
+                  {resolveLanguage(lang) === 'es'
+                    ? `Desliza arriba o pulsa para cargar más (${safeTracks.length - visibleLimit} restantes)`
+                    : `Swipe up or tap to load more (${safeTracks.length - visibleLimit} remaining)`}
                 </span>
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    onStartRadio(track);
-                  }}
-                  className="min-w-[44px] min-h-[44px] flex items-center justify-center rounded-full text-zinc-400 hover:text-white hover:bg-white/10 transition-colors shrink-0"
-                  aria-label={`${translate(lang, 'startRadio')} · ${track.title}`}
-                  title={translate(lang, 'startRadio')}
-                >
-                  <Radio className="w-4 h-4" />
-                </button>
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    onOpenContext(track);
-                  }}
-                  className="min-w-[44px] min-h-[44px] flex items-center justify-center rounded-full text-zinc-400 hover:text-white hover:bg-white/10 transition-colors shrink-0"
-                  aria-label="Track options"
-                >
-                  <MoreVertical className="w-4 h-4" />
-                </button>
-              </div>
-            );
-          })}
+              </button>
+            )}
+          </div>
         </div>
+      )}
+      {onAddTrackToPlaylist && (
+        <PlaylistSongAdderModal
+          isOpen={adderModalOpen}
+          lang={lang}
+          accentColor={accentColor}
+          playlists={safePlaylists}
+          allTracks={allTracks && allTracks.length ? allTracks : safeTracks}
+          initialPlaylistId={adderPlaylistId}
+          onClose={() => setAdderModalOpen(false)}
+          onAddTrackToPlaylist={onAddTrackToPlaylist}
+          onRemoveTrackFromPlaylist={onRemoveTrackFromPlaylist}
+          onCreatePlaylist={onCreatePlaylist}
+        />
       )}
     </div>
   );
