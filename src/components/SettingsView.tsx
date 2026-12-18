@@ -5,6 +5,7 @@ import {
   BatteryCharging,
   Bell,
   Bluetooth,
+  Bookmark,
   Brush,
   ChevronLeft,
   ChevronRight,
@@ -72,9 +73,13 @@ import type {
   PlatformId,
   PlayerBackground,
   PlayerLayout,
+  Playlist,
+  RemoteCollection,
   RestoreMode,
   SettingsSubpageKey,
+  SpeedDialItem,
   StreamingSettings,
+  Track,
   UserProfile,
 } from '../types';
 
@@ -180,6 +185,16 @@ interface SettingsViewProps {
   onTriggerAudioFolderImport: () => void;
   onBack?: () => void;
   onToast: (msg: string) => void;
+  initialSubpage?: SettingsSubpageKey | null;
+  onConsumeInitialSubpage?: () => void;
+  speedDialItems?: SpeedDialItem[];
+  onToggleSpeedDialItem?: (item: SpeedDialItem) => void;
+  onClearSpeedDial?: () => void;
+  playlists?: Playlist[];
+  allTracks?: Track[];
+  subscriptions?: RemoteCollection[];
+  onRemoveSubscription?: (sub: RemoteCollection) => void;
+  onClearSubscriptions?: () => void;
 }
 
 export const SettingsView: React.FC<SettingsViewProps> = ({
@@ -245,13 +260,30 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   onTriggerAudioFolderImport,
   onBack,
   onToast,
+  initialSubpage = null,
+  onConsumeInitialSubpage,
+  speedDialItems = [],
+  onToggleSpeedDialItem,
+  onClearSpeedDial,
+  playlists = [],
+  allTracks = [],
+  subscriptions = [],
+  onRemoveSubscription,
+  onClearSubscriptions,
 }) => {
-  const [subpage, setSubpage] = useState<SettingsSubpageKey | null>(null);
+  const [subpage, setSubpage] = useState<SettingsSubpageKey | null>(initialSubpage);
+  const [confirmClearSubs, setConfirmClearSubs] = useState(false);
   const [settingsQuery, setSettingsQuery] = useState('');
   const settingsRootRef = useRef<HTMLDivElement | null>(null);
   const [ytmCookie, setYtmCookie] = useState(() => loadYtmCookie());
   const [ytmBusy, setYtmBusy] = useState(false);
   const [ytmStatus, setYtmStatus] = useState(() => localStorage.getItem(YTM_STATUS_KEY) || '');
+  useEffect(() => {
+    if (initialSubpage) {
+      setSubpage(initialSubpage);
+      onConsumeInitialSubpage?.();
+    }
+  }, [initialSubpage, onConsumeInitialSubpage]);
   // Filter the settings list by text: hides non-matching rows and empty groups
   useEffect(() => {
     const root = settingsRootRef.current;
@@ -418,6 +450,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       other_library: es ? 'Otros ajustes de biblioteca' : 'Other library settings',
       lastfm: 'Last.fm',
       ytmusic: 'YouTube Music',
+      speed_dial: es ? 'Marcador rápido y suscripciones' : 'Speed dial & subscriptions',
       app_info: es ? 'Información de la app' : 'App Info',
     };
 
@@ -890,6 +923,32 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     {playerBg === b && <span style={{ color: accentColor }}>✓</span>}
                   </button>
                 ))}
+              </div>
+            </div>
+            <div>
+              <p className="text-xs font-medium text-zinc-400 mb-2">
+                {es ? 'Forma del minirreproductor' : 'Mini-player shape'}
+              </p>
+              <div className="divide-y divide-white/5 rounded-2xl bg-zinc-900/70 border border-white/10 overflow-hidden">
+                {(
+                  [
+                    ['capsule', es ? 'Cápsula (semitransparente)' : 'Capsule (translucent)'],
+                    ['rectangular', es ? 'Rectangular (semitransparente)' : 'Rectangular (translucent)'],
+                  ] as const
+                ).map(([shape, label]) => {
+                  const active = (displaySettings.miniPlayerShape || 'capsule') === shape;
+                  return (
+                    <button
+                      key={shape}
+                      type="button"
+                      onClick={() => onUpdateDisplaySettings({ miniPlayerShape: shape })}
+                      className="w-full flex items-center justify-between px-4 py-3.5 hover:bg-white/[0.04]"
+                    >
+                      <span className="text-sm font-semibold text-white">{label}</span>
+                      {active && <span style={{ color: accentColor }}>✓</span>}
+                    </button>
+                  );
+                })}
               </div>
             </div>
           </div>
@@ -1389,6 +1448,275 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           </div>
         )}
 
+        {subpage === 'speed_dial' && (() => {
+          const speedDialVisible = displaySettings.showSpeedDial !== false;
+          const speedDialLimit = displaySettings.speedDialLimit || 9;
+          const pinnedKeys = new Set(
+            speedDialItems.map((it) => `${it.kind}:${String(it.id || it.title).toLowerCase()}`)
+          );
+          const artistSuggestions = Array.from(
+            new Set(
+              allTracks
+                .map((t) => String(t.artist || '').trim())
+                .filter((a) => a && a.length > 1)
+            )
+          ).slice(0, 20);
+
+          return (
+            <div className="space-y-5">
+              {/* Show/Hide & Count */}
+              <div className="divide-y divide-white/5 rounded-2xl bg-zinc-900/70 border border-white/10 overflow-hidden">
+                <div className="px-4 py-3.5 flex items-center justify-between gap-3">
+                  <div className="min-w-0">
+                    <p className="text-sm font-semibold text-white">
+                      {es ? 'Mostrar Marcador rápido en Inicio' : 'Show Speed dial on Home'}
+                    </p>
+                    <p className="text-xs text-zinc-400">
+                      {es
+                        ? 'Reemplaza la lista de selección rápida con accesos fijados en cuadrícula'
+                        : 'Replaces quick picks with pinned grid shortcuts'}
+                    </p>
+                  </div>
+                  <Toggle
+                    active={speedDialVisible}
+                    onClick={() =>
+                      onUpdateDisplaySettings({ showSpeedDial: !speedDialVisible })
+                    }
+                    label={es ? 'Mostrar Marcador rápido' : 'Show Speed dial'}
+                  />
+                </div>
+
+                <div className="px-4 py-3.5 space-y-2.5">
+                  <p className="text-sm font-semibold text-white">
+                    {es ? 'Cantidad de accesos' : 'Number of shortcuts'}
+                  </p>
+                  <div className="grid grid-cols-3 gap-2">
+                    {([6, 9, 12] as const).map((cnt) => {
+                      const active = speedDialLimit === cnt;
+                      return (
+                        <button
+                          key={cnt}
+                          type="button"
+                          onClick={() => onUpdateDisplaySettings({ speedDialLimit: cnt })}
+                          className={`min-h-[38px] rounded-xl text-xs font-semibold border transition-colors ${
+                            active
+                              ? 'text-black border-transparent'
+                              : 'bg-zinc-950/70 text-zinc-300 border-white/10 hover:text-white'
+                          }`}
+                          style={active ? { backgroundColor: accentColor } : undefined}
+                        >
+                          {cnt} {es ? 'cuadros' : 'tiles'}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              </div>
+
+              {/* Pinned items */}
+              <div className="rounded-2xl bg-zinc-900/70 border border-white/10 p-4 space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <p className="text-sm font-semibold text-white">
+                    {es ? `Fijados (${speedDialItems.length})` : `Pinned (${speedDialItems.length})`}
+                  </p>
+                  {speedDialItems.length > 0 && onClearSpeedDial && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onClearSpeedDial();
+                        onToast(es ? 'Marcador rápido limpiado' : 'Speed dial cleared');
+                      }}
+                      className="text-xs font-semibold text-rose-400 hover:text-rose-300"
+                    >
+                      {es ? 'Limpiar todos' : 'Clear all'}
+                    </button>
+                  )}
+                </div>
+
+                {speedDialItems.length === 0 ? (
+                  <p className="text-xs text-zinc-400">
+                    {es
+                      ? 'Sin elementos fijados manualmente: se muestran tus playlists y canciones recientes automáticamente.'
+                      : 'No manually pinned items: your playlists and recent songs fill the grid automatically.'}
+                  </p>
+                ) : (
+                  <div className="space-y-1.5">
+                    {speedDialItems.map((it) => (
+                      <div
+                        key={`${it.kind}_${it.id}_${it.title}`}
+                        className="flex items-center justify-between gap-2 rounded-xl bg-zinc-950/70 border border-white/5 px-3 py-2"
+                      >
+                        <div className="min-w-0">
+                          <p className="text-xs font-semibold text-white truncate">{it.title}</p>
+                          <p className="text-[11px] text-zinc-400 capitalize">{it.kind}</p>
+                        </div>
+                        {onToggleSpeedDialItem && (
+                          <button
+                            type="button"
+                            onClick={() => onToggleSpeedDialItem(it)}
+                            className="w-8 h-8 rounded-full bg-rose-500/15 hover:bg-rose-500/25 text-rose-400 flex items-center justify-center shrink-0"
+                            aria-label={es ? `Quitar ${it.title}` : `Remove ${it.title}`}
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              {/* Pin playlists */}
+              {onToggleSpeedDialItem && playlists.length > 0 && (
+                <div className="rounded-2xl bg-zinc-900/70 border border-white/10 p-4 space-y-2.5">
+                  <p className="text-sm font-semibold text-white">
+                    {es ? 'Fijar playlists en Marcador rápido' : 'Pin playlists to Speed dial'}
+                  </p>
+                  <div className="flex flex-wrap gap-2">
+                    {playlists.map((pl) => {
+                      const active = pinnedKeys.has(`playlist:${pl.id.toLowerCase()}`);
+                      return (
+                        <button
+                          key={pl.id}
+                          type="button"
+                          onClick={() =>
+                            onToggleSpeedDialItem({
+                              id: pl.id,
+                              kind: 'playlist',
+                              title: pl.name,
+                              subtitle: `${pl.tracks.length} ${es ? 'pistas' : 'tracks'}`,
+                              cover: pl.tracks[0]?.cover,
+                            })
+                          }
+                          className={`min-h-[34px] px-3 rounded-xl text-xs font-semibold border transition-colors ${
+                            active
+                              ? 'text-black border-transparent'
+                              : 'bg-zinc-950/70 text-zinc-200 border-white/10 hover:border-white/25'
+                          }`}
+                          style={active ? { backgroundColor: accentColor } : undefined}
+                        >
+                          {pl.name}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              {/* Pin artists */}
+              {onToggleSpeedDialItem && artistSuggestions.length > 0 && (
+                <div className="rounded-2xl bg-zinc-900/70 border border-white/10 p-4 space-y-2.5">
+                  <p className="text-sm font-semibold text-white">
+                    {es ? 'Fijar artistas en Marcador rápido' : 'Pin artists to Speed dial'}
+                  </p>
+                  <div className="flex flex-wrap gap-2">
+                    {artistSuggestions.map((artist) => {
+                      const active = pinnedKeys.has(`artist:${artist.toLowerCase()}`);
+                      return (
+                        <button
+                          key={artist}
+                          type="button"
+                          onClick={() =>
+                            onToggleSpeedDialItem({
+                              id: artist,
+                              kind: 'artist',
+                              title: artist,
+                            })
+                          }
+                          className={`min-h-[34px] px-3 rounded-xl text-xs font-semibold border transition-colors ${
+                            active
+                              ? 'text-black border-transparent'
+                              : 'bg-zinc-950/70 text-zinc-200 border-white/10 hover:border-white/25'
+                          }`}
+                          style={active ? { backgroundColor: accentColor } : undefined}
+                        >
+                          {artist}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              {/* Subscriptions management (delete individual or all) */}
+              <div className="rounded-2xl bg-zinc-900/70 border border-white/10 p-4 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <p className="text-sm font-semibold text-white">
+                    {es ? `Suscripciones (${subscriptions.length})` : `Subscriptions (${subscriptions.length})`}
+                  </p>
+                  {subscriptions.length > 0 && (onClearSubscriptions || onRemoveSubscription) && (
+                    confirmClearSubs ? (
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (onClearSubscriptions) {
+                              onClearSubscriptions();
+                            } else if (onRemoveSubscription) {
+                              subscriptions.forEach((s) => onRemoveSubscription(s));
+                            }
+                            setConfirmClearSubs(false);
+                          }}
+                          className="min-h-[30px] px-3 rounded-full bg-rose-500 text-[11px] font-bold text-white"
+                        >
+                          {es ? 'Sí, eliminar todas' : 'Yes, delete all'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setConfirmClearSubs(false)}
+                          className="min-h-[30px] px-3 rounded-full bg-white/10 text-[11px] font-semibold text-zinc-200"
+                        >
+                          {es ? 'Cancelar' : 'Cancel'}
+                        </button>
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => setConfirmClearSubs(true)}
+                        className="text-xs font-semibold text-rose-400 hover:text-rose-300"
+                      >
+                        {es ? 'Eliminar todas' : 'Delete all'}
+                      </button>
+                    )
+                  )}
+                </div>
+
+                {subscriptions.length === 0 ? (
+                  <p className="text-xs text-zinc-400">
+                    {es ? 'No tienes suscripciones activas.' : 'You have no active subscriptions.'}
+                  </p>
+                ) : (
+                  <div className="space-y-1.5">
+                    {subscriptions.map((sub) => (
+                      <div
+                        key={`${sub.kind}_${sub.id}`}
+                        className="flex items-center justify-between gap-2 rounded-xl bg-zinc-950/70 border border-white/5 px-3 py-2"
+                      >
+                        <div className="min-w-0">
+                          <p className="text-xs font-semibold text-white truncate">{sub.title}</p>
+                          <p className="text-[11px] text-zinc-400">
+                            {sub.kind === 'artist' ? (es ? 'Artista' : 'Artist') : 'Playlist'}
+                          </p>
+                        </div>
+                        {onRemoveSubscription && (
+                          <button
+                            type="button"
+                            onClick={() => onRemoveSubscription(sub)}
+                            className="w-8 h-8 rounded-full bg-rose-500/15 hover:bg-rose-500/25 text-rose-400 flex items-center justify-center shrink-0"
+                            aria-label={es ? `Eliminar suscripción ${sub.title}` : `Delete subscription ${sub.title}`}
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </div>
+          );
+        })()}
+
         {subpage === 'app_info' && (
           <div className="space-y-4">
             <div className="rounded-2xl bg-zinc-900/70 border border-white/10 p-5 space-y-2">
@@ -1609,65 +1937,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         >
           {translate(lang, 'edit')}
         </button>
-      </div>
-
-      {/* Accent Colors directly inside Settings */}
-      <div className="settings-group space-y-2">
-        <p className="settings-group-title text-xs font-semibold text-zinc-400 px-1">
-          {es ? 'Colores y acento' : 'Colors & Accent'}
-        </p>
-        <div className="rounded-2xl bg-zinc-900/60 border border-white/5 p-4 space-y-3">
-          <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2.5 min-w-0">
-              <Palette className="settings-row-icon w-4.5 h-4.5 shrink-0" />
-              <span className="text-sm font-medium text-zinc-100 truncate">
-                {es ? 'Color de la app' : 'App accent color'}
-              </span>
-            </div>
-            <div className="flex items-center gap-2 shrink-0">
-              <span
-                className="w-3.5 h-3.5 rounded-full border border-white/30 shrink-0"
-                style={{ backgroundColor: accentColor }}
-                aria-hidden="true"
-              />
-              <span className="text-[11px] font-mono-tabular uppercase text-zinc-300">
-                {accentColor}
-              </span>
-            </div>
-          </div>
-
-          <div className="flex flex-wrap gap-2.5">
-            {ACCENT_COLOR_SWATCHES.map((c) => {
-              const selected = accentColor.toLowerCase() === c.toLowerCase();
-              return (
-                <button
-                  key={c}
-                  type="button"
-                  onClick={() => onSetAccentColor(c)}
-                  className={`w-9 h-9 rounded-full border-2 transition-transform ${
-                    selected ? 'scale-110 border-white ring-2 ring-white/30' : 'border-white/20 hover:scale-105'
-                  }`}
-                  style={{ backgroundColor: c }}
-                  aria-label={`Select accent color ${c}`}
-                  aria-pressed={selected}
-                />
-              );
-            })}
-            <label
-              className="relative w-9 h-9 rounded-full border-2 border-dashed border-white/35 hover:border-white/75 bg-zinc-950 flex items-center justify-center cursor-pointer transition-colors overflow-hidden"
-              title={es ? 'Elegir cualquier color' : 'Pick custom color'}
-            >
-              <Palette className="w-4 h-4 text-zinc-200 pointer-events-none" />
-              <input
-                type="color"
-                value={/^#[0-9a-f]{6}$/i.test(accentColor) ? accentColor : '#f59e0b'}
-                onChange={(e) => onSetAccentColor(e.target.value)}
-                className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
-                aria-label={es ? 'Elegir color personalizado' : 'Choose custom color'}
-              />
-            </label>
-          </div>
-        </div>
       </div>
 
       {/* Audio Driver (Screenshot 1) */}
@@ -2161,13 +2430,50 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           />
           <Row
             icon={Brush}
-            label={es ? 'Tema y apariencia' : 'Theme'}
+            label={es ? 'Tema, colores y acento' : 'Theme, colors & accent'}
             sub={
               es
-                ? 'Personaliza el color de acento y el fondo de la app'
-                : 'Customize the app accent color and background'
+                ? `Acento actual ${accentColor.toUpperCase()} · fondos y apariencia`
+                : `Current accent ${accentColor.toUpperCase()} · backgrounds & appearance`
             }
             onClick={() => openSub('customization')}
+          />
+          <Row
+            icon={Bookmark}
+            label={es ? 'Marcador rápido y suscripciones' : 'Speed dial & subscriptions'}
+            sub={
+              es
+                ? `${displaySettings.showSpeedDial !== false ? 'Visible' : 'Oculto'} · ${displaySettings.speedDialLimit || 9} cuadros · ${subscriptions.length} suscripciones`
+                : `${displaySettings.showSpeedDial !== false ? 'Visible' : 'Hidden'} · ${displaySettings.speedDialLimit || 9} tiles · ${subscriptions.length} subscriptions`
+            }
+            onClick={() => openSub('speed_dial')}
+          />
+          <Row
+            icon={Disc}
+            label={es ? 'Forma del reproductor' : 'Mini-player shape'}
+            detail={(displaySettings.miniPlayerShape || 'capsule') === 'capsule' ? (es ? 'Cápsula' : 'Capsule') : (es ? 'Rectangular' : 'Rectangular')}
+            onClick={() =>
+              openPicker(
+                es ? 'Forma del minirreproductor' : 'Mini-player shape',
+                displaySettings.miniPlayerShape || 'capsule',
+                [
+                  {
+                    value: 'capsule',
+                    label: es ? 'Cápsula' : 'Capsule',
+                    desc: es ? 'Bordes redondeados flotantes y semitransparente' : 'Floating pill shape with translucent glass',
+                  },
+                  {
+                    value: 'rectangular',
+                    label: es ? 'Rectangular' : 'Rectangular',
+                    desc: es ? 'Esquinas suaves estilo barra semitransparente' : 'Soft rounded rectangle with translucent glass',
+                  },
+                ],
+                (v) =>
+                  onUpdateDisplaySettings({
+                    miniPlayerShape: v as 'capsule' | 'rectangular',
+                  })
+              )
+            }
           />
           <Row icon={Eye} label={translate(lang, 'view')} onClick={() => openSub('view')} />
           <Row icon={Disc} label={translate(lang, 'playerSettings')} detail={playerLayout} onClick={() => openSub('player')} />
@@ -2273,6 +2579,12 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           <Row icon={Sliders} label={translate(lang, 'general')} detail={platform.toUpperCase()} onClick={() => openSub('general')} />
           <Row icon={Radio} label={translate(lang, 'audio')} detail={es ? 'EQ · 32 bandas' : '32-band EQ'} onClick={() => openSub('audio')} />
           <Row icon={HardDrive} label={translate(lang, 'cache')} detail={`${getStorageKb()} KB`} onClick={() => openSub('cache')} />
+          <Row
+            icon={Bookmark}
+            label={es ? 'Marcador rápido' : 'Speed dial'}
+            detail={`${displaySettings.speedDialLimit || 9}`}
+            onClick={() => openSub('speed_dial')}
+          />
           <Row icon={FileUp} label={translate(lang, 'import')} onClick={() => openSub('import_menu')} />
           <Row icon={Download} label={translate(lang, 'export')} onClick={onExportData} />
         </div>

@@ -317,42 +317,25 @@ const WaveformSeekBar: React.FC<{
         ctx.restore();
       }
 
-      // Played Namida-style animated sine wave segment (padX -> thumbX)
+      // Played straight line segment keeping the wave scrubber's gradient & energy glow (padX -> thumbX)
       const playedWidth = thumbX - padX;
       if (playedWidth > 0.5) {
-        const wavelength = 30;
-        const angularFreq = (Math.PI * 2) / wavelength;
-        const maxWaveAmp = (4.6 + (visRef.current ? smoothEnergy * 2.2 : 0)) * smoothAmp;
-        const stepPx = 1.5;
-
         ctx.save();
         ctx.beginPath();
         ctx.moveTo(padX, midY);
-
-        if (maxWaveAmp < 0.08 || prefersReducedMotion) {
-          ctx.lineTo(thumbX, midY);
-        } else {
-          const steps = Math.max(2, Math.ceil(playedWidth / stepPx));
-          for (let i = 1; i <= steps; i++) {
-            const x = Math.min(thumbX, padX + (playedWidth * i) / steps);
-            const distStart = x - padX;
-            const distEnd = thumbX - x;
-            const edgeTaper =
-              Math.min(1, distStart / 8) * Math.min(1, distEnd / 6);
-            const y = midY + Math.sin(distStart * angularFreq - phase) * maxWaveAmp * edgeTaper;
-            ctx.lineTo(x, y);
-          }
-        }
+        ctx.lineTo(thumbX, midY);
 
         if (playing || scrubbingRef.current) {
           ctx.shadowColor = `${accent}88`;
-          ctx.shadowBlur = scrubbingRef.current ? 10 : 6;
+          ctx.shadowBlur = scrubbingRef.current
+            ? 12
+            : 6 + (visRef.current ? smoothEnergy * 5 * smoothAmp : 0);
         }
         const waveGradient = ctx.createLinearGradient(padX, midY, thumbX, midY);
         waveGradient.addColorStop(0, '#38bdf8');
         waveGradient.addColorStop(1, '#f59e0b');
         ctx.strokeStyle = waveGradient;
-        ctx.lineWidth = 3;
+        ctx.lineWidth = 3.2;
         ctx.lineCap = 'round';
         ctx.lineJoin = 'round';
         ctx.stroke();

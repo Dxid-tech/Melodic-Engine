@@ -4,6 +4,9 @@ import {
   ArrowDown,
   ArrowUp,
   ArrowUpDown,
+  Bell,
+  BellRing,
+  CheckSquare,
   ChevronRight,
   Download,
   ExternalLink,
@@ -23,6 +26,8 @@ import {
   Search,
   Shuffle,
   SlidersHorizontal,
+  Square,
+  Trash2,
   UserPlus,
   Users,
   X,
@@ -41,6 +46,7 @@ import type {
   LibrarySubtab,
   Playlist,
   RegisteredFolder,
+  RemoteCollection,
   SortMode,
   Track,
 } from '../types';
@@ -85,6 +91,10 @@ interface LibraryViewProps {
   onAddTrackToPlaylist?: (playlistId: string, track: Track) => void;
   onRemoveTrackFromPlaylist?: (playlistId: string, trackId: string) => void;
   onCreatePlaylistWithReturn?: (name: string) => Playlist | void;
+  subscriptions?: RemoteCollection[];
+  onOpenSubscription?: (item: RemoteCollection) => void;
+  onToggleSubscribe?: (item: RemoteCollection) => void;
+  onClearSubscriptions?: () => void;
 }
 
 interface ArtistEntry {
@@ -151,6 +161,10 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
   onAddTrackToPlaylist,
   onRemoveTrackFromPlaylist,
   onCreatePlaylistWithReturn,
+  subscriptions = [],
+  onOpenSubscription,
+  onToggleSubscribe,
+  onClearSubscriptions,
 }) => {
   const es = resolveLanguage(lang) === 'es';
   const [visibleSongsCount, setVisibleSongsCount] = useState(80);
@@ -158,6 +172,11 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
   const [playlistQuery, setPlaylistQuery] = useState('');
   const [adderModalOpen, setAdderModalOpen] = useState(false);
   const [adderPlaylistId, setAdderPlaylistId] = useState<string | null>(null);
+  const [songSelectMode, setSongSelectMode] = useState(false);
+  const [selectedSongIds, setSelectedSongIds] = useState<Set<string>>(() => new Set());
+  const [confirmDeleteSongs, setConfirmDeleteSongs] = useState(false);
+  const [confirmDeleteFolderId, setConfirmDeleteFolderId] = useState<string | null>(null);
+  const [confirmClearSubs, setConfirmClearSubs] = useState(false);
   const [collectionMenu, setCollectionMenu] = useState<{
     title: string;
     subtitle?: string;
@@ -217,6 +236,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
   };
   const subtabs: Array<{ id: LibrarySubtab; label: string }> = [
     { id: 'artists', label: translate(lang, 'artists') },
+    { id: 'subscriptions', label: es ? 'Suscripciones' : 'Subscriptions' },
     { id: 'songs', label: translate(lang, 'allSongs') },
     { id: 'playlists', label: translate(lang, 'playlists') },
     { id: 'folders', label: translate(lang, 'folders') },
@@ -311,6 +331,11 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
 
   useEffect(() => {
     setVisibleSongsCount(80);
+    setSongSelectMode(false);
+    setSelectedSongIds(new Set());
+    setConfirmDeleteSongs(false);
+    setConfirmDeleteFolderId(null);
+    setConfirmClearSubs(false);
   }, [subtab, sortMode, sortAsc]);
 
   useEffect(() => {
@@ -331,43 +356,183 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
   const TrackListRows = ({ tracks }: { tracks: Track[] }) => {
     const visibleTracks = tracks.slice(0, visibleSongsCount);
     const remaining = Math.max(0, tracks.length - visibleSongsCount);
+    const localInList = tracks.filter((t) => t.platform === 'local');
+    const allMarked = tracks.length > 0 && tracks.every((t) => selectedSongIds.has(t.id));
+
     return (
       <div className="space-y-2">
-        <div className="flex items-center justify-between px-1 pb-1 text-xs text-zinc-400">
+        <div className="flex flex-wrap items-center justify-between gap-2 px-1 pb-1 text-xs text-zinc-400">
           <span className="font-mono-tabular">
             {tracks.length} {translate(lang, 'tracks').toLowerCase()}
           </span>
-          <button
-            type="button"
-            onClick={onCycleSort}
-            className="inline-flex items-center gap-1.5 text-zinc-200 font-medium hover:text-white"
-          >
-            <ArrowUpDown className="w-3.5 h-3.5" />
-            <span>{sortLabel}</span>
-          </button>
+          <div className="flex flex-wrap items-center gap-1.5">
+            {songSelectMode ? (
+              <>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setConfirmDeleteSongs(false);
+                    if (allMarked) {
+                      setSelectedSongIds(new Set());
+                    } else {
+                      setSelectedSongIds(new Set(tracks.map((t) => t.id)));
+                    }
+                  }}
+                  className="min-h-[30px] px-2.5 rounded-full bg-white/10 hover:bg-white/15 border border-white/15 text-[11px] font-semibold text-white inline-flex items-center gap-1.5"
+                >
+                  {allMarked ? <CheckSquare className="w-3.5 h-3.5" /> : <Square className="w-3.5 h-3.5" />}
+                  <span>
+                    {allMarked
+                      ? es
+                        ? 'Desmarcar todas'
+                        : 'Clear all'
+                      : es
+                      ? `Marcar todas (${tracks.length})`
+                      : `Select all (${tracks.length})`}
+                  </span>
+                </button>
+                {localInList.length > 0 && localInList.length < tracks.length && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setConfirmDeleteSongs(false);
+                      setSelectedSongIds(new Set(localInList.map((t) => t.id)));
+                    }}
+                    className="min-h-[30px] px-2.5 rounded-full bg-white/10 hover:bg-white/15 border border-white/10 text-[11px] font-semibold text-zinc-200"
+                  >
+                    {es ? `Locales (${localInList.length})` : `Local (${localInList.length})`}
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSongSelectMode(false);
+                    setSelectedSongIds(new Set());
+                    setConfirmDeleteSongs(false);
+                  }}
+                  className="min-w-[30px] min-h-[30px] rounded-full bg-white/5 hover:bg-white/10 text-zinc-300 flex items-center justify-center"
+                  aria-label={es ? 'Cancelar selección' : 'Cancel selection'}
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </>
+            ) : (
+              <>
+                {tracks.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSongSelectMode(true);
+                      setSelectedSongIds(new Set());
+                      setConfirmDeleteSongs(false);
+                    }}
+                    className="min-h-[30px] px-2.5 rounded-full bg-white/[0.06] hover:bg-white/[0.12] border border-white/10 text-[11px] font-semibold text-zinc-200 inline-flex items-center gap-1"
+                  >
+                    <CheckSquare className="w-3.5 h-3.5" />
+                    <span>{es ? 'Seleccionar' : 'Select'}</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={onCycleSort}
+                  className="inline-flex items-center gap-1.5 text-zinc-200 font-medium hover:text-white pl-1"
+                >
+                  <ArrowUpDown className="w-3.5 h-3.5" />
+                  <span>{sortLabel}</span>
+                </button>
+              </>
+            )}
+          </div>
         </div>
+
+        {songSelectMode && selectedSongIds.size > 0 && (
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl bg-rose-500/12 border border-rose-500/30 px-3.5 py-2.5">
+            <span className="text-xs font-semibold text-rose-200">
+              {es
+                ? `${selectedSongIds.size} de ${tracks.length} marcadas`
+                : `${selectedSongIds.size} of ${tracks.length} selected`}
+            </span>
+            {confirmDeleteSongs ? (
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const toRemove = tracks.filter((t) => selectedSongIds.has(t.id));
+                    onRemoveLocalTracks(toRemove);
+                    setSongSelectMode(false);
+                    setSelectedSongIds(new Set());
+                    setConfirmDeleteSongs(false);
+                  }}
+                  className="min-h-[32px] px-3 rounded-full bg-rose-500 hover:bg-rose-400 text-xs font-bold text-white"
+                >
+                  {es ? 'Sí, eliminar' : 'Yes, delete'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setConfirmDeleteSongs(false)}
+                  className="min-h-[32px] px-3 rounded-full bg-white/10 text-xs font-semibold text-zinc-200"
+                >
+                  {es ? 'Cancelar' : 'Cancel'}
+                </button>
+              </div>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setConfirmDeleteSongs(true)}
+                className="min-h-[32px] px-3 rounded-full bg-rose-500/20 hover:bg-rose-500/30 border border-rose-500/40 text-xs font-semibold text-rose-300 inline-flex items-center gap-1.5"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                <span>{es ? `Eliminar (${selectedSongIds.size})` : `Delete (${selectedSongIds.size})`}</span>
+              </button>
+            )}
+          </div>
+        )}
 
         <div className="divide-y divide-white/[0.04]">
           {visibleTracks.map((track, idx) => {
             const active = track.id === currentTrackId;
+            const checked = selectedSongIds.has(track.id);
             const badge = getTrackCodecBadge(track);
+            const onRowTap = () => {
+              if (songSelectMode) {
+                setConfirmDeleteSongs(false);
+                setSelectedSongIds((prev) => {
+                  const next = new Set(prev);
+                  if (next.has(track.id)) next.delete(track.id);
+                  else next.add(track.id);
+                  return next;
+                });
+              } else {
+                onPlayQueue(tracks, idx);
+              }
+            };
             return (
               <div
                 key={`${track.id}_${idx}`}
                 role="button"
                 tabIndex={0}
-                {...createCalmTapHandler(() => onPlayQueue(tracks, idx))}
+                {...createCalmTapHandler(onRowTap)}
                 className={`flex items-center gap-3 py-2.5 px-2 -mx-2 rounded-2xl cursor-pointer transition-colors hover:bg-white/[0.04] select-none touch-pan-y ${
-                  active ? 'bg-white/[0.06]' : ''
+                  songSelectMode && checked ? 'bg-rose-500/10' : active ? 'bg-white/[0.06]' : ''
                 }`}
               >
+                {songSelectMode && (
+                  <span className="shrink-0 text-rose-400">
+                    {checked ? (
+                      <CheckSquare className="w-5 h-5" />
+                    ) : (
+                      <Square className="w-5 h-5 text-zinc-500" />
+                    )}
+                  </span>
+                )}
+
                 <CoverArt track={track} alt={track.title} className="w-12 h-12 shrink-0" rounded="rounded-xl" zoom />
 
                 <div className="min-w-0 flex-1">
                   <div className="flex items-center gap-2 min-w-0">
                     <p
                       className="text-sm font-semibold text-white truncate"
-                      style={active ? { color: accentColor } : undefined}
+                      style={active && !songSelectMode ? { color: accentColor } : undefined}
                     >
                       {track.title}
                     </p>
@@ -385,17 +550,19 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                   {track.duration > 0 ? formatTime(track.duration) : 'LIVE'}
                 </span>
 
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    onOpenContext(track);
-                  }}
-                  className="min-w-[38px] min-h-[38px] flex items-center justify-center rounded-full text-zinc-400 hover:text-white hover:bg-white/10 shrink-0"
-                  aria-label="Track options"
-                >
-                  <MoreVertical className="w-4 h-4" />
-                </button>
+                {!songSelectMode && (
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onOpenContext(track);
+                    }}
+                    className="min-w-[38px] min-h-[38px] flex items-center justify-center rounded-full text-zinc-400 hover:text-white hover:bg-white/10 shrink-0"
+                    aria-label="Track options"
+                  >
+                    <MoreVertical className="w-4 h-4" />
+                  </button>
+                )}
               </div>
             );
           })}
@@ -453,6 +620,30 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
           </h1>
 
           <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              onClick={() => onSubtabChange('subscriptions')}
+              className={`relative min-w-[36px] min-h-[36px] px-2.5 rounded-full border text-xs font-semibold inline-flex items-center justify-center gap-1 transition-colors whitespace-nowrap ${
+                subtab === 'subscriptions'
+                  ? 'bg-white text-black border-white'
+                  : 'bg-white/10 border-white/10 text-white hover:bg-white/15'
+              }`}
+              aria-label={es ? 'Suscripciones' : 'Subscriptions'}
+              title={es ? 'Suscripciones' : 'Subscriptions'}
+            >
+              {subscriptions.length > 0 ? (
+                <BellRing
+                  className="w-3.5 h-3.5 shrink-0"
+                  style={subtab === 'subscriptions' ? undefined : { color: accentColor }}
+                />
+              ) : (
+                <Bell className="w-3.5 h-3.5 shrink-0" />
+              )}
+              {subscriptions.length > 0 && (
+                <span className="text-[10px] font-mono-tabular">{subscriptions.length}</span>
+              )}
+            </button>
+
             <button
               type="button"
               onClick={onCreatePlaylist}
@@ -860,17 +1051,42 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                           {es ? 'Re-autorizar' : 'Re-grant'}
                         </button>
                       )}
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          onRemoveRegisteredFolder(rf.id);
-                        }}
-                        className="w-9 h-9 rounded-full hover:bg-white/10 flex items-center justify-center text-zinc-400 hover:text-white"
-                        aria-label={translate(lang, 'remove')}
-                      >
-                        <X className="w-4 h-4" />
-                      </button>
+                      {confirmDeleteFolderId === rf.id ? (
+                        <div className="flex items-center gap-1" onClick={(e) => e.stopPropagation()}>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (matchedTracks.length) onRemoveLocalTracks(matchedTracks);
+                              onRemoveRegisteredFolder(rf.id);
+                              setConfirmDeleteFolderId(null);
+                            }}
+                            className="min-h-[30px] px-2.5 rounded-full bg-rose-500 text-[11px] font-bold text-white"
+                          >
+                            {es ? `Eliminar (${matchedTracks.length})` : `Delete (${matchedTracks.length})`}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setConfirmDeleteFolderId(null)}
+                            className="min-w-[30px] min-h-[30px] rounded-full bg-white/10 text-zinc-300 flex items-center justify-center"
+                            aria-label="Cancel"
+                          >
+                            <X className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setConfirmDeleteFolderId(rf.id);
+                          }}
+                          className="w-9 h-9 rounded-full bg-rose-500/15 hover:bg-rose-500/25 flex items-center justify-center text-rose-400"
+                          aria-label={es ? `Eliminar carpeta ${rf.name}` : `Delete folder ${rf.name}`}
+                          title={es ? 'Eliminar carpeta y sus canciones' : 'Delete folder and its songs'}
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      )}
                       <ChevronRight className="w-4 h-4 text-zinc-500" />
                     </div>
                   </div>
@@ -878,30 +1094,69 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
               })}
 
               {registeredFolders.length === 0 &&
-                sortedFolders.map(([folderName, list]) => (
-                  <div
-                    key={`exp_${folderName}`}
-                    role="button"
-                    tabIndex={0}
-                    {...createCalmTapHandler(() =>
-                      onOpenCollection({ kind: 'folder', title: folderName, tracks: list })
-                    )}
-                    className="rounded-2xl bg-zinc-900/75 hover:bg-zinc-900 border border-white/10 px-4 py-3.5 flex items-center justify-between gap-3 cursor-pointer transition-colors select-none touch-pan-y"
-                  >
-                    <div className="flex items-center gap-3.5 min-w-0">
-                      <div className="w-10 h-10 rounded-xl bg-white/10 flex items-center justify-center shrink-0">
-                        <Folder className="w-5 h-5 text-white fill-white/80" />
+                sortedFolders.map(([folderName, list]) => {
+                  const key = `exp_${folderName}`;
+                  return (
+                    <div
+                      key={key}
+                      role="button"
+                      tabIndex={0}
+                      {...createCalmTapHandler(() =>
+                        onOpenCollection({ kind: 'folder', title: folderName, tracks: list })
+                      )}
+                      className="rounded-2xl bg-zinc-900/75 hover:bg-zinc-900 border border-white/10 px-4 py-3.5 flex items-center justify-between gap-3 cursor-pointer transition-colors select-none touch-pan-y"
+                    >
+                      <div className="flex items-center gap-3.5 min-w-0">
+                        <div className="w-10 h-10 rounded-xl bg-white/10 flex items-center justify-center shrink-0">
+                          <Folder className="w-5 h-5 text-white fill-white/80" />
+                        </div>
+                        <div className="min-w-0">
+                          <p className="text-sm font-semibold text-white truncate">{folderName}</p>
+                          <p className="text-xs text-zinc-400 truncate">
+                            {list.length} {translate(lang, 'tracks')}
+                          </p>
+                        </div>
                       </div>
-                      <div className="min-w-0">
-                        <p className="text-sm font-semibold text-white truncate">{folderName}</p>
-                        <p className="text-xs text-zinc-400 truncate">
-                          {list.length} {translate(lang, 'tracks')}
-                        </p>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        {confirmDeleteFolderId === key ? (
+                          <div className="flex items-center gap-1" onClick={(e) => e.stopPropagation()}>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                onRemoveLocalTracks(list);
+                                setConfirmDeleteFolderId(null);
+                              }}
+                              className="min-h-[30px] px-2.5 rounded-full bg-rose-500 text-[11px] font-bold text-white"
+                            >
+                              {es ? `Eliminar (${list.length})` : `Delete (${list.length})`}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setConfirmDeleteFolderId(null)}
+                              className="min-w-[30px] min-h-[30px] rounded-full bg-white/10 text-zinc-300 flex items-center justify-center"
+                              aria-label="Cancel"
+                            >
+                              <X className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setConfirmDeleteFolderId(key);
+                            }}
+                            className="w-9 h-9 rounded-full bg-rose-500/15 hover:bg-rose-500/25 flex items-center justify-center text-rose-400"
+                            aria-label={es ? `Eliminar carpeta ${folderName}` : `Delete folder ${folderName}`}
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        )}
+                        <ChevronRight className="w-4 h-4 text-zinc-500 shrink-0" />
                       </div>
                     </div>
-                    <ChevronRight className="w-4 h-4 text-zinc-500 shrink-0" />
-                  </div>
-                ))}
+                  );
+                })}
             </div>
           )}
           <FolderTree tracks={allTracks} es={es} accentColor={accentColor} onOpenCollection={onOpenCollection} onRemoveTracks={onRemoveLocalTracks} />
@@ -991,8 +1246,113 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
         </div>
       )}
 
+      {/* Subscriptions View */}
+      {subtab === 'subscriptions' && (
+        <div className="space-y-3">
+          {subscriptions.length === 0 ? (
+            <div className="rounded-2xl bg-zinc-900/60 border border-white/10 py-14 px-4 flex flex-col items-center justify-center gap-2.5 text-center">
+              <Bell className="w-9 h-9 text-zinc-500" />
+              <p className="text-sm font-semibold text-white">
+                {es ? 'Sin suscripciones todavía' : 'No subscriptions yet'}
+              </p>
+              <p className="text-xs text-zinc-400 max-w-xs">
+                {es
+                  ? 'Entra en cualquier artista o cuenta y pulsa Suscribirse para tener acceso rápido aquí y en Inicio.'
+                  : 'Open any artist or account and tap Subscribe for quick access here and on Home.'}
+              </p>
+            </div>
+          ) : (
+            <>
+              <div className="flex flex-wrap items-center justify-between gap-2 px-1">
+                <span className="text-xs font-mono-tabular text-zinc-400">
+                  {subscriptions.length} {es ? 'suscripciones' : 'subscriptions'}
+                </span>
+                {(onClearSubscriptions || onToggleSubscribe) && (
+                  confirmClearSubs ? (
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (onClearSubscriptions) {
+                            onClearSubscriptions();
+                          } else if (onToggleSubscribe) {
+                            subscriptions.forEach((s) => onToggleSubscribe(s));
+                          }
+                          setConfirmClearSubs(false);
+                        }}
+                        className="min-h-[30px] px-3 rounded-full bg-rose-500 hover:bg-rose-400 text-[11px] font-bold text-white"
+                      >
+                        {es ? 'Sí, eliminar todas' : 'Yes, delete all'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setConfirmClearSubs(false)}
+                        className="min-h-[30px] px-3 rounded-full bg-white/10 text-[11px] font-semibold text-zinc-200"
+                      >
+                        {es ? 'Cancelar' : 'Cancel'}
+                      </button>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => setConfirmClearSubs(true)}
+                      className="min-h-[30px] px-3 rounded-full bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/30 text-[11px] font-semibold text-rose-300 inline-flex items-center gap-1.5"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                      <span>{es ? 'Eliminar todas' : 'Delete all'}</span>
+                    </button>
+                  )
+                )}
+              </div>
+
+              <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-5 gap-3 sm:gap-4 min-w-0">
+                {subscriptions.map((sub) => (
+                  <div
+                    key={`${sub.kind}_${sub.id}`}
+                    role="button"
+                    tabIndex={0}
+                    {...createCalmTapHandler(() => onOpenSubscription?.(sub))}
+                    className="group relative aspect-square rounded-2xl overflow-hidden bg-zinc-900 border border-white/[0.08] hover:border-white/20 transition-all cursor-pointer select-none shadow-lg touch-pan-y"
+                  >
+                    <CoverArt
+                      src={sub.cover}
+                      alt={sub.title}
+                      className="w-full h-full"
+                      rounded="rounded-none"
+                    />
+                    <div className="absolute inset-0 bg-gradient-to-t from-black/92 via-black/35 to-transparent pointer-events-none" />
+                    {onToggleSubscribe && (
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onToggleSubscribe(sub);
+                        }}
+                        className="absolute top-1.5 right-1.5 w-8 h-8 rounded-full bg-black/70 backdrop-blur-sm border border-rose-500/35 text-rose-300 hover:bg-rose-500 hover:text-white flex items-center justify-center z-10 transition-colors"
+                        aria-label={es ? `Eliminar suscripción ${sub.title}` : `Delete subscription ${sub.title}`}
+                        title={es ? 'Eliminar suscripción' : 'Delete subscription'}
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                    <div className="absolute inset-x-0 bottom-0 p-2 sm:p-2.5 pointer-events-none">
+                      <p className="text-xs sm:text-[13px] font-bold text-white truncate leading-tight">
+                        {sub.title}
+                      </p>
+                      <p className="text-[11px] text-zinc-300 truncate mt-0.5">
+                        {sub.kind === 'artist' ? (es ? 'Artista' : 'Artist') : 'Playlist'}
+                      </p>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </>
+          )}
+        </div>
+      )}
+
       {/* Acceso rápido Cards for Playlists / Folders / Albums / Genres / Artists / All */}
-      {subtab !== 'songs' && subtab !== 'favorites' && subtab !== 'explorer' && (
+      {subtab !== 'songs' && subtab !== 'favorites' && subtab !== 'explorer' && subtab !== 'subscriptions' && (
         <div
           className={
             cardFlowMode === 'horizontal'

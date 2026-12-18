@@ -3,6 +3,8 @@ import { createPortal } from 'react-dom';
 import {
   ArrowLeft,
   ArrowUp,
+  Bell,
+  BellRing,
   CheckSquare,
   Copy,
   Disc3,
@@ -32,7 +34,7 @@ import { formatTime, upgradeCoverUrl } from '../lib/importers';
 import { safeApiFetchJson, searchMusicDirectClient } from '../lib/directResolver';
 import { isUnavailableTrack } from '../lib/unavailableTracks';
 import { resolveLanguage, translate } from '../i18n';
-import type { ImportedArtist, Language, Playlist, Track } from '../types';
+import type { ImportedArtist, Language, Playlist, RemoteCollection, Track } from '../types';
 
 export type CollectionDetailTarget =
   | {
@@ -108,6 +110,11 @@ interface CollectionDetailViewProps {
   onBulkUpdateCovers?: (trackIds: string[], coverUrl: string, playlistId?: string) => void;
   onCacheArtistTracks: (artistName: string, tracks: Track[]) => void;
   onToast: (msg: string) => void;
+  subscribedIds?: Set<string>;
+  subscribedTitles?: Set<string>;
+  onToggleSubscribe?: (item: RemoteCollection) => void;
+  onOpenSubscriptions?: () => void;
+  onRemoveLocalTracks?: (tracks: Track[]) => void;
 }
 
 function normalizeText(value?: string): string {
@@ -151,6 +158,11 @@ export const CollectionDetailView: React.FC<CollectionDetailViewProps> = ({
   onBulkUpdateCovers,
   onCacheArtistTracks,
   onToast,
+  subscribedIds,
+  subscribedTitles,
+  onToggleSubscribe,
+  onOpenSubscriptions,
+  onRemoveLocalTracks,
 }) => {
   const es = resolveLanguage(lang) === 'es';
   const [filterText, setFilterText] = useState('');
@@ -164,6 +176,9 @@ export const CollectionDetailView: React.FC<CollectionDetailViewProps> = ({
   const [bulkCoverUrl, setBulkCoverUrl] = useState('');
   const [bulkSelectedIds, setBulkSelectedIds] = useState<Set<string>>(() => new Set());
   const [bulkCoverBusy, setBulkCoverBusy] = useState(false);
+  const [selectMode, setSelectMode] = useState(false);
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
+  const [confirmBulkDelete, setConfirmBulkDelete] = useState(false);
   const menuRef = useRef<HTMLDivElement | null>(null);
   const loadMoreSentinelRef = useRef<HTMLDivElement | null>(null);
   const swipeUpStartRef = useRef<{ x: number; y: number; time: number } | null>(null);
@@ -1011,48 +1026,104 @@ export const CollectionDetailView: React.FC<CollectionDetailViewProps> = ({
             </p>
 
             {/* Action Buttons */}
-            {resolved.tracks.length > 0 && (
-              <div className="flex flex-wrap items-center justify-center sm:justify-start gap-2.5 pt-2">
-                <button
-                  type="button"
-                  onClick={() => onPlayQueue(resolved.tracks, 0)}
-                  className="min-h-[42px] px-5 rounded-full font-semibold text-sm text-zinc-950 inline-flex items-center gap-2 shadow-lg transition-transform active:scale-95"
-                  style={{ backgroundColor: accentColor }}
-                >
-                  <Play className="w-4 h-4 fill-current" />
-                  <span>{translate(lang, 'playAll')}</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => onShuffleQueue(resolved.tracks)}
-                  className="min-h-[42px] px-4 rounded-full bg-white/10 hover:bg-white/15 border border-white/15 text-sm font-semibold text-white inline-flex items-center gap-2 transition-transform active:scale-95"
-                >
-                  <Shuffle className="w-4 h-4" />
-                  <span>{translate(lang, 'shuffle')}</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => onStartRadio(resolved.tracks[0])}
-                  className="min-h-[42px] px-4 rounded-full bg-zinc-900/90 hover:bg-zinc-800 border border-white/10 text-sm font-semibold text-zinc-200 inline-flex items-center gap-2 transition-transform active:scale-95"
-                >
-                  <Radio className="w-4 h-4" />
-                  <span>{es ? 'Emisora' : 'Radio'}</span>
-                </button>
-
-                {canBulkEditCovers && (
+            <div className="flex flex-wrap items-center justify-center sm:justify-start gap-2.5 pt-2">
+              {resolved.tracks.length > 0 && (
+                <>
                   <button
                     type="button"
-                    onClick={openBulkCoverModal}
+                    onClick={() => onPlayQueue(resolved.tracks, 0)}
+                    className="min-h-[42px] px-5 rounded-full font-semibold text-sm text-zinc-950 inline-flex items-center gap-2 shadow-lg transition-transform active:scale-95"
+                    style={{ backgroundColor: accentColor }}
+                  >
+                    <Play className="w-4 h-4 fill-current" />
+                    <span>{translate(lang, 'playAll')}</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => onShuffleQueue(resolved.tracks)}
+                    className="min-h-[42px] px-4 rounded-full bg-white/10 hover:bg-white/15 border border-white/15 text-sm font-semibold text-white inline-flex items-center gap-2 transition-transform active:scale-95"
+                  >
+                    <Shuffle className="w-4 h-4" />
+                    <span>{translate(lang, 'shuffle')}</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => onStartRadio(resolved.tracks[0])}
                     className="min-h-[42px] px-4 rounded-full bg-zinc-900/90 hover:bg-zinc-800 border border-white/10 text-sm font-semibold text-zinc-200 inline-flex items-center gap-2 transition-transform active:scale-95"
                   >
-                    <ImagePlus className="w-4 h-4" style={{ color: accentColor }} />
-                    <span>{es ? 'Carátulas' : 'Covers'}</span>
+                    <Radio className="w-4 h-4" />
+                    <span>{es ? 'Emisora' : 'Radio'}</span>
                   </button>
-                )}
-              </div>
-            )}
+                </>
+              )}
+
+              {onToggleSubscribe && (target.kind === 'artist' || target.kind === 'playlist') && (() => {
+                const subId =
+                  target.kind === 'playlist'
+                    ? `local_playlist:${target.playlistId}`
+                    : `local_artist:${normalizeText(resolved.title)}`;
+                const isSub =
+                  Boolean(subscribedIds?.has(subId)) ||
+                  (target.kind === 'playlist' && Boolean(subscribedIds?.has(target.playlistId))) ||
+                  Boolean(subscribedTitles?.has(normalizeText(resolved.title)));
+                const item: RemoteCollection = {
+                  kind: target.kind === 'playlist' ? 'playlist' : 'artist',
+                  id: subId,
+                  title: resolved.title,
+                  subtitle:
+                    resolved.subtitle ||
+                    `${resolved.tracks.length} ${translate(lang, 'tracks')}`,
+                  cover: resolved.coverUrl || resolved.tracks[0]?.cover || '',
+                };
+                return (
+                  <button
+                    type="button"
+                    onClick={() => onToggleSubscribe(item)}
+                    className={`min-h-[42px] px-4 rounded-full border text-sm font-semibold inline-flex items-center gap-2 transition-transform active:scale-95 ${
+                      isSub
+                        ? 'bg-white text-black border-white'
+                        : 'bg-zinc-900/90 hover:bg-zinc-800 border-white/15 text-zinc-100'
+                    }`}
+                  >
+                    {isSub ? <BellRing className="w-4 h-4" /> : <Bell className="w-4 h-4" />}
+                    <span>
+                      {isSub
+                        ? es
+                          ? 'Suscrito'
+                          : 'Subscribed'
+                        : es
+                        ? 'Suscribirse'
+                        : 'Subscribe'}
+                    </span>
+                  </button>
+                );
+              })()}
+
+              {onOpenSubscriptions && (target.kind === 'artist' || target.kind === 'playlist') && (
+                <button
+                  type="button"
+                  onClick={onOpenSubscriptions}
+                  className="min-h-[42px] px-3.5 rounded-full bg-zinc-900/75 hover:bg-zinc-800 border border-white/10 text-xs font-semibold text-zinc-300 hover:text-white inline-flex items-center gap-1.5 transition-colors"
+                  title={es ? 'Ver suscripciones' : 'View subscriptions'}
+                >
+                  <Bell className="w-3.5 h-3.5" style={{ color: accentColor }} />
+                  <span>{es ? 'Suscripciones' : 'Subscriptions'}</span>
+                </button>
+              )}
+
+              {resolved.tracks.length > 0 && canBulkEditCovers && (
+                <button
+                  type="button"
+                  onClick={openBulkCoverModal}
+                  className="min-h-[42px] px-4 rounded-full bg-zinc-900/90 hover:bg-zinc-800 border border-white/10 text-sm font-semibold text-zinc-200 inline-flex items-center gap-2 transition-transform active:scale-95"
+                >
+                  <ImagePlus className="w-4 h-4" style={{ color: accentColor }} />
+                  <span>{es ? 'Carátulas' : 'Covers'}</span>
+                </button>
+              )}
+            </div>
           </div>
         </div>
       </section>
@@ -1108,14 +1179,125 @@ export const CollectionDetailView: React.FC<CollectionDetailViewProps> = ({
 
       {/* Tracklist */}
       <section className="space-y-2">
-        <div className="flex items-center justify-between px-1">
-          <h2 className="font-display text-lg font-bold text-white">
-            {translate(lang, 'tracks')}
-          </h2>
-          <span className="text-xs font-mono-tabular text-zinc-400">
-            {filteredTracks.length} {translate(lang, 'tracks').toLowerCase()}
-          </span>
+        <div className="flex flex-wrap items-center justify-between gap-2 px-1">
+          <div className="flex items-center gap-2 min-w-0">
+            <h2 className="font-display text-lg font-bold text-white">
+              {translate(lang, 'tracks')}
+            </h2>
+            <span className="text-xs font-mono-tabular text-zinc-400">
+              {filteredTracks.length} {translate(lang, 'tracks').toLowerCase()}
+            </span>
+          </div>
+          {onRemoveLocalTracks && filteredTracks.length > 0 && (
+            <div className="flex items-center gap-1.5 shrink-0">
+              {selectMode ? (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setConfirmBulkDelete(false);
+                      const allMarked =
+                        filteredTracks.length > 0 &&
+                        filteredTracks.every((t) => selectedIds.has(t.id));
+                      if (allMarked) {
+                        setSelectedIds(new Set());
+                      } else {
+                        setSelectedIds(new Set(filteredTracks.map((t) => t.id)));
+                      }
+                    }}
+                    className="min-h-[32px] px-3 rounded-full bg-white/10 hover:bg-white/15 border border-white/15 text-[11px] font-semibold text-white inline-flex items-center gap-1.5"
+                  >
+                    {filteredTracks.length > 0 && filteredTracks.every((t) => selectedIds.has(t.id)) ? (
+                      <>
+                        <CheckSquare className="w-3.5 h-3.5" />
+                        <span>{es ? 'Desmarcar todas' : 'Clear all'}</span>
+                      </>
+                    ) : (
+                      <>
+                        <Square className="w-3.5 h-3.5" />
+                        <span>
+                          {es ? `Marcar todas (${filteredTracks.length})` : `Select all (${filteredTracks.length})`}
+                        </span>
+                      </>
+                    )}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSelectMode(false);
+                      setSelectedIds(new Set());
+                      setConfirmBulkDelete(false);
+                    }}
+                    className="min-w-[32px] min-h-[32px] rounded-full bg-white/5 hover:bg-white/10 text-zinc-300 flex items-center justify-center"
+                    aria-label={es ? 'Cancelar selección' : 'Cancel selection'}
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSelectMode(true);
+                    setSelectedIds(new Set());
+                    setConfirmBulkDelete(false);
+                  }}
+                  className="min-h-[32px] px-3 rounded-full bg-white/10 hover:bg-white/15 border border-white/10 text-[11px] font-semibold text-zinc-200 inline-flex items-center gap-1.5"
+                >
+                  <CheckSquare className="w-3.5 h-3.5" />
+                  <span>{es ? 'Seleccionar' : 'Select'}</span>
+                </button>
+              )}
+            </div>
+          )}
         </div>
+
+        {selectMode && onRemoveLocalTracks && selectedIds.size > 0 && (
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl bg-rose-500/12 border border-rose-500/30 px-3.5 py-2.5">
+            <span className="text-xs font-semibold text-rose-200">
+              {es
+                ? `${selectedIds.size} de ${filteredTracks.length} seleccionadas`
+                : `${selectedIds.size} of ${filteredTracks.length} selected`}
+            </span>
+            {confirmBulkDelete ? (
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const toRemove = filteredTracks.filter((t) => selectedIds.has(t.id));
+                    const removingAll = toRemove.length === resolved.tracks.length;
+                    onRemoveLocalTracks(toRemove);
+                    setSelectMode(false);
+                    setSelectedIds(new Set());
+                    setConfirmBulkDelete(false);
+                    if (removingAll && target.kind === 'folder') {
+                      onBack();
+                    }
+                  }}
+                  className="min-h-[32px] px-3 rounded-full bg-rose-500 hover:bg-rose-400 text-xs font-bold text-white"
+                >
+                  {es ? 'Sí, eliminar' : 'Yes, delete'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setConfirmBulkDelete(false)}
+                  className="min-h-[32px] px-3 rounded-full bg-white/10 text-xs font-semibold text-zinc-200"
+                >
+                  {es ? 'Cancelar' : 'Cancel'}
+                </button>
+              </div>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setConfirmBulkDelete(true)}
+                className="min-h-[32px] px-3 rounded-full bg-rose-500/20 hover:bg-rose-500/30 border border-rose-500/40 text-xs font-semibold text-rose-300 inline-flex items-center gap-1.5"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                <span>{es ? `Eliminar (${selectedIds.size})` : `Delete (${selectedIds.size})`}</span>
+              </button>
+            )}
+          </div>
+        )}
 
         {fetchingArtist && resolved.tracks.length === 0 ? (
           <div className="rounded-2xl bg-zinc-900/60 border border-white/[0.06] py-12 text-center space-y-2">
@@ -1157,25 +1339,49 @@ export const CollectionDetailView: React.FC<CollectionDetailViewProps> = ({
               {filteredTracks.slice(0, visibleCount).map((track, idx) => {
                 const active = track.id === currentTrackId;
                 const liked = likedTrackIds.has(track.id);
+                const checked = selectedIds.has(track.id);
+                const handleRowClick = () => {
+                  if (selectMode) {
+                    setConfirmBulkDelete(false);
+                    setSelectedIds((prev) => {
+                      const next = new Set(prev);
+                      if (next.has(track.id)) next.delete(track.id);
+                      else next.add(track.id);
+                      return next;
+                    });
+                  } else {
+                    onPlayQueue(filteredTracks, idx);
+                  }
+                };
                 return (
                   <div
                     key={`${track.id}_${idx}`}
                     role="button"
                     tabIndex={0}
-                    onClick={() => onPlayQueue(filteredTracks, idx)}
+                    onClick={handleRowClick}
                     onKeyDown={(e) => {
                       if (e.key === 'Enter' || e.key === ' ') {
                         e.preventDefault();
-                        onPlayQueue(filteredTracks, idx);
+                        handleRowClick();
                       }
                     }}
                     className={`flex items-center gap-3 px-3 py-2.5 cursor-pointer transition-colors hover:bg-white/[0.04] touch-pan-y ${
-                      active ? 'bg-white/[0.07]' : ''
+                      selectMode && checked ? 'bg-rose-500/10' : active ? 'bg-white/[0.07]' : ''
                     }`}
                   >
-                    <span className="w-5 text-center text-[11px] font-mono-tabular text-zinc-500 shrink-0">
-                      {idx + 1}
-                    </span>
+                    {selectMode ? (
+                      <span className="w-5 flex items-center justify-center shrink-0 text-rose-400">
+                        {checked ? (
+                          <CheckSquare className="w-4 h-4" />
+                        ) : (
+                          <Square className="w-4 h-4 text-zinc-500" />
+                        )}
+                      </span>
+                    ) : (
+                      <span className="w-5 text-center text-[11px] font-mono-tabular text-zinc-500 shrink-0">
+                        {idx + 1}
+                      </span>
+                    )}
 
                     <CoverArt track={track} alt={track.title} className="w-11 h-11 shrink-0" rounded="rounded-lg" zoom />
 

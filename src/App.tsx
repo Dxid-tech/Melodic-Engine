@@ -108,7 +108,9 @@ import type {
   RepeatMode,
   RestoreMode,
   SearchChip,
+  SettingsSubpageKey,
   SortMode,
+  SpeedDialItem,
   StreamingSettings,
   Track,
   UserProfile,
@@ -158,6 +160,9 @@ const DEFAULT_DISPLAY_SETTINGS: DisplaySettings = {
   usePreviousUi: false,
   reduceEffects: false,
   showNetworkAlbumArt: true,
+  showSpeedDial: true,
+  speedDialLimit: 9,
+  miniPlayerShape: 'capsule',
 };
 
 const DEFAULT_STREAMING_SETTINGS: StreamingSettings = {
@@ -284,10 +289,21 @@ export default function App() {
     readJson<RemoteCollection[]>('melodic_subscriptions', [])
   );
   const subscribedIds = useMemo(() => new Set(subscriptions.map((c) => c.id)), [subscriptions]);
+  const subscribedTitles = useMemo(
+    () => new Set(subscriptions.map((c) => String(c.title || '').trim().toLowerCase()).filter(Boolean)),
+    [subscriptions]
+  );
   const toggleSubscription = useCallback((item: RemoteCollection) => {
     setSubscriptions((prev) => {
-      const exists = prev.some((c) => c.id === item.id);
-      const next = exists ? prev.filter((c) => c.id !== item.id) : [item, ...prev];
+      const titleKey = String(item.title || '').trim().toLowerCase();
+      const exists = prev.some(
+        (c) => c.id === item.id || (titleKey && c.kind === item.kind && String(c.title || '').trim().toLowerCase() === titleKey)
+      );
+      const next = exists
+        ? prev.filter(
+            (c) => !(c.id === item.id || (titleKey && c.kind === item.kind && String(c.title || '').trim().toLowerCase() === titleKey))
+          )
+        : [item, ...prev];
       try {
         localStorage.setItem('melodic_subscriptions', JSON.stringify(next));
       } catch {
@@ -295,6 +311,43 @@ export default function App() {
       }
       return next;
     });
+  }, []);
+  const clearSubscriptions = useCallback(() => {
+    setSubscriptions([]);
+    try {
+      localStorage.setItem('melodic_subscriptions', '[]');
+    } catch {
+      // Ignore
+    }
+  }, []);
+  const [speedDialItems, setSpeedDialItems] = useState<SpeedDialItem[]>(() =>
+    readJson<SpeedDialItem[]>('melodic_speed_dial', [])
+  );
+  const [pendingSettingsSubpage, setPendingSettingsSubpage] = useState<SettingsSubpageKey | null>(null);
+  const toggleSpeedDialItem = useCallback((item: SpeedDialItem) => {
+    setSpeedDialItems((prev) => {
+      const key = `${item.kind}:${String(item.id || item.title).toLowerCase()}`;
+      const exists = prev.some(
+        (x) => `${x.kind}:${String(x.id || x.title).toLowerCase()}` === key
+      );
+      const next = exists
+        ? prev.filter((x) => `${x.kind}:${String(x.id || x.title).toLowerCase()}` !== key)
+        : [item, ...prev];
+      try {
+        localStorage.setItem('melodic_speed_dial', JSON.stringify(next));
+      } catch {
+        // Ignore
+      }
+      return next;
+    });
+  }, []);
+  const clearSpeedDial = useCallback(() => {
+    setSpeedDialItems([]);
+    try {
+      localStorage.setItem('melodic_speed_dial', '[]');
+    } catch {
+      // Ignore
+    }
   }, []);
   const [remoteCollections, setRemoteCollections] = useState<RemoteCollection[]>([]);
   const unavailableVideoIdsRef = useRef(unavailableVideoIds);
@@ -2539,6 +2592,26 @@ export default function App() {
   const handleOpenRemoteCollection = useCallback(
     async (item: RemoteCollection) => {
       const es = resolveLanguage(lang) === 'es';
+      if (item.id.startsWith('local_playlist:')) {
+        const plId = item.id.slice('local_playlist:'.length);
+        openCollectionDetail({ kind: 'playlist', playlistId: plId });
+        return;
+      }
+      const normalizedTitle = String(item.title || '').trim().toLowerCase();
+      const localMatches =
+        item.kind === 'artist' && normalizedTitle
+          ? allTracks.filter((t) => String(t.artist || '').trim().toLowerCase() === normalizedTitle)
+          : [];
+      if (item.id.startsWith('local_artist:') || localMatches.length > 0) {
+        openCollectionDetail({
+          kind: 'artist',
+          title: item.title || (es ? 'Artista' : 'Artist'),
+          subtitle: item.subtitle,
+          cover: item.cover || localMatches[0]?.cover,
+          tracks: localMatches,
+        });
+        return;
+      }
       let tracks: Track[] = [];
       if (item.kind === 'playlist') {
         const data = await safeApiFetchJson<{ tracks?: Track[] }>(
@@ -2566,7 +2639,7 @@ export default function App() {
         tracks,
       });
     },
-    [lang, hiddenTrackIds, showToast, openCollectionDetail]
+    [lang, allTracks, hiddenTrackIds, showToast, openCollectionDetail]
   );
 
 
@@ -5019,8 +5092,8 @@ export default function App() {
       <div className="relative z-10 flex-1 flex flex-col min-w-0 overflow-hidden">
         <div
           className={`fixed top-0 inset-x-0 z-20 pointer-events-none h-[max(2.25rem,calc(env(safe-area-inset-top,0px)+0.75rem))] bg-gradient-to-b ${
-            detailStack.length === 0 && activeTab === 'home' && resolvedHeaderBanner
-              ? 'from-black/45 via-black/15 to-transparent'
+            detailStack.length === 0 && activeTab === 'home'
+              ? 'from-black/35 via-black/10 to-transparent'
               : 'from-[#070708] via-[#070708]/80 to-transparent'
           }`}
           aria-hidden="true"
@@ -5219,6 +5292,29 @@ export default function App() {
               }}
               onCacheArtistTracks={handleCacheArtistTracks}
               onToast={showToast}
+              subscribedIds={subscribedIds}
+              subscribedTitles={subscribedTitles}
+              onToggleSubscribe={(item) => {
+                const titleKey = String(item.title || '').trim().toLowerCase();
+                const wasSub =
+                  subscribedIds.has(item.id) || (Boolean(titleKey) && subscribedTitles.has(titleKey));
+                toggleSubscription(item);
+                showToast(
+                  wasSub
+                    ? resolveLanguage(lang) === 'es'
+                      ? 'Suscripción eliminada'
+                      : 'Unsubscribed'
+                    : resolveLanguage(lang) === 'es'
+                    ? `Suscrito a ${item.title}`
+                    : `Subscribed to ${item.title}`
+                );
+              }}
+              onOpenSubscriptions={() => {
+                setDetailStack([]);
+                setActiveTab('library');
+                setLibSubtab('subscriptions');
+              }}
+              onRemoveLocalTracks={removeLocalTracks}
             />
           ) : null}
 
@@ -5226,6 +5322,35 @@ export default function App() {
             <HomeView
               subscriptions={subscriptions}
               onOpenSubscription={(item) => void handleOpenRemoteCollection(item)}
+              playlists={playlists}
+              showSpeedDial={displaySettings.showSpeedDial !== false}
+              speedDialLimit={displaySettings.speedDialLimit || 9}
+              speedDialItems={speedDialItems}
+              onOpenSpeedDialSettings={() => {
+                setPendingSettingsSubpage('speed_dial');
+                switchMainTab('settings');
+              }}
+              onOpenPlaylist={(playlistId) =>
+                openCollectionDetail({ kind: 'playlist', playlistId })
+              }
+              onOpenArtist={(artistName, tracks) =>
+                openCollectionDetail({ kind: 'artist', title: artistName, tracks })
+              }
+              onToggleSubscribe={(item) => {
+                const titleKey = String(item.title || '').trim().toLowerCase();
+                const wasSub =
+                  subscribedIds.has(item.id) || (Boolean(titleKey) && subscribedTitles.has(titleKey));
+                toggleSubscription(item);
+                showToast(
+                  wasSub
+                    ? resolveLanguage(lang) === 'es'
+                      ? 'Suscripción eliminada'
+                      : 'Unsubscribed'
+                    : resolveLanguage(lang) === 'es'
+                    ? `Suscrito a ${item.title}`
+                    : `Subscribed to ${item.title}`
+                );
+              }}
               lang={lang}
               allTracks={allTracks}
               recentHistory={visibleRecentHistory}
@@ -5452,6 +5577,27 @@ export default function App() {
                 });
               }}
               onCreatePlaylistWithReturn={(name) => createPlaylist(name, '', [])}
+              subscriptions={subscriptions}
+              onOpenSubscription={(item) => void handleOpenRemoteCollection(item)}
+              onToggleSubscribe={(item) => {
+                const titleKey = String(item.title || '').trim().toLowerCase();
+                const wasSub =
+                  subscribedIds.has(item.id) || (Boolean(titleKey) && subscribedTitles.has(titleKey));
+                toggleSubscription(item);
+                showToast(
+                  wasSub
+                    ? resolveLanguage(lang) === 'es'
+                      ? 'Suscripción eliminada'
+                      : 'Unsubscribed'
+                    : resolveLanguage(lang) === 'es'
+                    ? `Suscrito a ${item.title}`
+                    : `Subscribed to ${item.title}`
+                );
+              }}
+              onClearSubscriptions={() => {
+                clearSubscriptions();
+                showToast(resolveLanguage(lang) === 'es' ? 'Suscripciones eliminadas' : 'Subscriptions cleared');
+              }}
             />
           )}
 
@@ -5523,6 +5669,22 @@ export default function App() {
               audioSettings={audioSettings}
               displaySettings={displaySettings}
               streamingSettings={streamingSettings}
+              initialSubpage={pendingSettingsSubpage}
+              onConsumeInitialSubpage={() => setPendingSettingsSubpage(null)}
+              speedDialItems={speedDialItems}
+              onToggleSpeedDialItem={toggleSpeedDialItem}
+              onClearSpeedDial={clearSpeedDial}
+              playlists={playlists}
+              allTracks={allTracks}
+              subscriptions={subscriptions}
+              onRemoveSubscription={(sub) => {
+                toggleSubscription(sub);
+                showToast(resolveLanguage(lang) === 'es' ? 'Suscripción eliminada' : 'Unsubscribed');
+              }}
+              onClearSubscriptions={() => {
+                clearSubscriptions();
+                showToast(resolveLanguage(lang) === 'es' ? 'Suscripciones eliminadas' : 'Subscriptions cleared');
+              }}
               onUpdateAudioSettings={(patch) => {
                 setAudioSettings((prev) => {
                   const next = { ...prev, ...patch };
@@ -5745,18 +5907,26 @@ export default function App() {
               }}
               onClick={() => setFullPlayerOpen(true)}
               onKeyDown={(e) => { if (e.key === 'Enter') setFullPlayerOpen(true); }}
-              className="pointer-events-auto relative overflow-hidden mx-2 mb-1.5 flex items-center gap-3 rounded-2xl bg-zinc-900/95 backdrop-blur-xl border border-white/10 px-2.5 py-2 shadow-2xl cursor-pointer active:bg-zinc-800/90"
+              className={`pointer-events-auto relative overflow-hidden flex items-center gap-3 backdrop-blur-xl bg-[#09090d]/72 border border-white/[0.12] shadow-[0_8px_28px_rgba(0,0,0,0.45)] cursor-pointer active:bg-[#14141b]/80 transition-all ${
+                (displaySettings.miniPlayerShape || 'capsule') === 'capsule'
+                  ? 'mx-3 mb-2 rounded-full pl-2 pr-2.5 py-1.5'
+                  : 'mx-2 mb-1.5 rounded-2xl px-2.5 py-2'
+              }`}
               aria-label={resolveLanguage(lang) === 'es' ? 'Abrir reproductor' : 'Open player'}
             >
-              <CoverArt track={currentTrack} className="w-11 h-11 shrink-0 ring-1 ring-white/10" rounded="rounded-xl" />
+              <CoverArt
+                track={currentTrack}
+                className="w-11 h-11 shrink-0 ring-1 ring-white/15"
+                rounded={(displaySettings.miniPlayerShape || 'capsule') === 'capsule' ? 'rounded-full' : 'rounded-xl'}
+              />
               <div className="min-w-0 flex-1">
                 <p className="text-sm font-semibold text-white truncate">{currentTrack.title}</p>
-                <p className="text-xs text-zinc-400 truncate">{currentTrack.artist}</p>
+                <p className="text-xs text-zinc-300/90 truncate">{currentTrack.artist}</p>
               </div>
               <button
                 type="button"
                 onClick={(e) => { e.stopPropagation(); toggleLike(currentTrack); }}
-                className="w-9 h-9 rounded-full text-zinc-300 hover:text-white flex items-center justify-center shrink-0"
+                className="w-9 h-9 rounded-full text-zinc-200 hover:text-white flex items-center justify-center shrink-0"
                 aria-label={translate(lang, 'favorites')}
               >
                 <Heart
@@ -5781,7 +5951,11 @@ export default function App() {
                 <SkipForward className="w-5 h-5 fill-white" />
               </button>
               <div
-                className="absolute inset-x-2 bottom-0 h-[2px] rounded-full bg-white/10 overflow-hidden pointer-events-none"
+                className={`absolute bottom-0 h-[2px] rounded-full bg-white/10 overflow-hidden pointer-events-none ${
+                  (displaySettings.miniPlayerShape || 'capsule') === 'capsule'
+                    ? 'inset-x-6'
+                    : 'inset-x-2'
+                }`}
                 aria-hidden="true"
               >
                 <div

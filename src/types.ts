@@ -16,6 +16,7 @@ export type LibrarySubtab =
   | 'folders'
   | 'albums'
   | 'artists'
+  | 'subscriptions'
   | 'genres'
   | 'favorites'
   | 'playlists'
@@ -61,6 +62,9 @@ export interface DisplaySettings {
   usePreviousUi: boolean;
   reduceEffects: boolean;
   showNetworkAlbumArt: boolean;
+  showSpeedDial?: boolean;
+  speedDialLimit?: 6 | 9 | 12;
+  miniPlayerShape?: 'capsule' | 'rectangular';
 }
 
 export interface CloudStorageEntry {
@@ -208,7 +212,16 @@ export type SettingsSubpageKey =
   | 'other_library'
   | 'lastfm'
   | 'ytmusic'
+  | 'speed_dial'
   | 'app_info';
+
+export interface SpeedDialItem {
+  id: string;
+  kind: 'playlist' | 'artist' | 'album' | 'track';
+  title: string;
+  subtitle?: string;
+  cover?: string;
+}
 
 export interface RemoteCollection {
   kind: 'playlist' | 'artist';
