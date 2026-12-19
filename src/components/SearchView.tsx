@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowUp, Bell, BellRing, Disc3, Globe, MoreVertical, Plus, Radio, Search, User, X } from 'lucide-react';
+import { ArrowUp, Bell, BellRing, BoxSelect, Check, Disc3, Filter, Heart, MoreVertical, Plus, Radio, Search, SearchX, User, X } from 'lucide-react';
 import { CoverArt } from './CoverArt';
 import type { CollectionDetailTarget } from './CollectionDetailView';
 import { PlaylistSongAdderModal } from './PlaylistSongAdderModal';
@@ -188,78 +188,106 @@ export const SearchView: React.FC<SearchViewProps> = ({
   }, [safeTracks]);
 
   return (
-    <div className="space-y-6 pb-8">
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <h1 className="font-display text-2xl sm:text-3xl font-bold text-white">
-          {translate(lang, 'findMusic')}
-        </h1>
+    <div className="space-y-4 pb-8 min-h-[75vh] flex flex-col">
+      {/* Compact Dark Top Search Band matching reference */}
+      <div className="-mx-4 px-4 sm:mx-0 sm:px-0 pt-1 pb-3 bg-[#0c0d0e]/95 border-b border-white/[0.05] space-y-3 sm:rounded-2xl sm:p-3">
+        {/* Search Input Pill + Heart & Filter */}
+        <div className="flex items-center gap-2">
+          <div className="relative flex-1 min-w-0 flex items-center">
+            <input
+              type="text"
+              value={inputQuery}
+              onChange={(e) => setInputQuery(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  onQueryChange(e.currentTarget.value);
+                }
+              }}
+              onCompositionStart={() => setIsComposing(true)}
+              onCompositionEnd={(e) => {
+                setInputQuery(e.currentTarget.value);
+                setIsComposing(false);
+              }}
+              placeholder={es ? 'Buscar algo' : translate(lang, 'searchPlaceholder')}
+              className="w-full h-11 px-5 pr-10 rounded-full border border-transparent focus:outline-none text-[15px] font-medium text-[#070708] placeholder:text-[#070708]/70 shadow-sm"
+              style={{ backgroundColor: accentColor }}
+              aria-label={translate(lang, 'search')}
+            />
+            {inputQuery && (
+              <button
+                type="button"
+                onClick={() => {
+                  setInputQuery('');
+                  onQueryChange('');
+                }}
+                className="absolute right-2 min-w-[34px] min-h-[34px] flex items-center justify-center rounded-full text-[#070708]/80 hover:text-[#070708]"
+                aria-label="Clear search"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            )}
+          </div>
 
-        <button
-          type="button"
-          onClick={onOpenPlatformPicker}
-          className="min-h-[40px] px-3.5 rounded-xl bg-zinc-900 border border-white/10 hover:border-white/20 text-xs font-semibold text-zinc-200 inline-flex items-center gap-2 self-start sm:self-auto whitespace-nowrap"
-        >
-          <Globe className="w-4 h-4" style={{ color: accentColor }} />
-          <span>{translate(lang, 'platform')}: {String(platform || 'all').toUpperCase()}</span>
-        </button>
-      </div>
-
-      {/* Search Input */}
-      <div className="relative flex items-center">
-        <Search className="w-5 h-5 text-zinc-400 absolute left-4 pointer-events-none" />
-        <input
-          type="text"
-          value={inputQuery}
-          onChange={(e) => setInputQuery(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter') {
-              onQueryChange(e.currentTarget.value);
-            }
-          }}
-          onCompositionStart={() => setIsComposing(true)}
-          onCompositionEnd={(e) => {
-            setInputQuery(e.currentTarget.value);
-            setIsComposing(false);
-          }}
-          placeholder={translate(lang, 'searchPlaceholder')}
-          className="w-full h-12 pl-12 pr-12 rounded-2xl bg-[#121215] border border-white/[0.08] focus:border-white/30 focus:outline-none text-sm text-white placeholder:text-zinc-500"
-          aria-label={translate(lang, 'search')}
-        />
-        {inputQuery && (
           <button
             type="button"
-            onClick={() => {
-              setInputQuery('');
-              onQueryChange('');
-            }}
-            className="absolute right-2 min-w-[40px] min-h-[40px] flex items-center justify-center rounded-lg text-zinc-400 hover:text-white"
-            aria-label="Clear search"
+            onClick={() => onOpenCollection({ kind: 'favorites' })}
+            className="w-11 h-11 rounded-full hover:bg-white/10 text-zinc-200 hover:text-white flex items-center justify-center shrink-0 transition-colors"
+            aria-label={translate(lang, 'favorites')}
+            title={translate(lang, 'favorites')}
           >
-            <X className="w-4 h-4" />
+            <Heart className="w-5 h-5" />
           </button>
-        )}
-      </div>
 
-      {/* Segmented Filter Controls */}
-      <div
-        className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-1"
-        style={{ touchAction: 'pan-x pan-y', WebkitOverflowScrolling: 'touch' }}
-      >
-        {chips.map((c) => {
-          const active = activeChip === c.id;
-          return (
-            <button
-              key={c.id}
-              type="button"
-              onClick={() => onChipChange(c.id)}
-              className={`min-h-[38px] px-4 rounded-full text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
-                active ? 'bg-white text-black' : 'bg-[#121215] text-zinc-300 hover:text-white border border-white/[0.06]'
-              }`}
-            >
-              {c.label}
-            </button>
-          );
-        })}
+          <button
+            type="button"
+            onClick={onOpenPlatformPicker}
+            className="w-11 h-11 rounded-full hover:bg-white/10 text-zinc-200 hover:text-white flex items-center justify-center shrink-0 transition-colors"
+            aria-label={translate(lang, 'platform')}
+            title={`${translate(lang, 'platform')}: ${String(platform || 'all').toUpperCase()}`}
+          >
+            <Filter className="w-5 h-5" />
+          </button>
+        </div>
+
+        {/* Ninguno + Filter Chips row matching reference */}
+        <div
+          className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-0.5"
+          style={{ touchAction: 'pan-x pan-y', WebkitOverflowScrolling: 'touch' }}
+        >
+          <button
+            type="button"
+            onClick={() => onChipChange('all')}
+            className="min-h-[34px] px-3 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 border border-white/25 bg-transparent text-white hover:bg-white/5"
+          >
+            <BoxSelect className="w-4 h-4 shrink-0" style={{ color: accentColor }} strokeWidth={2.1} />
+            <span>{es ? 'Ninguno' : 'None'}</span>
+          </button>
+
+          {[
+            { id: 'artists' as SearchChip, label: es ? 'Artistas del álbum' : translate(lang, 'artists') },
+            { id: 'albums' as SearchChip, label: translate(lang, 'albums') },
+            { id: 'tracks' as SearchChip, label: es ? 'Pistas' : translate(lang, 'tracks') },
+            { id: 'playlists' as SearchChip, label: translate(lang, 'playlists') },
+          ].map((c) => {
+            const active = activeChip === 'all' || activeChip === c.id;
+            return (
+              <button
+                key={c.id}
+                type="button"
+                onClick={() => onChipChange(activeChip === c.id ? 'all' : c.id)}
+                className="min-h-[34px] px-3.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 border"
+                style={
+                  active
+                    ? { backgroundColor: accentColor, borderColor: accentColor, color: '#070708' }
+                    : { backgroundColor: '#121215', borderColor: 'rgba(255,255,255,0.12)', color: '#d4d4d8' }
+                }
+              >
+                {active && <Check className="w-3.5 h-3.5 shrink-0 text-[#070708]" strokeWidth={2.8} />}
+                <span>{c.label}</span>
+              </button>
+            );
+          })}
+        </div>
       </div>
 
       {/* Results Area */}
@@ -478,9 +506,17 @@ export const SearchView: React.FC<SearchViewProps> = ({
           </div>
         )
       ) : tracks.length === 0 && !isSearching ? (
-        <div className="py-16 text-center flex flex-col items-center gap-3 text-zinc-500">
-          <Disc3 className="w-10 h-10 text-zinc-600" />
-          <p className="text-sm">{translate(lang, 'noResults')}</p>
+        <div className="flex-1 min-h-[52vh] flex flex-col items-center justify-center gap-3 text-center">
+          <div
+            className="w-16 h-16 rounded-full flex items-center justify-center shadow-lg"
+            style={{ backgroundColor: accentColor }}
+          >
+            <SearchX className="w-7 h-7 text-[#070708]" strokeWidth={2.2} />
+          </div>
+          <p className="text-base font-semibold text-white">
+            {es ? 'Nada que mostrar' : 'Nothing to show'}
+          </p>
+          <p className="text-xs text-zinc-400">{es ? 'Sin resultados' : translate(lang, 'noResults')}</p>
         </div>
       ) : (
         <div className="space-y-2.5">

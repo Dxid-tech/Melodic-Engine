@@ -213,7 +213,20 @@ export type SettingsSubpageKey =
   | 'lastfm'
   | 'ytmusic'
   | 'speed_dial'
-  | 'app_info';
+  | 'app_info'
+  | 'themes'
+  | 'navigation'
+  | 'media_lists'
+  | 'now_playing'
+  | 'page_home'
+  | 'home_icon'
+  | 'page_library'
+  | 'page_album'
+  | 'page_artist'
+  | 'page_genre'
+  | 'page_playlists'
+  | 'page_search'
+  | 'advanced';
 
 export interface SpeedDialItem {
   id: string;

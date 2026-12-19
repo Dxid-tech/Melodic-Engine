@@ -1,6 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   Activity,
+  AlertCircle,
+  ArrowLeft,
   AudioLines,
   BatteryCharging,
   Bell,
@@ -30,6 +32,8 @@ import {
   ImagePlus,
   Info,
   Layers,
+  ListOrdered,
+  MessageSquareText,
   MoreVertical,
   Palette,
   Radio,
@@ -47,11 +51,46 @@ import {
   Usb,
   User,
   Volume2,
+  VolumeX,
   Waves,
   X,
+  XCircle,
   ZoomIn,
   Music2,
+  Home,
+  LayoutGrid,
+  Library,
+  List,
+  ListMusic,
+  Music,
+  PanelTop,
+  SwatchBook,
 } from 'lucide-react';
+import {
+  DEFAULT_EQ_ADVANCED_PREFS,
+  DEFAULT_INTERFACE_PREFS,
+  M3BigTitle,
+  M3ResetButton,
+  M3Row,
+  M3Section,
+  M3SliderRow,
+  M3StepperRow,
+  M3StyleGrid,
+  M3ToggleRow,
+  M3TopBar,
+  M3_THEME_SWATCHES,
+  OUTPUT_DEVICE_NAMES,
+  loadEqAdvancedPrefs,
+  loadInterfacePrefs,
+  saveEqAdvancedPrefs,
+  saveInterfacePrefs,
+  type EqAdvancedPrefs,
+  type InterfacePrefs,
+} from './settings/SettingsExpressiveUI';
+import {
+  INTERFACE_SUBPAGE_KEYS,
+  InterfaceSubpages,
+} from './settings/InterfaceSubpages';
 import { resolveLanguage, translate } from '../i18n';
 import { YTM_STATUS_KEY, normalizeCookie, loadYtmCookie, saveYtmCookie } from '../lib/ytmLibrary';
 import {
@@ -280,10 +319,55 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [confirmClearSubs, setConfirmClearSubs] = useState(false);
   const [openSubMenuKey, setOpenSubMenuKey] = useState<string | null>(null);
   const [settingsQuery, setSettingsQuery] = useState('');
+  const [settingsSearchOpen, setSettingsSearchOpen] = useState(false);
+  const [uiPrefs, setUiPrefs] = useState<InterfacePrefs>(() => loadInterfacePrefs());
+  const [eqAdv, setEqAdv] = useState<EqAdvancedPrefs>(() => loadEqAdvancedPrefs());
+  const updateEqAdv = (patch: Partial<EqAdvancedPrefs>) => {
+    setEqAdv((prev) => {
+      const next = { ...prev, ...patch };
+      saveEqAdvancedPrefs(next);
+      return next;
+    });
+  };
+  const toggleBypassDevice = (device: string) => {
+    setEqAdv((prev) => {
+      const next = {
+        ...prev,
+        bypassDevices: { ...prev.bypassDevices, [device]: !prev.bypassDevices[device] },
+      };
+      saveEqAdvancedPrefs(next);
+      return next;
+    });
+  };
   const settingsRootRef = useRef<HTMLDivElement | null>(null);
   const [ytmCookie, setYtmCookie] = useState(() => loadYtmCookie());
   const [ytmBusy, setYtmBusy] = useState(false);
   const [ytmStatus, setYtmStatus] = useState(() => localStorage.getItem(YTM_STATUS_KEY) || '');
+  const updateUiPrefs = (patch: Partial<InterfacePrefs>) => {
+    setUiPrefs((prev) => {
+      const next = { ...prev, ...patch };
+      saveInterfacePrefs(next);
+      return next;
+    });
+  };
+  const resetUiPrefsKeys = (keys: Array<keyof InterfacePrefs>) => {
+    setUiPrefs((prev) => {
+      const next = { ...prev };
+      keys.forEach((k) => {
+        (next as Record<string, unknown>)[k as string] = DEFAULT_INTERFACE_PREFS[k];
+      });
+      saveInterfacePrefs(next);
+      return next;
+    });
+  };
+  const cycleAccentPreset = () => {
+    const idx = M3_THEME_SWATCHES.findIndex(
+      (c) => c.toLowerCase() === accentColor.toLowerCase()
+    );
+    const nextColor = M3_THEME_SWATCHES[(idx + 1) % M3_THEME_SWATCHES.length];
+    onSetAccentColor(nextColor);
+    onToast(resolveLanguage(lang) === 'es' ? `Tema: ${nextColor.toUpperCase()}` : `Theme: ${nextColor.toUpperCase()}`);
+  };
   useEffect(() => {
     if (initialSubpage) {
       setSubpage(initialSubpage);
@@ -458,21 +542,141 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       ytmusic: 'YouTube Music',
       speed_dial: es ? 'Marcador rápido y suscripciones' : 'Speed dial & subscriptions',
       app_info: es ? 'Información de la app' : 'App Info',
+      themes: es ? 'Temas, iconos, fuentes y colores' : 'Themes, icons, fonts & colors',
+      navigation: es ? 'Navegación e inicio de medios' : 'Navigation & media start',
+      media_lists: es ? 'Listas de medios' : 'Media lists',
+      now_playing: es ? 'Pantallas de reproducción actual' : 'Now playing screens',
+      page_home: es ? 'Página de inicio' : 'Home page',
+      home_icon: es ? 'Icono de página de inicio' : 'Home page icon',
+      page_library: es ? 'Página Biblioteca' : 'Library page',
+      page_album: es ? 'Página Álbum' : 'Album page',
+      page_artist: es ? 'Página Artista' : 'Artist page',
+      page_genre: es ? 'Página Género' : 'Genre page',
+      page_playlists: es ? 'Página Listas de reproducción' : 'Playlists page',
+      page_search: es ? 'Buscar página' : 'Search page',
+      advanced: es ? 'Avanzado' : 'Advanced',
     };
 
-    return (
-      <div className="settings-view settings-subpage space-y-6 pb-8 max-w-2xl">
-        <div className="flex items-center gap-3">
-          <button
-            type="button"
-            onClick={() => setSubpage(null)}
-            className="min-w-[44px] min-h-[44px] rounded-full bg-zinc-900 border border-white/10 flex items-center justify-center text-white hover:bg-zinc-800"
-            aria-label="Back"
-          >
-            <ChevronLeft className="w-5 h-5" />
-          </button>
-          <h1 className="font-display text-2xl font-bold text-white">{titles[subpage]}</h1>
+    const pickerModal = picker && (
+      <div className="fixed inset-0 z-[75] flex items-end sm:items-center justify-center p-0 sm:p-4">
+        <div className="absolute inset-0 bg-black/75 backdrop-blur-sm" onClick={() => setPicker(null)} />
+        <div className="relative z-10 w-full sm:max-w-md rounded-t-[28px] sm:rounded-[28px] bg-[#141518] border border-white/10 shadow-2xl overflow-hidden">
+          <div className="flex items-center justify-between px-5 py-4 border-b border-white/[0.08]">
+            <h3 className="font-display text-base font-bold text-white">{picker.title}</h3>
+            <button
+              type="button"
+              onClick={() => setPicker(null)}
+              className="w-9 h-9 rounded-full hover:bg-white/10 flex items-center justify-center text-zinc-400"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+          <div className="divide-y divide-white/[0.05] max-h-[60vh] overflow-y-auto">
+            {picker.options.map((opt) => {
+              const selected = picker.value === opt.value;
+              return (
+                <button
+                  key={opt.value}
+                  type="button"
+                  onClick={() => {
+                    picker.onSelect(opt.value);
+                    setPicker(null);
+                  }}
+                  className="w-full flex items-center justify-between px-5 py-3.5 text-left hover:bg-white/[0.04]"
+                >
+                  <div>
+                    <p className="text-sm font-medium text-white">{opt.label}</p>
+                    {opt.desc && <p className="text-xs text-zinc-400 mt-0.5">{opt.desc}</p>}
+                  </div>
+                  {selected && <span style={{ color: accentColor }}>✓</span>}
+                </button>
+              );
+            })}
+          </div>
         </div>
+      </div>
+    );
+
+    if (INTERFACE_SUBPAGE_KEYS.has(subpage)) {
+      const parentBack: Partial<Record<SettingsSubpageKey, SettingsSubpageKey>> = {
+        home_icon: 'page_home',
+      };
+      return (
+        <div className="settings-view settings-subpage max-w-2xl mx-auto px-1">
+          <InterfaceSubpages
+            subpage={subpage}
+            es={es}
+            accentColor={accentColor}
+            uiPrefs={uiPrefs}
+            onUpdateUiPrefs={updateUiPrefs}
+            onResetUiPrefsKeys={resetUiPrefsKeys}
+            displaySettings={displaySettings}
+            onUpdateDisplaySettings={onUpdateDisplaySettings}
+            streamingSettings={streamingSettings}
+            platform={platform}
+            playerLayout={playerLayout}
+            playerBg={playerBg}
+            visualizerEnabled={visualizerEnabled}
+            showPlatformTag={showPlatformTag}
+            continueQueue={continueQueue}
+            infinityQueue={infinityQueue}
+            restoreMode={restoreMode}
+            insertPos={insertPos}
+            customBg={customBg}
+            homeHeroImage={homeHeroImage}
+            homeHeaderImage={homeHeaderImage}
+            draftBg={draftBg}
+            draftHero={draftHero}
+            draftHeader={draftHeader}
+            onSetDraftBg={setDraftBg}
+            onSetDraftHero={setDraftHero}
+            onSetDraftHeader={setDraftHeader}
+            onSetAccentColor={onSetAccentColor}
+            onSetCustomBg={onSetCustomBg}
+            onUploadCustomBg={onUploadCustomBg}
+            onSetHomeHeroUrl={onSetHomeHeroUrl}
+            onUploadHomeHero={onUploadHomeHero}
+            onResetHomeHero={onResetHomeHero}
+            onSetHomeHeaderUrl={onSetHomeHeaderUrl}
+            onUploadHomeHeader={onUploadHomeHeader}
+            onClearHomeHeader={onClearHomeHeader}
+            onSetPlayerLayout={onSetPlayerLayout}
+            onSetPlayerBg={onSetPlayerBg}
+            onSetVisualizer={onSetVisualizer}
+            onSetShowPlatformTag={onSetShowPlatformTag}
+            onSetContinueQueue={onSetContinueQueue}
+            onToggleInfinityQueue={onToggleInfinityQueue}
+            onSetRestoreMode={onSetRestoreMode}
+            onToggleInsertPos={onToggleInsertPos}
+            onOpenLanguage={onOpenLanguage}
+            onOpenPlatformPicker={onOpenPlatformPicker}
+            onOpenEq={onOpenEq}
+            onOpenSub={(k) => openSub(k)}
+            onBack={() => setSubpage(parentBack[subpage] || null)}
+            onCycleAccent={cycleAccentPreset}
+            onExportData={onExportData}
+            onTriggerRestoreBackup={onTriggerRestoreBackup}
+            onTriggerAudioFolderImport={onTriggerAudioFolderImport}
+            onRescanLibrary={onRescanLibrary}
+            onCleanupLibrary={onCleanupLibrary}
+            openPicker={openPicker}
+            onToast={onToast}
+            langLabel={langDetailLabel}
+            subscriptionsCount={subscriptions.length}
+          />
+          {pickerModal}
+        </div>
+      );
+    }
+
+    return (
+      <div className="settings-view settings-subpage space-y-6 pb-8 max-w-2xl mx-auto">
+        <M3TopBar
+          title={titles[subpage]}
+          compactTitle
+          onBack={() => setSubpage(null)}
+          onHelp={() => onToast(es ? 'Ajustes de Melodic' : 'Melodic settings')}
+        />
 
         {subpage === 'edit_profile' && (
           <div className="rounded-2xl bg-zinc-900/70 border border-white/10 p-5 space-y-4">
@@ -796,37 +1000,522 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         )}
 
         {subpage === 'audio' && (
-          <div className="space-y-4">
-            <div className="rounded-2xl bg-zinc-900/70 border border-white/10 px-4 py-3.5">
-              <p className="text-sm font-semibold text-white">{es ? 'Calidad de origen' : 'Source quality'}</p>
-              <p className="text-xs text-zinc-400 mt-1">
-                {es ? 'La calidad disponible depende del archivo o servicio de origen.' : 'Available quality depends on the source file or service.'}
-              </p>
-            </div>
-
-            <div className="divide-y divide-white/5 rounded-2xl bg-zinc-900/70 border border-white/10 overflow-hidden">
-              <button
-                type="button"
+          <div className="space-y-6 pb-8">
+            <M3Section title={es ? 'Controlador de audio' : 'Audio Driver'} accentColor={accentColor}>
+              <M3Row
+                icon={Speaker}
+                label={es ? 'Controlador de audio' : 'Audio Driver'}
+                value={audioDriverLabel}
+                accentColor={accentColor}
+                trailing="dropdown"
+                onClick={() =>
+                  openPicker(
+                    es ? 'Controlador de audio' : 'Audio Driver',
+                    audioSettings.audioDriver,
+                    [
+                      { value: 'webaudio', label: 'Web Audio API (32/64-bit)' },
+                      { value: 'html5', label: 'Direct HTML5 Driver' },
+                      { value: 'direct', label: 'Direct PCM Engine' },
+                    ],
+                    (v) => onUpdateAudioSettings({ audioDriver: v as AudioEngineSettings['audioDriver'] })
+                  )
+                }
+              />
+              <M3Row
+                icon={SlidersHorizontal}
+                label={translate(lang, 'equalizer')}
+                value={es ? 'DSP 32 bandas · 20 Hz – 20 kHz' : '32-band DSP · 20 Hz – 20 kHz'}
+                accentColor={accentColor}
                 onClick={onOpenEq}
-                className="w-full flex items-center justify-between px-4 py-3.5 text-left hover:bg-white/[0.04]"
-              >
-                <div>
-                  <p className="text-sm font-semibold text-white">{translate(lang, 'equalizer')}</p>
-                  <p className="text-xs text-zinc-400">
-                    {es ? 'DSP 32 bandas · 20 Hz – 20 kHz' : '32-band DSP · 20 Hz – 20 kHz'}
-                  </p>
-                </div>
-                <SlidersHorizontal className="w-4 h-4 text-zinc-400" />
-              </button>
-              <div className="flex items-center justify-between px-4 py-3.5">
-                <p className="text-sm font-semibold text-white">{es ? 'Normalizar volumen' : 'Volume normalization'}</p>
-                <Toggle
-                  active={!!prefs.norm}
-                  label={es ? 'Normalizar volumen' : 'Volume normalization'}
-                  onClick={() => onTogglePref('norm')}
+              />
+              <M3ToggleRow
+                icon={Volume2}
+                label={es ? 'Normalizar volumen' : 'Volume normalization'}
+                active={!!prefs.norm}
+                accentColor={accentColor}
+                onToggle={() => onTogglePref('norm')}
+              />
+              <M3ToggleRow
+                icon={Headphones}
+                label="Fixed 16-bit"
+                active={audioSettings.fixed16Bit}
+                accentColor={accentColor}
+                disabled={audioSettings.btExclusive}
+                onToggle={() => onUpdateAudioSettings({ fixed16Bit: !audioSettings.fixed16Bit })}
+              />
+            </M3Section>
+
+            <M3Section title="USB DAC Exclusive Mode" accentColor={accentColor} defaultOpen={false}>
+              <M3ToggleRow
+                icon={Usb}
+                label="USB DAC Exclusive Mode"
+                active={audioSettings.usbDacExclusive}
+                accentColor={accentColor}
+                onToggle={() => onUpdateAudioSettings({ usbDacExclusive: !audioSettings.usbDacExclusive })}
+              />
+              <M3Row
+                icon={Gauge}
+                label="USB Sample Rate"
+                value={audioSettings.usbSampleRate}
+                accentColor={accentColor}
+                trailing="dropdown"
+                onClick={() =>
+                  openPicker(
+                    'USB Sample Rate',
+                    audioSettings.usbSampleRate,
+                    ['44.1 kHz', '48 kHz', '88.2 kHz', '96 kHz', '176.4 kHz', '192 kHz', '384 kHz'].map((v) => ({
+                      value: v,
+                      label: v,
+                    })),
+                    (v) => onUpdateAudioSettings({ usbSampleRate: v as AudioEngineSettings['usbSampleRate'] })
+                  )
+                }
+              />
+              <M3Row
+                icon={Sliders}
+                label="USB Bit Depth"
+                value={audioSettings.usbBitDepth}
+                accentColor={accentColor}
+                trailing="dropdown"
+                onClick={() =>
+                  openPicker(
+                    'USB Bit Depth',
+                    audioSettings.usbBitDepth,
+                    ['16-bit', '24-bit', '32-bit'].map((v) => ({ value: v, label: v })),
+                    (v) => onUpdateAudioSettings({ usbBitDepth: v as AudioEngineSettings['usbBitDepth'] })
+                  )
+                }
+              />
+              <M3Row
+                icon={Cpu}
+                label="DSD Mode"
+                value={audioSettings.dsdMode}
+                accentColor={accentColor}
+                trailing="dropdown"
+                onClick={() =>
+                  openPicker(
+                    'DSD Mode',
+                    audioSettings.dsdMode,
+                    ['PCM Conversion', 'DoP (DSD over PCM)', 'Native DSD'].map((v) => ({ value: v, label: v })),
+                    (v) => onUpdateAudioSettings({ dsdMode: v as AudioEngineSettings['dsdMode'] })
+                  )
+                }
+              />
+            </M3Section>
+
+            <M3Section title="Bluetooth Exclusive Mode" accentColor={accentColor} defaultOpen={false}>
+              <M3ToggleRow
+                icon={Bluetooth}
+                label="Bluetooth Exclusive Mode"
+                active={audioSettings.btExclusive}
+                accentColor={accentColor}
+                onToggle={() => onUpdateAudioSettings({ btExclusive: !audioSettings.btExclusive })}
+              />
+              <M3Row
+                icon={Gauge}
+                label="BT Output Sample Rate"
+                value={audioSettings.btSampleRate}
+                accentColor={accentColor}
+                trailing="dropdown"
+                onClick={() =>
+                  openPicker(
+                    'BT Output Sample Rate',
+                    audioSettings.btSampleRate,
+                    ['44100 Hz', '48000 Hz', '88200 Hz', '96000 Hz'].map((v) => ({ value: v, label: v })),
+                    (v) => onUpdateAudioSettings({ btSampleRate: v as AudioEngineSettings['btSampleRate'] })
+                  )
+                }
+              />
+              <M3Row
+                icon={AudioLines}
+                label="BT Codec"
+                value={audioSettings.btCodec}
+                accentColor={accentColor}
+                trailing="dropdown"
+                onClick={() =>
+                  openPicker(
+                    'BT Codec',
+                    audioSettings.btCodec,
+                    ['SBC', 'AAC', 'aptX', 'aptX HD', 'LDAC', 'LHDC'].map((v) => ({ value: v, label: v })),
+                    (v) => onUpdateAudioSettings({ btCodec: v as AudioEngineSettings['btCodec'] })
+                  )
+                }
+              />
+            </M3Section>
+
+            <M3Section title="SoX Resampler & DSP" accentColor={accentColor} defaultOpen={false}>
+              <M3Row
+                icon={Cpu}
+                label="Quality"
+                value={audioSettings.soxQuality}
+                accentColor={accentColor}
+                trailing="dropdown"
+                onClick={() =>
+                  openPicker(
+                    'SoX Quality',
+                    audioSettings.soxQuality,
+                    ['Quick', 'Low', 'Medium', 'High', 'Very High (slowest)'].map((v) => ({ value: v, label: v })),
+                    (v) => onUpdateAudioSettings({ soxQuality: v as AudioEngineSettings['soxQuality'] })
+                  )
+                }
+              />
+              <M3Row
+                icon={Waves}
+                label="Phase Response"
+                value={audioSettings.soxPhase}
+                accentColor={accentColor}
+                trailing="dropdown"
+                onClick={() =>
+                  openPicker(
+                    'Phase Response',
+                    audioSettings.soxPhase,
+                    ['Minimum Phase', 'Intermediate Phase', 'Linear Phase'].map((v) => ({ value: v, label: v })),
+                    (v) => onUpdateAudioSettings({ soxPhase: v as AudioEngineSettings['soxPhase'] })
+                  )
+                }
+              />
+              <M3Row
+                icon={Sparkles}
+                label="Dithering"
+                value={audioSettings.soxDithering}
+                accentColor={accentColor}
+                trailing="dropdown"
+                onClick={() =>
+                  openPicker(
+                    'Dithering',
+                    audioSettings.soxDithering,
+                    ['None', 'Rectangular', 'Triangular', 'Triangular (High-Pass)', 'Shibata'].map((v) => ({
+                      value: v,
+                      label: v,
+                    })),
+                    (v) => onUpdateAudioSettings({ soxDithering: v as AudioEngineSettings['soxDithering'] })
+                  )
+                }
+              />
+              <M3SliderRow
+                label="Cutoff Ratio"
+                value={audioSettings.soxCutoffRatio}
+                min={1}
+                max={100}
+                unit="%"
+                accentColor={accentColor}
+                onChange={(v) => onUpdateAudioSettings({ soxCutoffRatio: v })}
+              />
+              <M3ToggleRow
+                icon={Headphones}
+                label="Mono Playback"
+                active={audioSettings.monoPlayback}
+                accentColor={accentColor}
+                onToggle={() => onUpdateAudioSettings({ monoPlayback: !audioSettings.monoPlayback })}
+              />
+              <M3ToggleRow
+                icon={Shuffle}
+                label="Stereo Swap"
+                active={audioSettings.stereoSwap}
+                accentColor={accentColor}
+                onToggle={() => onUpdateAudioSettings({ stereoSwap: !audioSettings.stereoSwap })}
+              />
+              <M3ToggleRow
+                icon={Cpu}
+                label="Enable 64-bit Process"
+                active={audioSettings.process64Bit}
+                accentColor={accentColor}
+                onToggle={() => onUpdateAudioSettings({ process64Bit: !audioSettings.process64Bit })}
+              />
+              <M3ToggleRow
+                icon={Folder}
+                label="Play next folder"
+                active={audioSettings.playNextFolder}
+                accentColor={accentColor}
+                onToggle={() => onUpdateAudioSettings({ playNextFolder: !audioSettings.playNextFolder })}
+              />
+              <M3Row
+                icon={Smartphone}
+                label="Audio focus"
+                value={audioFocusLabel}
+                accentColor={accentColor}
+                trailing="dropdown"
+                onClick={() =>
+                  openPicker(
+                    'Audio focus',
+                    audioSettings.audioFocus,
+                    [
+                      { value: 'duck', label: es ? 'Atenuar y reanudar' : 'Duck & resume' },
+                      { value: 'pause', label: es ? 'Pausar y reanudar' : 'Pause & resume' },
+                      { value: 'ignore', label: es ? 'Ignorar foco' : 'Ignore focus' },
+                    ],
+                    (v) => onUpdateAudioSettings({ audioFocus: v as AudioEngineSettings['audioFocus'] })
+                  )
+                }
+              />
+            </M3Section>
+
+            <M3Section
+              title={es ? 'Avanzado · Procesamiento de audio y dispositivos' : 'Advanced · Audio processing & devices'}
+              accentColor={accentColor}
+            >
+              <M3ToggleRow
+                icon={Waves}
+                label={es ? 'Modo experto del ecualizador' : 'Equalizer expert mode'}
+                sub={
+                  es
+                    ? 'Activa el control total de las bandas del ecualizador (número y frecuencias) y ajustes adicionales para el compresor y el limitador.'
+                    : 'Enables full control of equalizer bands (count and frequencies) and extra compressor and limiter settings.'
+                }
+                active={eqAdv.eqExpertMode}
+                accentColor={accentColor}
+                onToggle={() => updateEqAdv({ eqExpertMode: !eqAdv.eqExpertMode })}
+              />
+              <M3Row
+                icon={SlidersHorizontal}
+                label={es ? 'Tamaño de bloque del ecualizador' : 'Equalizer block size'}
+                value={String(eqAdv.eqBlockSize)}
+                accentColor={accentColor}
+                trailing="dropdown"
+                onClick={() =>
+                  openPicker(
+                    es ? 'Tamaño de bloque del ecualizador' : 'Equalizer block size',
+                    String(eqAdv.eqBlockSize),
+                    ['2048', '4096', '8192', '16384', '32768'].map((v) => ({
+                      value: v,
+                      label: v,
+                    })),
+                    (v) => updateEqAdv({ eqBlockSize: Number(v) })
+                  )
+                }
+              />
+              <M3Row
+                icon={Trash2}
+                label={es ? 'Restablecer la base de datos de AutoEQ' : 'Reset AutoEQ database'}
+                accentColor={accentColor}
+                trailing="none"
+                onClick={() =>
+                  onToast(
+                    es
+                      ? 'Base de datos de AutoEQ restablecida'
+                      : 'AutoEQ database reset'
+                  )
+                }
+              />
+              <M3ToggleRow
+                icon={Usb}
+                label={es ? 'Administrar conexiones de audio USB' : 'Manage USB audio connections'}
+                sub={
+                  es
+                    ? 'Permite que Melodic gestione directamente dispositivos DAC USB compatibles al conectarlos.'
+                    : 'Allows Melodic to directly manage compatible USB DAC devices when connected.'
+                }
+                active={eqAdv.manageUsbConnections}
+                accentColor={accentColor}
+                onToggle={() => updateEqAdv({ manageUsbConnections: !eqAdv.manageUsbConnections })}
+              />
+              <M3ToggleRow
+                icon={Usb}
+                label={es ? 'Pedir siempre permisos USB' : 'Always ask for USB permissions'}
+                sub={
+                  es
+                    ? 'Melodic solicitará confirmación del sistema antes de abrir un dispositivo de audio USB.'
+                    : 'Melodic will request system confirmation before opening a USB audio device.'
+                }
+                active={eqAdv.alwaysAskUsbPerms}
+                accentColor={accentColor}
+                onToggle={() => updateEqAdv({ alwaysAskUsbPerms: !eqAdv.alwaysAskUsbPerms })}
+              />
+              <M3ToggleRow
+                icon={VolumeX}
+                label={
+                  es
+                    ? 'Desactivar la protección de volumen exclusivo por USB'
+                    : 'Disable USB exclusive volume protection'
+                }
+                active={eqAdv.disableUsbVolProtection}
+                accentColor={accentColor}
+                onToggle={() =>
+                  updateEqAdv({ disableUsbVolProtection: !eqAdv.disableUsbVolProtection })
+                }
+              />
+              <M3ToggleRow
+                icon={Volume2}
+                label={
+                  es
+                    ? 'Permitir volumen del software en exclusivo por USB'
+                    : 'Allow software volume in USB exclusive mode'
+                }
+                active={eqAdv.allowUsbSoftwareVol}
+                accentColor={accentColor}
+                onToggle={() => updateEqAdv({ allowUsbSoftwareVol: !eqAdv.allowUsbSoftwareVol })}
+              />
+              <M3ToggleRow
+                icon={RefreshCw}
+                label={
+                  es
+                    ? 'Reiniciar el reproductor al cambiar de dispositivo'
+                    : 'Restart player on output device change'
+                }
+                active={eqAdv.restartOnDeviceChange}
+                accentColor={accentColor}
+                onToggle={() => updateEqAdv({ restartOnDeviceChange: !eqAdv.restartOnDeviceChange })}
+              />
+              <M3ToggleRow
+                icon={X}
+                label={
+                  es
+                    ? 'No exponer nunca la cola de sesión de medios'
+                    : 'Never expose media session queue'
+                }
+                active={eqAdv.neverExposeMediaQueue}
+                accentColor={accentColor}
+                onToggle={() => updateEqAdv({ neverExposeMediaQueue: !eqAdv.neverExposeMediaQueue })}
+              />
+              <M3ToggleRow
+                icon={ListMusic}
+                label={
+                  es
+                    ? 'Exponer cola de sesión de medios'
+                    : 'Expose media session queue'
+                }
+                active={eqAdv.exposeMediaQueue}
+                accentColor={accentColor}
+                onToggle={() => updateEqAdv({ exposeMediaQueue: !eqAdv.exposeMediaQueue })}
+              />
+              <M3ToggleRow
+                icon={ListOrdered}
+                label={
+                  es
+                    ? 'Número de pista en la sesión de medios'
+                    : 'Track number in media session'
+                }
+                sub={
+                  es
+                    ? 'Aviso: Podría romper scrobblers externos.'
+                    : 'Warning: May break external scrobblers.'
+                }
+                active={eqAdv.trackNumberInMediaSession}
+                accentColor={accentColor}
+                onToggle={() =>
+                  updateEqAdv({ trackNumberInMediaSession: !eqAdv.trackNumberInMediaSession })
+                }
+              />
+              <M3ToggleRow
+                icon={Info}
+                label={
+                  es
+                    ? 'Símbolos explícitos en la sesión de medios'
+                    : 'Explicit symbols in media session'
+                }
+                sub={
+                  es
+                    ? 'Aviso: Podría romper scrobblers externos.'
+                    : 'Warning: May break external scrobblers.'
+                }
+                active={eqAdv.explicitSymbolsInMediaSession}
+                accentColor={accentColor}
+                onToggle={() =>
+                  updateEqAdv({
+                    explicitSymbolsInMediaSession: !eqAdv.explicitSymbolsInMediaSession,
+                  })
+                }
+              />
+              <M3ToggleRow
+                icon={RotateCcw}
+                label={
+                  es
+                    ? 'Desactivar la restauración de la sesión de medios'
+                    : 'Disable media session restoration'
+                }
+                active={eqAdv.disableMediaSessionRestore}
+                accentColor={accentColor}
+                onToggle={() =>
+                  updateEqAdv({ disableMediaSessionRestore: !eqAdv.disableMediaSessionRestore })
+                }
+              />
+              <M3StepperRow
+                label={
+                  es
+                    ? 'Número máximo predeterminado de pistas que el flujo inteligente puede insertar'
+                    : 'Default max tracks smart flow can insert'
+                }
+                value={eqAdv.maxSmartFlowTracks}
+                min={1}
+                max={50}
+                accentColor={accentColor}
+                onChange={(v) => updateEqAdv({ maxSmartFlowTracks: v })}
+              />
+              <M3ToggleRow
+                icon={MessageSquareText}
+                label={es ? 'Letras Bluetooth' : 'Bluetooth lyrics'}
+                sub={
+                  es
+                    ? 'Muestra letras sincronizadas en dispositivos Bluetooth remotos.'
+                    : 'Shows synchronized lyrics on remote Bluetooth devices.'
+                }
+                active={eqAdv.bluetoothLyrics}
+                accentColor={accentColor}
+                onToggle={() => updateEqAdv({ bluetoothLyrics: !eqAdv.bluetoothLyrics })}
+              />
+              <M3ToggleRow
+                icon={Globe}
+                label={es ? 'Forzar HTTP/1.1' : 'Force HTTP/1.1'}
+                sub={
+                  es
+                    ? 'Fuerza HTTP/1.1 para la reproducción en dispositivo local.'
+                    : 'Forces HTTP/1.1 for local device playback.'
+                }
+                active={eqAdv.forceHttp11}
+                accentColor={accentColor}
+                onToggle={() => updateEqAdv({ forceHttp11: !eqAdv.forceHttp11 })}
+              />
+              <M3ToggleRow
+                icon={AlertCircle}
+                label={
+                  es
+                    ? 'Ignorar errores del servidor sin conexión'
+                    : 'Ignore offline server errors'
+                }
+                active={eqAdv.ignoreOfflineServerErrors}
+                accentColor={accentColor}
+                onToggle={() =>
+                  updateEqAdv({ ignoreOfflineServerErrors: !eqAdv.ignoreOfflineServerErrors })
+                }
+              />
+              <div className="p-2 bg-black">
+                <M3ResetButton
+                  label={
+                    es ? 'Restaurar los valores predeterminados' : 'Restore default values'
+                  }
+                  onClick={() => {
+                    setEqAdv(DEFAULT_EQ_ADVANCED_PREFS);
+                    saveEqAdvancedPrefs(DEFAULT_EQ_ADVANCED_PREFS);
+                    onToast(
+                      es
+                        ? 'Ajustes avanzados de audio restablecidos'
+                        : 'Advanced audio settings restored'
+                    );
+                  }}
                 />
               </div>
-            </div>
+            </M3Section>
+
+            <M3Section
+              title={es ? 'Configuración de salida' : 'Output configuration'}
+              accentColor={accentColor}
+            >
+              {OUTPUT_DEVICE_NAMES.map((device) => (
+                <M3ToggleRow
+                  key={device}
+                  icon={device === 'Teléfono' ? Smartphone : AudioLines}
+                  label={es ? 'Evitar procesamiento' : 'Bypass processing'}
+                  sub={
+                    es
+                      ? `Desactiva ReplayGain, EQ, DSP de Android y el sistema ecualizador para esta salida. (${device})`
+                      : `Disables ReplayGain, EQ, Android DSP and system equalizer for this output. (${device})`
+                  }
+                  active={!!eqAdv.bypassDevices[device]}
+                  accentColor={accentColor}
+                  onToggle={() => toggleBypassDevice(device)}
+                />
+              ))}
+            </M3Section>
           </div>
         )}
 
@@ -1825,873 +2514,760 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             </div>
           </div>
         )}
+        {pickerModal}
       </div>
     );
   }
 
-  const Row = ({
-    icon: Icon,
-    label,
-    detail,
-    sub,
-    disabled = false,
-    onClick,
-  }: {
-    icon: React.ComponentType<{ className?: string }>;
-    label: string;
-    detail?: string;
-    sub?: string;
-    disabled?: boolean;
-    onClick: () => void;
-  }) => (
-    <button
-      type="button"
-      disabled={disabled}
-      onClick={onClick}
-      className={`settings-row group w-full min-h-[54px] flex items-center justify-between gap-3 px-4 py-3 text-left transition-colors ${
-        disabled ? 'opacity-45 cursor-not-allowed' : ''
-      }`}
-    >
-      <div className="flex items-center gap-3.5 min-w-0 flex-1">
-        <Icon className="settings-row-icon w-5 h-5 shrink-0" />
-        <div className="min-w-0">
-          <p className="text-sm font-medium text-zinc-100 truncate">{label}</p>
-          {(sub || detail) && <p className="text-xs text-zinc-400 leading-snug mt-0.5">{sub || detail}</p>}
-        </div>
-      </div>
-      <ChevronRight className="w-4 h-4 text-zinc-600 transition-transform group-hover:translate-x-0.5 shrink-0" />
-    </button>
-  );
+  if (settingsSearchOpen) {
+    const normText = (t: string) =>
+      t.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+    const q = normText(settingsQuery.trim());
 
-  const ToggleRow = ({
-    icon: Icon,
-    label,
-    sub,
-    active,
-    disabled = false,
-    onToggle,
-  }: {
-    icon: React.ComponentType<{ className?: string }>;
-    label: string;
-    sub?: string;
-    active: boolean;
-    disabled?: boolean;
-    onToggle: () => void;
-  }) => (
-    <div
-      className={`flex items-center justify-between gap-3 px-4 py-3.5 ${
-        disabled ? 'opacity-45' : ''
-      }`}
-    >
-      <div className="flex items-center gap-3.5 min-w-0 flex-1">
-        <Icon className="settings-row-icon w-5 h-5 shrink-0" />
-        <div className="min-w-0">
-          <p className="text-sm font-medium text-zinc-100">{label}</p>
-          {sub && <p className="text-xs text-zinc-400 leading-snug mt-0.5">{sub}</p>}
-        </div>
-      </div>
-      <Toggle active={active} label={label} disabled={disabled} onClick={onToggle} />
-    </div>
-  );
+    type SearchEntry = {
+      id: string;
+      group: 'playback' | 'output';
+      title: string;
+      detail: string;
+      breadcrumb: string;
+      keywords?: string;
+      onSelect: () => void;
+    };
 
-  return (
-    <div ref={settingsRootRef} className="settings-view space-y-7 pb-8 max-w-3xl">
-      {onBack && (
-        <div className="flex items-center gap-2">
+    const playbackEntries: SearchEntry[] = [
+      {
+        id: 'eq_expert',
+        group: 'playback',
+        title: es ? 'Modo experto del ecualizador' : 'Equalizer expert mode',
+        detail: es
+          ? 'Activa el control total de las bandas del ecualizador (número y frecuencias) y ajustes adicionales para el compresor y el limitador.'
+          : 'Enables full control of equalizer bands and extra compressor/limiter settings.',
+        breadcrumb: es
+          ? 'Ajustes de reproducción • Avanzado • Procesamiento de audio y dispositivos'
+          : 'Playback settings • Advanced • Audio processing & devices',
+        keywords: 'ecualizador equalizer eq experto bandas compresor limitador',
+        onSelect: () => {
+          setSettingsSearchOpen(false);
+          setSettingsQuery('');
+          openSub('audio');
+        },
+      },
+      {
+        id: 'eq_block',
+        group: 'playback',
+        title: es ? 'Tamaño de bloque del ecualizador' : 'Equalizer block size',
+        detail: String(eqAdv.eqBlockSize),
+        breadcrumb: es
+          ? 'Ajustes de reproducción • Avanzado • Procesamiento de audio y dispositivos'
+          : 'Playback settings • Advanced • Audio processing & devices',
+        keywords: 'ecualizador equalizer eq bloque block size buffer',
+        onSelect: () => {
+          setSettingsSearchOpen(false);
+          setSettingsQuery('');
+          openSub('audio');
+        },
+      },
+      {
+        id: 'autoeq_reset',
+        group: 'playback',
+        title: es ? 'Restablecer la base de datos de AutoEQ' : 'Reset AutoEQ database',
+        detail: es ? 'Restaura perfiles AutoEQ integrados' : 'Restores built-in AutoEQ profiles',
+        breadcrumb: es
+          ? 'Ajustes de reproducción • Avanzado • Procesamiento de audio y dispositivos'
+          : 'Playback settings • Advanced • Audio processing & devices',
+        keywords: 'autoeq eq ecualizador base de datos',
+        onSelect: () => {
+          setSettingsSearchOpen(false);
+          setSettingsQuery('');
+          openSub('audio');
+        },
+      },
+      {
+        id: 'usb_manage',
+        group: 'playback',
+        title: es ? 'Administrar conexiones de audio USB' : 'Manage USB audio connections',
+        detail: es
+          ? eqAdv.manageUsbConnections ? 'Activado' : 'Desactivado'
+          : eqAdv.manageUsbConnections ? 'Enabled' : 'Disabled',
+        breadcrumb: es
+          ? 'Ajustes de reproducción • Avanzado • Procesamiento de audio y dispositivos'
+          : 'Playback settings • Advanced • Audio processing & devices',
+        keywords: 'usb dac audio conexiones melodic',
+        onSelect: () => {
+          setSettingsSearchOpen(false);
+          setSettingsQuery('');
+          openSub('audio');
+        },
+      },
+      {
+        id: 'usb_perms',
+        group: 'playback',
+        title: es ? 'Pedir siempre permisos USB' : 'Always ask for USB permissions',
+        detail: es
+          ? eqAdv.alwaysAskUsbPerms ? 'Activado' : 'Desactivado'
+          : eqAdv.alwaysAskUsbPerms ? 'Enabled' : 'Disabled',
+        breadcrumb: es
+          ? 'Ajustes de reproducción • Avanzado • Procesamiento de audio y dispositivos'
+          : 'Playback settings • Advanced • Audio processing & devices',
+        keywords: 'usb permisos dac melodic',
+        onSelect: () => {
+          setSettingsSearchOpen(false);
+          setSettingsQuery('');
+          openSub('audio');
+        },
+      },
+      {
+        id: 'usb_vol_prot',
+        group: 'playback',
+        title: es
+          ? 'Desactivar la protección de volumen exclusivo por USB'
+          : 'Disable USB exclusive volume protection',
+        detail: eqAdv.disableUsbVolProtection
+          ? es ? 'Activado' : 'Enabled'
+          : es ? 'Desactivado' : 'Disabled',
+        breadcrumb: es
+          ? 'Ajustes de reproducción • Avanzado • Procesamiento de audio y dispositivos'
+          : 'Playback settings • Advanced • Audio processing & devices',
+        keywords: 'usb volumen exclusivo proteccion',
+        onSelect: () => {
+          setSettingsSearchOpen(false);
+          setSettingsQuery('');
+          openSub('audio');
+        },
+      },
+      {
+        id: 'usb_sw_vol',
+        group: 'playback',
+        title: es
+          ? 'Permitir volumen del software en exclusivo por USB'
+          : 'Allow software volume in USB exclusive mode',
+        detail: eqAdv.allowUsbSoftwareVol
+          ? es ? 'Activado' : 'Enabled'
+          : es ? 'Desactivado' : 'Disabled',
+        breadcrumb: es
+          ? 'Ajustes de reproducción • Avanzado • Procesamiento de audio y dispositivos'
+          : 'Playback settings • Advanced • Audio processing & devices',
+        keywords: 'usb volumen software exclusivo',
+        onSelect: () => {
+          setSettingsSearchOpen(false);
+          setSettingsQuery('');
+          openSub('audio');
+        },
+      },
+      {
+        id: 'restart_device',
+        group: 'playback',
+        title: es
+          ? 'Reiniciar el reproductor al cambiar de dispositivo'
+          : 'Restart player on output device change',
+        detail: eqAdv.restartOnDeviceChange
+          ? es ? 'Activado' : 'Enabled'
+          : es ? 'Desactivado' : 'Disabled',
+        breadcrumb: es
+          ? 'Ajustes de reproducción • Avanzado • Procesamiento de audio y dispositivos'
+          : 'Playback settings • Advanced • Audio processing & devices',
+        keywords: 'reiniciar reproductor dispositivo salida',
+        onSelect: () => {
+          setSettingsSearchOpen(false);
+          setSettingsQuery('');
+          openSub('audio');
+        },
+      },
+      {
+        id: 'never_expose_queue',
+        group: 'playback',
+        title: es
+          ? 'No exponer nunca la cola de sesión de medios'
+          : 'Never expose media session queue',
+        detail: eqAdv.neverExposeMediaQueue
+          ? es ? 'Activado' : 'Enabled'
+          : es ? 'Desactivado' : 'Disabled',
+        breadcrumb: es
+          ? 'Ajustes de reproducción • Avanzado • Procesamiento de audio y dispositivos'
+          : 'Playback settings • Advanced • Audio processing & devices',
+        keywords: 'sesion medios cola queue',
+        onSelect: () => {
+          setSettingsSearchOpen(false);
+          setSettingsQuery('');
+          openSub('audio');
+        },
+      },
+      {
+        id: 'expose_queue',
+        group: 'playback',
+        title: es ? 'Exponer cola de sesión de medios' : 'Expose media session queue',
+        detail: eqAdv.exposeMediaQueue
+          ? es ? 'Activado' : 'Enabled'
+          : es ? 'Desactivado' : 'Disabled',
+        breadcrumb: es
+          ? 'Ajustes de reproducción • Avanzado • Procesamiento de audio y dispositivos'
+          : 'Playback settings • Advanced • Audio processing & devices',
+        keywords: 'sesion medios cola queue',
+        onSelect: () => {
+          setSettingsSearchOpen(false);
+          setSettingsQuery('');
+          openSub('audio');
+        },
+      },
+      {
+        id: 'track_num_session',
+        group: 'playback',
+        title: es
+          ? 'Número de pista en la sesión de medios'
+          : 'Track number in media session',
+        detail: es
+          ? 'Aviso: Podría romper scrobblers externos.'
+          : 'Warning: May break external scrobblers.',
+        breadcrumb: es
+          ? 'Ajustes de reproducción • Avanzado • Procesamiento de audio y dispositivos'
+          : 'Playback settings • Advanced • Audio processing & devices',
+        keywords: 'numero pista sesion medios scrobbler',
+        onSelect: () => {
+          setSettingsSearchOpen(false);
+          setSettingsQuery('');
+          openSub('audio');
+        },
+      },
+      {
+        id: 'explicit_session',
+        group: 'playback',
+        title: es
+          ? 'Símbolos explícitos en la sesión de medios'
+          : 'Explicit symbols in media session',
+        detail: es
+          ? 'Aviso: Podría romper scrobblers externos.'
+          : 'Warning: May break external scrobblers.',
+        breadcrumb: es
+          ? 'Ajustes de reproducción • Avanzado • Procesamiento de audio y dispositivos'
+          : 'Playback settings • Advanced • Audio processing & devices',
+        keywords: 'explicitos simbolos sesion medios scrobbler',
+        onSelect: () => {
+          setSettingsSearchOpen(false);
+          setSettingsQuery('');
+          openSub('audio');
+        },
+      },
+      {
+        id: 'disable_restore',
+        group: 'playback',
+        title: es
+          ? 'Desactivar la restauración de la sesión de medios'
+          : 'Disable media session restoration',
+        detail: eqAdv.disableMediaSessionRestore
+          ? es ? 'Activado' : 'Enabled'
+          : es ? 'Desactivado' : 'Disabled',
+        breadcrumb: es
+          ? 'Ajustes de reproducción • Avanzado • Procesamiento de audio y dispositivos'
+          : 'Playback settings • Advanced • Audio processing & devices',
+        keywords: 'restauracion sesion medios',
+        onSelect: () => {
+          setSettingsSearchOpen(false);
+          setSettingsQuery('');
+          openSub('audio');
+        },
+      },
+      {
+        id: 'smart_flow_max',
+        group: 'playback',
+        title: es
+          ? 'Número máximo predeterminado de pistas que el flujo inteligente puede insertar'
+          : 'Default max tracks smart flow can insert',
+        detail: String(eqAdv.maxSmartFlowTracks),
+        breadcrumb: es
+          ? 'Ajustes de reproducción • Avanzado • Procesamiento de audio y dispositivos'
+          : 'Playback settings • Advanced • Audio processing & devices',
+        keywords: 'flujo inteligente smart flow pistas maximo',
+        onSelect: () => {
+          setSettingsSearchOpen(false);
+          setSettingsQuery('');
+          openSub('audio');
+        },
+      },
+      {
+        id: 'bt_lyrics',
+        group: 'playback',
+        title: es ? 'Letras Bluetooth' : 'Bluetooth lyrics',
+        detail: es
+          ? 'Muestra letras sincronizadas en dispositivos Bluetooth remotos.'
+          : 'Shows synchronized lyrics on remote Bluetooth devices.',
+        breadcrumb: es
+          ? 'Ajustes de reproducción • Avanzado • Procesamiento de audio y dispositivos'
+          : 'Playback settings • Advanced • Audio processing & devices',
+        keywords: 'letras bluetooth lyrics sincronizadas',
+        onSelect: () => {
+          setSettingsSearchOpen(false);
+          setSettingsQuery('');
+          openSub('audio');
+        },
+      },
+      {
+        id: 'force_http11',
+        group: 'playback',
+        title: es ? 'Forzar HTTP/1.1' : 'Force HTTP/1.1',
+        detail: es
+          ? 'Fuerza HTTP/1.1 para la reproducción en dispositivo local.'
+          : 'Forces HTTP/1.1 for local device playback.',
+        breadcrumb: es
+          ? 'Ajustes de reproducción • Avanzado • Procesamiento de audio y dispositivos'
+          : 'Playback settings • Advanced • Audio processing & devices',
+        keywords: 'http 1.1 red local reproduccion',
+        onSelect: () => {
+          setSettingsSearchOpen(false);
+          setSettingsQuery('');
+          openSub('audio');
+        },
+      },
+      {
+        id: 'ignore_offline_err',
+        group: 'playback',
+        title: es
+          ? 'Ignorar errores del servidor sin conexión'
+          : 'Ignore offline server errors',
+        detail: eqAdv.ignoreOfflineServerErrors
+          ? es ? 'Activado' : 'Enabled'
+          : es ? 'Desactivado' : 'Disabled',
+        breadcrumb: es
+          ? 'Ajustes de reproducción • Avanzado • Procesamiento de audio y dispositivos'
+          : 'Playback settings • Advanced • Audio processing & devices',
+        keywords: 'errores servidor sin conexion offline',
+        onSelect: () => {
+          setSettingsSearchOpen(false);
+          setSettingsQuery('');
+          openSub('audio');
+        },
+      },
+      {
+        id: 'core_audio',
+        group: 'playback',
+        title: es ? 'Audio y ecualizador' : 'Audio & equalizer',
+        detail: es ? `${audioDriverLabel} · EQ 32 bandas` : `${audioDriverLabel} · 32-band EQ`,
+        breadcrumb: es
+          ? 'Ajustes de reproducción • Motor de audio y EQ'
+          : 'Playback settings • Audio engine & EQ',
+        keywords: 'audio ecualizador eq driver dither sox',
+        onSelect: () => {
+          setSettingsSearchOpen(false);
+          setSettingsQuery('');
+          openSub('audio');
+        },
+      },
+      {
+        id: 'core_themes',
+        group: 'playback',
+        title: es ? 'Temas, iconos, fuentes y colores' : 'Themes, icons, fonts & colors',
+        detail: es ? 'Personalizar apariencia de Melodic' : 'Customize Melodic appearance',
+        breadcrumb: es
+          ? 'Ajustes de interfaz • General'
+          : 'Interface settings • General',
+        keywords: 'tema colores fuentes iconos apariencia',
+        onSelect: () => {
+          setSettingsSearchOpen(false);
+          setSettingsQuery('');
+          openSub('themes');
+        },
+      },
+      {
+        id: 'core_nav',
+        group: 'playback',
+        title: es ? 'Navegación e inicio de medios' : 'Navigation & media start',
+        detail: es ? 'Barra inferior y pantalla inicial' : 'Bottom bar and start screen',
+        breadcrumb: es
+          ? 'Ajustes de interfaz • General'
+          : 'Interface settings • General',
+        keywords: 'navegacion inicio barra',
+        onSelect: () => {
+          setSettingsSearchOpen(false);
+          setSettingsQuery('');
+          openSub('navigation');
+        },
+      },
+      {
+        id: 'core_home',
+        group: 'playback',
+        title: es ? 'Página de inicio' : 'Home page',
+        detail: es ? 'Opciones y secciones de inicio' : 'Home options and sections',
+        breadcrumb: es
+          ? 'Ajustes de interfaz • Opciones de páginas'
+          : 'Interface settings • Page options',
+        keywords: 'inicio home pagina',
+        onSelect: () => {
+          setSettingsSearchOpen(false);
+          setSettingsQuery('');
+          openSub('page_home');
+        },
+      },
+    ];
+
+    const outputEntries: SearchEntry[] = OUTPUT_DEVICE_NAMES.map((device) => ({
+      id: `bypass_${device}`,
+      group: 'output',
+      title: es ? 'Evitar procesamiento' : 'Bypass processing',
+      detail: es
+        ? 'Desactiva ReplayGain, EQ, DSP de Android y el sistema ecualizador para esta salida.'
+        : 'Disables ReplayGain, EQ, Android DSP and system equalizer for this output.',
+      breadcrumb: es
+        ? `Ajustes de reproducción • Configuración de salida • ${device} • Procesamiento y decodificación`
+        : `Playback settings • Output configuration • ${device} • Processing & decoding`,
+      keywords: `ecualizador eq dsp replaygain salida bypass ${device}`,
+      onSelect: () => {
+        toggleBypassDevice(device);
+        const nextVal = !eqAdv.bypassDevices[device];
+        onToast(
+          es
+            ? `${device}: Evitar procesamiento ${nextVal ? 'activado' : 'desactivado'}`
+            : `${device}: Bypass processing ${nextVal ? 'enabled' : 'disabled'}`
+        );
+      },
+    }));
+
+    const matches = (entry: SearchEntry) => {
+      if (!q) return true;
+      return normText(
+        `${entry.title} ${entry.detail} ${entry.breadcrumb} ${entry.keywords || ''}`
+      ).includes(q);
+    };
+
+    const filteredPlayback = playbackEntries.filter(matches);
+    const filteredOutput = outputEntries.filter(matches);
+
+    const renderEntryCard = (entry: SearchEntry) => (
+      <button
+        key={entry.id}
+        type="button"
+        onClick={entry.onSelect}
+        className="w-full text-left bg-[#121316] hover:bg-white/[0.05] active:bg-white/[0.08] rounded-[20px] p-4 transition-colors space-y-1.5"
+      >
+        <p className="text-[16px] leading-[1.3] font-medium text-zinc-100">{entry.title}</p>
+        <p className="text-[13.5px] leading-snug" style={{ color: accentColor }}>
+          {entry.detail}
+        </p>
+        <p className="text-[12px] leading-snug italic text-zinc-300/90 pt-0.5">
+          {entry.breadcrumb}
+        </p>
+      </button>
+    );
+
+    return (
+      <div className="settings-view space-y-5 pb-10 max-w-2xl mx-auto px-1">
+        <div className="sticky top-0 z-20 -mx-1 px-1 pt-1 pb-1 bg-black/95 backdrop-blur-md">
           <button
             type="button"
-            onClick={onBack}
-            className="min-h-[40px] px-3 rounded-full bg-zinc-900/90 hover:bg-zinc-800 border border-white/10 inline-flex items-center gap-1.5 text-xs font-semibold text-zinc-200"
+            onClick={() => {
+              setSettingsSearchOpen(false);
+              setSettingsQuery('');
+            }}
+            className="w-11 h-11 rounded-full hover:bg-white/[0.08] active:bg-white/[0.12] flex items-center justify-center text-white transition-colors"
+            aria-label={es ? 'Volver' : 'Back'}
           >
-            <ChevronLeft className="w-4 h-4" />
-            <span>{translate(lang, 'home')}</span>
+            <ArrowLeft className="w-5 h-5" />
           </button>
         </div>
-      )}
-      <header className="settings-hero">
-        <div className="min-w-0">
-          <p className="settings-kicker">{es ? 'TU ESPACIO MUSICAL' : 'YOUR MUSIC SPACE'}</p>
-          <h1 className="font-display text-2xl sm:text-3xl font-extrabold text-white mt-1">
-            {translate(lang, 'settings')}
-          </h1>
-          <p className="text-sm text-zinc-400 mt-1">
-            {es ? 'Ajusta Melodic y el motor de audio a tu manera.' : 'Make Melodic & its audio engine feel like yours.'}
-          </p>
-        </div>
-        <div className="settings-hero-mark" aria-hidden="true">
-          <Sparkles className="w-6 h-6" />
-        </div>
-      </header>
 
-      <div className="relative">
-        <Search className="w-4 h-4 text-zinc-400 absolute left-4 top-1/2 -translate-y-1/2 pointer-events-none" />
-        <input
-          type="search"
-          value={settingsQuery}
-          onChange={(e) => setSettingsQuery(e.target.value)}
-          placeholder={es ? 'Buscar ajustes' : 'Search settings'}
-          aria-label={es ? 'Buscar ajustes' : 'Search settings'}
-          className="w-full h-11 rounded-full bg-zinc-900/80 border border-white/10 pl-10 pr-4 text-sm text-white placeholder:text-zinc-500 focus:outline-none focus:border-white/30"
-        />
-      </div>
+        <M3BigTitle title={es ? 'Buscar ajustes' : 'Search settings'} />
 
-      {/* Profile Header Card */}
-      <div className="settings-profile-card rounded-2xl bg-zinc-900/70 border border-white/10 p-5 flex items-center justify-between gap-4">
-        <div className="flex items-center gap-4 min-w-0">
-          <div
-            className="w-14 h-14 rounded-full border border-white/10 flex items-center justify-center shrink-0"
-            style={{ background: `linear-gradient(145deg, ${accentColor}55, rgba(24,24,27,.95))` }}
-          >
-            <User className="w-7 h-7 text-white" />
-          </div>
-          <div className="min-w-0">
-            <h2 className="font-display text-lg font-bold text-white truncate">{profile.name}</h2>
-            <p className="text-xs text-zinc-400 truncate">
-              {profile.handle} ·{' '}
-              {new Date().toLocaleDateString(es ? 'es-ES' : 'en-US', {
-                year: 'numeric',
-                month: 'long',
-                day: 'numeric',
-              })}
+        <div className="relative">
+          <Search className="w-5 h-5 text-zinc-300 absolute left-4 top-1/2 -translate-y-1/2 pointer-events-none" />
+          <input
+            type="search"
+            autoFocus
+            value={settingsQuery}
+            onChange={(e) => setSettingsQuery(e.target.value)}
+            placeholder={es ? 'Buscar ajustes' : 'Search settings'}
+            aria-label={es ? 'Buscar ajustes' : 'Search settings'}
+            className="w-full h-[52px] rounded-full bg-[#181a1f] pl-12 pr-12 text-[16px] text-white placeholder:text-zinc-500 focus:outline-none focus:ring-1 focus:ring-white/20"
+          />
+          {settingsQuery && (
+            <button
+              type="button"
+              onClick={() => setSettingsQuery('')}
+              className="absolute right-3 top-1/2 -translate-y-1/2 w-8 h-8 rounded-full hover:bg-white/10 flex items-center justify-center text-zinc-300"
+              aria-label={es ? 'Limpiar búsqueda' : 'Clear search'}
+            >
+              <XCircle className="w-5 h-5" />
+            </button>
+          )}
+        </div>
+
+        {filteredPlayback.length === 0 && filteredOutput.length === 0 ? (
+          <div className="rounded-[20px] bg-[#121316] px-5 py-10 text-center">
+            <p className="text-[15px] font-medium text-zinc-200">
+              {es ? 'Sin resultados' : 'No results'}
             </p>
-            <p className="text-xs text-zinc-300 truncate mt-1">{profile.tags}</p>
+            <p className="text-[13px] text-zinc-400 mt-1">
+              {es ? 'Prueba con otro término como ecual, USB o salida.' : 'Try another term like eq, USB or output.'}
+            </p>
           </div>
+        ) : (
+          <div className="space-y-6">
+            {filteredPlayback.length > 0 && (
+              <div className="space-y-2.5">
+                <h2
+                  className="text-[14px] font-semibold px-2 tracking-[-0.005em]"
+                  style={{ color: accentColor }}
+                >
+                  {es ? 'Ajustes de reproducción' : 'Playback settings'}
+                </h2>
+                <div className="space-y-2.5">{filteredPlayback.map(renderEntryCard)}</div>
+              </div>
+            )}
+
+            {filteredOutput.length > 0 && (
+              <div className="space-y-2.5">
+                <h2
+                  className="text-[14px] font-semibold px-2 tracking-[-0.005em]"
+                  style={{ color: accentColor }}
+                >
+                  {es ? 'Configuración de salida' : 'Output configuration'}
+                </h2>
+                <div className="space-y-2.5">{filteredOutput.map(renderEntryCard)}</div>
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+    );
+  }
+
+  return (
+    <div ref={settingsRootRef} className="settings-view space-y-6 pb-10 max-w-2xl mx-auto px-1">
+      <M3TopBar
+        onBack={onBack}
+        onSearchToggle={() => {
+          setSettingsSearchOpen((prev) => {
+            if (prev) setSettingsQuery('');
+            return !prev;
+          });
+        }}
+        onHelp={() =>
+          onToast(
+            es
+              ? 'Personaliza la interfaz, páginas, temas y motor de audio.'
+              : 'Customize the interface, pages, themes, and audio engine.'
+          )
+        }
+      />
+
+      <M3BigTitle title={es ? 'Ajustes de interfaz' : 'Interface settings'} />
+
+      {/* Estilo de aplicación (2x2 M3 Expressive grid) */}
+      <M3Section title={es ? 'Estilo de aplicación' : 'Application style'} accentColor={accentColor}>
+        <div className="bg-black">
+          <M3StyleGrid
+            es={es}
+            onChange={cycleAccentPreset}
+            onCatalog={() => openSub('themes')}
+            onImport={onTriggerRestoreBackup}
+            onSave={onExportData}
+          />
         </div>
-        <button
-          type="button"
+      </M3Section>
+
+      {/* General */}
+      <M3Section title={es ? 'General' : 'General'} accentColor={accentColor}>
+        <M3Row
+          icon={Palette}
+          label={es ? 'Temas, iconos, fuentes y colores' : 'Themes, icons, fonts & colors'}
+          accentColor={accentColor}
+          onClick={() => openSub('themes')}
+        />
+        <M3Row
+          icon={PanelTop}
+          label={es ? 'Navegación e inicio de medios' : 'Navigation & media start'}
+          accentColor={accentColor}
+          onClick={() => openSub('navigation')}
+        />
+        <M3Row
+          icon={List}
+          label={es ? 'Listas de medios' : 'Media lists'}
+          accentColor={accentColor}
+          onClick={() => openSub('media_lists')}
+        />
+      </M3Section>
+
+      {/* Reproducción actual */}
+      <M3Section title={es ? 'Reproducción actual' : 'Now playing'} accentColor={accentColor}>
+        <M3Row
+          icon={Music}
+          label={es ? 'Pantallas de reproducción actual' : 'Now playing screens'}
+          accentColor={accentColor}
+          onClick={() => openSub('now_playing')}
+        />
+      </M3Section>
+
+      {/* Opciones de páginas */}
+      <M3Section title={es ? 'Opciones de páginas' : 'Page options'} accentColor={accentColor}>
+        <M3Row
+          icon={Home}
+          label={es ? 'Página de inicio' : 'Home page'}
+          accentColor={accentColor}
+          onClick={() => openSub('page_home')}
+        />
+        <M3Row
+          icon={Library}
+          label={es ? 'Página Biblioteca' : 'Library page'}
+          accentColor={accentColor}
+          onClick={() => openSub('page_library')}
+        />
+        <M3Row
+          icon={Disc}
+          label={es ? 'Página Álbum' : 'Album page'}
+          accentColor={accentColor}
+          onClick={() => openSub('page_album')}
+        />
+        <M3Row
+          icon={User}
+          label={es ? 'Página Artista' : 'Artist page'}
+          accentColor={accentColor}
+          onClick={() => openSub('page_artist')}
+        />
+        <M3Row
+          icon={SwatchBook}
+          label={es ? 'Página Género' : 'Genre page'}
+          accentColor={accentColor}
+          onClick={() => openSub('page_genre')}
+        />
+        <M3Row
+          icon={ListMusic}
+          label={es ? 'Página Listas de reproducción' : 'Playlists page'}
+          accentColor={accentColor}
+          onClick={() => openSub('page_playlists')}
+        />
+        <M3Row
+          icon={Search}
+          label={es ? 'Buscar página' : 'Search page'}
+          accentColor={accentColor}
+          onClick={() => openSub('page_search')}
+        />
+      </M3Section>
+
+      {/* Avanzado */}
+      <M3Section title={es ? 'Avanzado' : 'Advanced'} accentColor={accentColor}>
+        <M3Row
+          icon={SlidersHorizontal}
+          label={es ? 'Audio y ecualizador (Avanzado)' : 'Audio & equalizer (Advanced)'}
+          value={es ? `${audioDriverLabel} · EQ · USB · Salidas` : `${audioDriverLabel} · EQ · USB · Outputs`}
+          accentColor={accentColor}
+          onClick={() => openSub('audio')}
+        />
+        <M3Row
+          icon={LayoutGrid}
+          label={es ? 'Ajustes avanzados' : 'Advanced settings'}
+          accentColor={accentColor}
+          onClick={() => openSub('advanced')}
+        />
+      </M3Section>
+
+      {/* Audio, reproducción y cuentas (preserva todas las funciones existentes de Melodic) */}
+      <M3Section
+        title={es ? 'Audio, cuentas y respaldo' : 'Audio, accounts & backup'}
+        accentColor={accentColor}
+        defaultOpen={false}
+      >
+        <M3Row
+          icon={User}
+          label={profile.name || translate(lang, 'profile')}
+          value={profile.handle}
+          accentColor={accentColor}
           onClick={() => openSub('edit_profile')}
-          className="min-h-[40px] px-4 rounded-xl bg-zinc-800 hover:bg-zinc-700 text-xs font-semibold text-white shrink-0"
-        >
-          {translate(lang, 'edit')}
-        </button>
-      </div>
-
-      {/* Home & Autoplay Quick Section (shown first instead of Library settings) */}
-      <div className="settings-group space-y-2">
-        <p className="settings-group-title text-xs font-semibold text-zinc-400 px-1">
-          {es ? 'Inicio y reproducción' : 'Home & playback'}
-        </p>
-        <div className="divide-y divide-white/5 rounded-2xl bg-zinc-900/60 border border-white/5 overflow-hidden">
-          {onToggleInfinityQueue && (
-            <ToggleRow
-              icon={Radio}
-              label={es ? 'Reproducción automática al tocar canción' : 'Autoplay when tapping a song'}
-              sub={
-                es
-                  ? 'Encadena canciones similares automáticamente sin detenerse'
-                  : 'Automatically queues similar songs without stopping'
-              }
-              active={infinityQueue}
-              onToggle={onToggleInfinityQueue}
-            />
-          )}
-          <ToggleRow
-            icon={Shuffle}
-            label={es ? 'Continuar cola automáticamente' : 'Continue queue automatically'}
-            sub={
-              es
-                ? 'Sigue reproduciendo al terminar la lista actual'
-                : 'Keep playing continuously when the current queue ends'
-            }
-            active={continueQueue}
-            onToggle={() => onSetContinueQueue(!continueQueue)}
-          />
-          <Row
-            icon={Bookmark}
-            label={es ? 'Marcador rápido y suscripciones' : 'Speed dial & subscriptions'}
-            sub={
-              es
-                ? `${displaySettings.showSpeedDial !== false ? 'Visible' : 'Oculto'} · ${displaySettings.speedDialLimit || 9} cuadros · ${subscriptions.length} suscripciones`
-                : `${displaySettings.showSpeedDial !== false ? 'Visible' : 'Hidden'} · ${displaySettings.speedDialLimit || 9} tiles · ${subscriptions.length} subscriptions`
-            }
-            onClick={() => openSub('speed_dial')}
-          />
-          {onBack && (
-            <Row
-              icon={ChevronLeft}
-              label={es ? 'Volver a Inicio' : 'Back to Home'}
-              sub={es ? 'Ir directamente a la pantalla de Inicio' : 'Return directly to the Home screen'}
-              onClick={onBack}
-            />
-          )}
-        </div>
-      </div>
-
-      {/* Audio Driver (Screenshot 1) */}
-      <div className="settings-group space-y-2">
-        <p className="settings-group-title text-xs font-semibold text-zinc-400 px-1">
-          {es ? 'Controlador de audio' : 'Audio Driver'}
-        </p>
-        <div className="divide-y divide-white/5 rounded-2xl bg-zinc-900/60 border border-white/5 overflow-hidden">
-          <Row
-            icon={Speaker}
-            label={es ? 'Controlador de audio' : 'Audio Driver'}
-            sub={audioDriverLabel}
-            onClick={() =>
-              openPicker(
-                es ? 'Controlador de audio' : 'Audio Driver',
-                audioSettings.audioDriver,
-                [
-                  { value: 'webaudio', label: 'Web Audio API (32/64-bit)', desc: 'Full EQ, Mono/Stereo DSP & SoX filter' },
-                  { value: 'html5', label: 'Direct HTML5 Driver', desc: 'Low-overhead native browser media element' },
-                  { value: 'direct', label: 'Direct PCM Engine', desc: 'High-precision audio context path' },
-                ],
-                (v) => onUpdateAudioSettings({ audioDriver: v as AudioEngineSettings['audioDriver'] })
-              )
-            }
-          />
-          <ToggleRow
-            icon={Headphones}
-            label="Fixed 16-bit"
-            sub={
-              audioSettings.btExclusive
-                ? es
-                  ? 'Desactivado mientras el modo exclusivo Bluetooth está conectado'
-                  : 'Disabled while Bluetooth exclusive mode is connected'
-                : es
-                ? 'Fijar salida PCM a 16-bit para máxima compatibilidad'
-                : 'Lock PCM output to 16-bit for broad DAC compatibility'
-            }
-            active={audioSettings.fixed16Bit}
-            disabled={audioSettings.btExclusive}
-            onToggle={() => onUpdateAudioSettings({ fixed16Bit: !audioSettings.fixed16Bit })}
-          />
-        </div>
-      </div>
-
-      {/* USB DAC Exclusive Mode (Screenshot 1) */}
-      <div className="settings-group space-y-2">
-        <p className="settings-group-title text-xs font-semibold text-zinc-400 px-1">USB DAC Exclusive Mode</p>
-        <div className="divide-y divide-white/5 rounded-2xl bg-zinc-900/60 border border-white/5 overflow-hidden">
-          <ToggleRow
-            icon={Usb}
-            label="USB DAC Exclusive Mode"
-            sub={
-              es
-                ? 'Evita el mezclador del sistema y envía el audio directamente al DAC USB'
-                : 'Bypass the system mixer and output directly to the USB DAC'
-            }
-            active={audioSettings.usbDacExclusive}
-            onToggle={() => onUpdateAudioSettings({ usbDacExclusive: !audioSettings.usbDacExclusive })}
-          />
-          <Row
-            icon={Gauge}
-            label="USB Sample Rate"
-            sub={audioSettings.usbSampleRate}
-            onClick={() =>
-              openPicker(
-                'USB Sample Rate',
-                audioSettings.usbSampleRate,
-                ['44.1 kHz', '48 kHz', '88.2 kHz', '96 kHz', '176.4 kHz', '192 kHz', '384 kHz'].map((v) => ({
-                  value: v,
-                  label: v,
-                })),
-                (v) => onUpdateAudioSettings({ usbSampleRate: v as AudioEngineSettings['usbSampleRate'] })
-              )
-            }
-          />
-          <Row
-            icon={Sliders}
-            label="USB Bit Depth"
-            sub={audioSettings.usbBitDepth}
-            onClick={() =>
-              openPicker(
-                'USB Bit Depth',
-                audioSettings.usbBitDepth,
-                ['16-bit', '24-bit', '32-bit'].map((v) => ({ value: v, label: v })),
-                (v) => onUpdateAudioSettings({ usbBitDepth: v as AudioEngineSettings['usbBitDepth'] })
-              )
-            }
-          />
-          <Row
-            icon={SlidersHorizontal}
-            label="USB Packet Size"
-            sub={audioSettings.usbPacketSize}
-            onClick={() =>
-              openPicker(
-                'USB Packet Size',
-                audioSettings.usbPacketSize,
-                ['32 packets/URB', '64 packets/URB', '128 packets/URB', '256 packets/URB'].map((v) => ({
-                  value: v,
-                  label: v,
-                })),
-                (v) => onUpdateAudioSettings({ usbPacketSize: v as AudioEngineSettings['usbPacketSize'] })
-              )
-            }
-          />
-          <Row
-            icon={Cpu}
-            label="DSD Mode"
-            sub={audioSettings.dsdMode}
-            onClick={() =>
-              openPicker(
-                'DSD Mode',
-                audioSettings.dsdMode,
-                ['PCM Conversion', 'DoP (DSD over PCM)', 'Native DSD'].map((v) => ({ value: v, label: v })),
-                (v) => onUpdateAudioSettings({ dsdMode: v as AudioEngineSettings['dsdMode'] })
-              )
-            }
-          />
-        </div>
-      </div>
-
-      {/* Bluetooth Exclusive Mode (Screenshot 3) */}
-      <div className="settings-group space-y-2">
-        <p className="settings-group-title text-xs font-semibold text-zinc-400 px-1">Bluetooth Exclusive Mode</p>
-        <div className="divide-y divide-white/5 rounded-2xl bg-zinc-900/60 border border-white/5 overflow-hidden">
-          <ToggleRow
-            icon={Bluetooth}
-            label="Bluetooth Exclusive Mode"
-            sub={
-              es
-                ? `Salida directa a ${audioSettings.btDeviceName || 'dispositivo Bluetooth'}`
-                : `Direct output to ${audioSettings.btDeviceName || 'Bluetooth device'}`
-            }
-            active={audioSettings.btExclusive}
-            onToggle={() => onUpdateAudioSettings({ btExclusive: !audioSettings.btExclusive })}
-          />
-          <Row
-            icon={Gauge}
-            label="BT Output Sample Rate"
-            sub={audioSettings.btSampleRate}
-            onClick={() =>
-              openPicker(
-                'BT Output Sample Rate',
-                audioSettings.btSampleRate,
-                ['44100 Hz', '48000 Hz', '88200 Hz', '96000 Hz'].map((v) => ({ value: v, label: v })),
-                (v) => onUpdateAudioSettings({ btSampleRate: v as AudioEngineSettings['btSampleRate'] })
-              )
-            }
-          />
-          <Row
-            icon={Sliders}
-            label="BT Output Bit Depth"
-            sub={`${audioSettings.btBitDepth} · link ${audioSettings.btBitDepth}`}
-            onClick={() =>
-              openPicker(
-                'BT Output Bit Depth',
-                audioSettings.btBitDepth,
-                ['16-bit', '24-bit', '32-bit'].map((v) => ({ value: v, label: v })),
-                (v) => onUpdateAudioSettings({ btBitDepth: v as AudioEngineSettings['btBitDepth'] })
-              )
-            }
-          />
-          <Row
-            icon={AudioLines}
-            label="BT Codec"
-            sub={audioSettings.btCodec}
-            onClick={() =>
-              openPicker(
-                'BT Codec',
-                audioSettings.btCodec,
-                ['SBC', 'AAC', 'aptX', 'aptX HD', 'LDAC', 'LHDC'].map((v) => ({ value: v, label: v })),
-                (v) => onUpdateAudioSettings({ btCodec: v as AudioEngineSettings['btCodec'] })
-              )
-            }
-          />
-        </div>
-      </div>
-
-      {/* SoX Resampler (Screenshot 3) */}
-      <div className="settings-group space-y-2">
-        <p className="settings-group-title text-xs font-semibold text-zinc-400 px-1">SoX Resampler</p>
-        <div className="divide-y divide-white/5 rounded-2xl bg-zinc-900/60 border border-white/5 overflow-hidden">
-          <Row
-            icon={Cpu}
-            label="Quality"
-            sub={audioSettings.soxQuality}
-            onClick={() =>
-              openPicker(
-                'SoX Quality',
-                audioSettings.soxQuality,
-                ['Quick', 'Low', 'Medium', 'High', 'Very High (slowest)'].map((v) => ({ value: v, label: v })),
-                (v) => onUpdateAudioSettings({ soxQuality: v as AudioEngineSettings['soxQuality'] })
-              )
-            }
-          />
-          <Row
-            icon={Waves}
-            label="Phase Response"
-            sub={audioSettings.soxPhase}
-            onClick={() =>
-              openPicker(
-                'Phase Response',
-                audioSettings.soxPhase,
-                ['Minimum Phase', 'Intermediate Phase', 'Linear Phase'].map((v) => ({ value: v, label: v })),
-                (v) => onUpdateAudioSettings({ soxPhase: v as AudioEngineSettings['soxPhase'] })
-              )
-            }
-          />
-          <Row
-            icon={Sparkles}
-            label="Dithering"
-            sub={audioSettings.soxDithering}
-            onClick={() =>
-              openPicker(
-                'Dithering',
-                audioSettings.soxDithering,
-                ['None', 'Rectangular', 'Triangular', 'Triangular (High-Pass)', 'Shibata'].map((v) => ({
-                  value: v,
-                  label: v,
-                })),
-                (v) => onUpdateAudioSettings({ soxDithering: v as AudioEngineSettings['soxDithering'] })
-              )
-            }
-          />
-          <div className="px-4 py-3.5 space-y-2.5">
-            <div className="flex items-center gap-3.5">
-              <Scissors className="settings-row-icon w-5 h-5 shrink-0" />
-              <div className="min-w-0 flex-1">
-                <p className="text-sm font-medium text-zinc-100">Cutoff Ratio</p>
-                <p className="text-xs text-zinc-400 font-mono-tabular">{audioSettings.soxCutoffRatio}%</p>
-              </div>
-            </div>
-            <input
-              type="range"
-              min={1}
-              max={100}
-              value={audioSettings.soxCutoffRatio}
-              onChange={(e) => onUpdateAudioSettings({ soxCutoffRatio: Number(e.target.value) })}
-              className="melodic-range w-full"
-              style={{ accentColor }}
-              aria-label="SoX Cutoff Ratio"
-            />
-            <div className="flex justify-between text-[11px] font-mono-tabular text-zinc-500">
-              <span>1%</span>
-              <span>100%</span>
-            </div>
-          </div>
-        </div>
-      </div>
-
-      {/* Playback (Screenshot 5 + EQ & Normalization) */}
-      <div className="settings-group space-y-2">
-        <p className="settings-group-title text-xs font-semibold text-zinc-400 px-1">
-          {es ? 'Reproducción' : 'Playback'}
-        </p>
-        <div className="divide-y divide-white/5 rounded-2xl bg-zinc-900/60 border border-white/5 overflow-hidden">
-          <ToggleRow
-            icon={Headphones}
-            label="Mono Playback"
-            sub={es ? 'Mezcla estéreo a mono (L+R)' : 'Downmix stereo to mono (L+R)'}
-            active={audioSettings.monoPlayback}
-            onToggle={() => onUpdateAudioSettings({ monoPlayback: !audioSettings.monoPlayback })}
-          />
-          <ToggleRow
-            icon={Shuffle}
-            label="Stereo Swap"
-            sub={es ? 'Intercambia los canales izquierdo y derecho (L/R)' : 'Swap left/right channels (L/R)'}
-            active={audioSettings.stereoSwap}
-            onToggle={() => onUpdateAudioSettings({ stereoSwap: !audioSettings.stereoSwap })}
-          />
-          <ToggleRow
-            icon={Cpu}
-            label="Enable 64-bit Process"
-            sub={
-              es
-                ? 'Procesa el audio en doble precisión (64-bit) activo o float (32-bit) desactivado'
-                : 'Process audio in double (64-bit) when on, float (32-bit) when off'
-            }
-            active={audioSettings.process64Bit}
-            onToggle={() => onUpdateAudioSettings({ process64Bit: !audioSettings.process64Bit })}
-          />
-          <ToggleRow
-            icon={AudioLines}
-            label="Use extended flags"
-            sub={
-              es
-                ? 'Usa banderas de salida de mayor precisión según soporte del dispositivo. Desactívalo si el audio falla.'
-                : 'Uses a more precise output flag for the audio output stage, as far as the device supports it.'
-            }
-            active={audioSettings.extendedFlags}
-            onToggle={() => onUpdateAudioSettings({ extendedFlags: !audioSettings.extendedFlags })}
-          />
-          <ToggleRow
-            icon={Folder}
-            label="Play next folder"
-            sub={
-              es
-                ? 'Añade automáticamente la siguiente carpeta a la cola al llegar al final'
-                : 'Automatically add the next folder to the queue when the end of the queue is reached.'
-            }
-            active={audioSettings.playNextFolder}
-            onToggle={() => onUpdateAudioSettings({ playNextFolder: !audioSettings.playNextFolder })}
-          />
-          <Row
-            icon={Smartphone}
-            label="Audio focus"
-            sub={
-              es
-                ? `${audioFocusLabel} · Configura cómo se reanuda tras llamadas o notificaciones`
-                : `${audioFocusLabel} · Configure how playback resumes after calls, notifications, etc.`
-            }
-            onClick={() =>
-              openPicker(
-                'Audio focus',
-                audioSettings.audioFocus,
-                [
-                  { value: 'duck', label: es ? 'Atenuar y reanudar' : 'Duck & resume' },
-                  { value: 'pause', label: es ? 'Pausar y reanudar' : 'Pause & resume' },
-                  { value: 'ignore', label: es ? 'Ignorar foco' : 'Ignore focus' },
-                ],
-                (v) => onUpdateAudioSettings({ audioFocus: v as AudioEngineSettings['audioFocus'] })
-              )
-            }
-          />
-          <Row
-            icon={Layers}
-            label={translate(lang, 'equalizer')}
-            sub={es ? 'DSP 32 bandas · 20 Hz – 20 kHz' : '32-band DSP · 20 Hz – 20 kHz'}
-            onClick={onOpenEq}
-          />
-          <ToggleRow
-            icon={Volume2}
-            label={es ? 'Normalizar volumen' : 'Volume normalization'}
-            active={!!prefs.norm}
-            onToggle={() => onTogglePref('norm')}
-          />
-        </div>
-      </div>
-
-      {/* Library Maintenance (Screenshot 7) */}
-      <div className="settings-group space-y-2">
-        <p className="settings-group-title text-xs font-semibold text-zinc-400 px-1">
-          {translate(lang, 'library')}
-        </p>
-        <div className="divide-y divide-white/5 rounded-2xl bg-zinc-900/60 border border-white/5 overflow-hidden">
-          <Row
-            icon={Cloud}
-            label={es ? 'Carpetas indexadas de red' : 'Network indexing folders'}
-            sub={
-              streamingSettings.networkIndexingFolders.length
-                ? `${streamingSettings.networkIndexingFolders.length} ${es ? 'carpetas' : 'folders'}`
-                : es
-                ? 'Carpetas indexadas en la biblioteca de red'
-                : 'Folders indexed into the network library'
-            }
-            onClick={() => openSub('network_folders')}
-          />
-          <Row
-            icon={Search}
-            label={es ? 'Buscar nuevas canciones' : 'Find new songs'}
-            sub={
-              es
-                ? 'Añade rápidamente archivos nuevos o modificados (incluyendo FLAC/DSD)'
-                : 'Quickly add only new or changed files (including DSD)'
-            }
-            onClick={onTriggerAudioFolderImport}
-          />
-          <Row
-            icon={RefreshCw}
-            label={es ? 'Reescanear biblioteca' : 'Rescan Library'}
-            sub={
-              es
-                ? 'Releer etiquetas de todos los archivos y actualizar portadas'
-                : "Re-read every file's tags and refresh the library"
-            }
-            onClick={onRescanLibrary}
-          />
-          <Row
-            icon={Eraser}
-            label={es ? 'Limpieza de biblioteca' : 'Library Cleanup'}
-            sub={
-              es
-                ? 'Limpia el índice de archivos eliminados o movidos'
-                : 'Cleans up the index of deleted or moved files'
-            }
-            onClick={onCleanupLibrary}
-          />
-          <Row
-            icon={SlidersHorizontal}
-            label={es ? 'Otros ajustes de biblioteca' : 'Other library settings'}
-            sub={
-              es
-                ? 'Reinicio de índice, auto-escaneo, codificación, playlists'
-                : 'Index reset, auto-scan, tag encoding, playlists'
-            }
-            onClick={() => openSub('other_library')}
-          />
-        </div>
-      </div>
-
-      {/* Network (Screenshot 7 + Proxy) */}
-      <div className="settings-group space-y-2">
-        <p className="settings-group-title text-xs font-semibold text-zinc-400 px-1">
-          {translate(lang, 'network')}
-        </p>
-        <div className="divide-y divide-white/5 rounded-2xl bg-zinc-900/60 border border-white/5 overflow-hidden">
-          <ToggleRow
-            icon={ImageIcon}
-            label="Show Album Art"
-            sub={
-              es
-                ? 'Mostrar carátulas en listas de almacenamiento en red (aumenta uso de datos)'
-                : 'Show album art in network storage file lists (increases data usage)'
-            }
-            active={displaySettings.showNetworkAlbumArt}
-            onToggle={() =>
-              onUpdateDisplaySettings({ showNetworkAlbumArt: !displaySettings.showNetworkAlbumArt })
-            }
-          />
-        </div>
-      </div>
-
-      {/* Display (Screenshot 4) */}
-      <div className="settings-group space-y-2">
-        <p className="settings-group-title text-xs font-semibold text-zinc-400 px-1">
-          {es ? 'Pantalla e interfaz' : 'Display'}
-        </p>
-        <div className="divide-y divide-white/5 rounded-2xl bg-zinc-900/60 border border-white/5 overflow-hidden">
-          <div className="px-4 py-3.5 space-y-2.5">
-            <div className="flex items-center gap-3.5">
-              <ZoomIn className="settings-row-icon w-5 h-5 shrink-0" />
-              <div className="min-w-0 flex-1">
-                <p className="text-sm font-medium text-zinc-100">UI Scale</p>
-                <p className="text-xs text-zinc-400 font-mono-tabular">{displaySettings.uiScale}%</p>
-              </div>
-            </div>
-            <input
-              type="range"
-              min={80}
-              max={140}
-              step={1}
-              value={displaySettings.uiScale}
-              onChange={(e) => onUpdateDisplaySettings({ uiScale: Number(e.target.value) })}
-              className="melodic-range w-full"
-              style={{ accentColor }}
-              aria-label="UI Scale"
-            />
-            <div className="flex justify-between text-[11px] font-mono-tabular text-zinc-500">
-              <span>80%</span>
-              <span>140%</span>
-            </div>
-          </div>
-
-          <ToggleRow
-            icon={Smartphone}
-            label="Disable tablet/foldable layout"
-            sub={
-              es
-                ? 'Usar el diseño de teléfono en pantallas anchas y plegables'
-                : 'Use the phone layout on landscape tablets and unfolded foldables'
-            }
-            active={displaySettings.disableTabletLayout}
-            onToggle={() =>
-              onUpdateDisplaySettings({ disableTabletLayout: !displaySettings.disableTabletLayout })
-            }
-          />
-          <ToggleRow
-            icon={History}
-            label="Use previous UI"
-            sub={
-              es
-                ? 'Desactivar la vista Hero moderna y mostrar las listas clásicas'
-                : 'Turn off the new design and show the previous screens'
-            }
-            active={displaySettings.usePreviousUi}
-            onToggle={() =>
-              onUpdateDisplaySettings({ usePreviousUi: !displaySettings.usePreviousUi })
-            }
-          />
-          <ToggleRow
-            icon={BatteryCharging}
-            label="Reduce effects for low-end devices"
-            sub={
-              es
-                ? 'Reemplaza desenfoques con superficies planas y desactiva brillos y shaders'
-                : 'New UI: replace blur with flat translucent surfaces and turn off glow, noise and shader effects'
-            }
-            active={displaySettings.reduceEffects}
-            onToggle={() =>
-              onUpdateDisplaySettings({ reduceEffects: !displaySettings.reduceEffects })
-            }
-          />
-          <Row
-            icon={Brush}
-            label={es ? 'Tema, colores y acento' : 'Theme, colors & accent'}
-            sub={
-              es
-                ? `Acento actual ${accentColor.toUpperCase()} · fondos y apariencia`
-                : `Current accent ${accentColor.toUpperCase()} · backgrounds & appearance`
-            }
-            onClick={() => openSub('customization')}
-          />
-          <Row
-            icon={Bookmark}
-            label={es ? 'Marcador rápido y suscripciones' : 'Speed dial & subscriptions'}
-            sub={
-              es
-                ? `${displaySettings.showSpeedDial !== false ? 'Visible' : 'Oculto'} · ${displaySettings.speedDialLimit || 9} cuadros · ${subscriptions.length} suscripciones`
-                : `${displaySettings.showSpeedDial !== false ? 'Visible' : 'Hidden'} · ${displaySettings.speedDialLimit || 9} tiles · ${subscriptions.length} subscriptions`
-            }
-            onClick={() => openSub('speed_dial')}
-          />
-          <Row
-            icon={Disc}
-            label={es ? 'Forma del reproductor' : 'Mini-player shape'}
-            detail={(displaySettings.miniPlayerShape || 'capsule') === 'capsule' ? (es ? 'Cápsula' : 'Capsule') : (es ? 'Rectangular' : 'Rectangular')}
-            onClick={() =>
-              openPicker(
-                es ? 'Forma del minirreproductor' : 'Mini-player shape',
-                displaySettings.miniPlayerShape || 'capsule',
-                [
-                  {
-                    value: 'capsule',
-                    label: es ? 'Cápsula' : 'Capsule',
-                    desc: es ? 'Bordes redondeados flotantes y semitransparente' : 'Floating pill shape with translucent glass',
-                  },
-                  {
-                    value: 'rectangular',
-                    label: es ? 'Rectangular' : 'Rectangular',
-                    desc: es ? 'Esquinas suaves estilo barra semitransparente' : 'Soft rounded rectangle with translucent glass',
-                  },
-                ],
-                (v) =>
-                  onUpdateDisplaySettings({
-                    miniPlayerShape: v as 'capsule' | 'rectangular',
-                  })
-              )
-            }
-          />
-          <Row icon={Eye} label={translate(lang, 'view')} onClick={() => openSub('view')} />
-          <Row icon={Disc} label={translate(lang, 'playerSettings')} detail={playerLayout} onClick={() => openSub('player')} />
-          <Row icon={Sparkles} label={translate(lang, 'yourServices')} onClick={onOpenServices} />
-        </div>
-      </div>
-
-      {/* Browser (Screenshot 4) */}
-      <div className="settings-group space-y-2">
-        <p className="settings-group-title text-xs font-semibold text-zinc-400 px-1">
-          {es ? 'Navegador' : 'Browser'}
-        </p>
-        <div className="divide-y divide-white/5 rounded-2xl bg-zinc-900/60 border border-white/5 overflow-hidden">
-          <Row
-            icon={AudioLines}
-            label="Browser capture rate"
-            sub={`${audioSettings.browserCaptureRate} — ${
-              es
-                ? 'Frecuencia usada para capturar audio del navegador integrado (48 kHz es la del sistema).'
-                : "Sample rate used to capture the built-in browser's audio. 48 kHz is the system default."
-            }`}
-            onClick={() =>
-              openPicker(
-                'Browser capture rate',
-                audioSettings.browserCaptureRate,
-                [
-                  { value: '44.1 kHz', label: '44.1 kHz (CD Quality)' },
-                  { value: '48 kHz', label: '48 kHz (System Default)' },
-                ],
-                (v) =>
-                  onUpdateAudioSettings({
-                    browserCaptureRate: v as AudioEngineSettings['browserCaptureRate'],
-                  })
-              )
-            }
-          />
-        </div>
-      </div>
-
-      {/* Backup / Restore / Reset (Screenshot 8) */}
-      <div className="settings-group space-y-2">
-        <p className="settings-group-title text-xs font-semibold text-zinc-400 px-1">
-          Backup/Restore/Reset
-        </p>
-        <div className="divide-y divide-white/5 rounded-2xl bg-zinc-900/60 border border-white/5 overflow-hidden">
-          <Row
-            icon={CloudUpload}
-            label={es ? 'Crear archivo de respaldo' : 'Create Backup File'}
-            sub={es ? 'Ajustes, presets, favoritos, playlists' : 'Settings, presets, favorites, playlists'}
-            onClick={onExportData}
-          />
-          <Row
-            icon={History}
-            label={es ? 'Restaurar desde respaldo' : 'Restore from Backup'}
-            sub={es ? 'Los datos de índice local no se restauran' : 'Index data is not restored'}
-            onClick={onTriggerRestoreBackup}
-          />
-          <Row
-            icon={RotateCcw}
-            label={es ? 'Restablecer valores predeterminados' : 'Reset to Defaults'}
-            sub={
-              es
-                ? 'Restaura los elementos seleccionados a sus ajustes de fábrica'
-                : 'Restore the selected items to their default settings'
-            }
-            onClick={() => setResetDialogOpen(true)}
-          />
-        </div>
-      </div>
-
-      {/* Language (Screenshot 8) */}
-      <div className="settings-group space-y-2">
-        <p className="settings-group-title text-xs font-semibold text-zinc-400 px-1">
-          {translate(lang, 'language')}
-        </p>
-        <div className="divide-y divide-white/5 rounded-2xl bg-zinc-900/60 border border-white/5 overflow-hidden">
-          <Row
-            icon={Globe}
-            label={translate(lang, 'language')}
-            sub={langDetailLabel}
-            onClick={onOpenLanguage}
-          />
-        </div>
-      </div>
-
-      {/* Account, Application & Data (Preserved Melodic groups) */}
-      <div className="settings-group space-y-2">
-        <p className="settings-group-title text-xs font-semibold text-zinc-400 px-1">{translate(lang, 'profile')}</p>
-        <div className="divide-y divide-white/5 rounded-2xl bg-zinc-900/60 border border-white/5 overflow-hidden">
-          <Row icon={Eye} label={translate(lang, 'privacy')} onClick={() => openSub('privacy')} />
-          <Row icon={Gem} label={translate(lang, 'subscription')} onClick={() => openSub('subscription')} />
-          <Row icon={Heart} label={translate(lang, 'taste')} onClick={() => openSub('taste')} />
-          <Row icon={Activity} label={translate(lang, 'statistics')} onClick={() => openSub('statistics')} />
-          <Row icon={Bell} label={translate(lang, 'notifications')} onClick={() => openSub('notifications')} />
-          <Row icon={Music2} label="YouTube Music" detail={loadYtmCookie() ? (es ? 'Conectado' : 'Connected') : undefined} onClick={() => openSub('ytmusic')} />
-          <Row icon={Music2} label="Last.fm" detail={lfm.sessionKey ? lfm.username : undefined} onClick={() => openSub('lastfm')} />
-        </div>
-      </div>
-
-      <div className="settings-group space-y-2">
-        <p className="settings-group-title text-xs font-semibold text-zinc-400 px-1">{translate(lang, 'application')}</p>
-        <div className="divide-y divide-white/5 rounded-2xl bg-zinc-900/60 border border-white/5 overflow-hidden">
-          <Row icon={Sliders} label={translate(lang, 'general')} detail={platform.toUpperCase()} onClick={() => openSub('general')} />
-          <Row icon={Radio} label={translate(lang, 'audio')} detail={es ? 'EQ · 32 bandas' : '32-band EQ'} onClick={() => openSub('audio')} />
-          <Row icon={HardDrive} label={translate(lang, 'cache')} detail={`${getStorageKb()} KB`} onClick={() => openSub('cache')} />
-          <Row
-            icon={Bookmark}
-            label={es ? 'Marcador rápido' : 'Speed dial'}
-            detail={`${displaySettings.speedDialLimit || 9}`}
-            onClick={() => openSub('speed_dial')}
-          />
-          <Row icon={FileUp} label={translate(lang, 'import')} onClick={() => openSub('import_menu')} />
-          <Row icon={Download} label={translate(lang, 'export')} onClick={onExportData} />
-        </div>
-      </div>
-
-      {/* About (Android APK) */}
-      <div className="settings-group space-y-2">
-        <p className="settings-group-title text-xs font-semibold text-zinc-400 px-1">
-          {es ? 'Acerca de' : 'About'}
-        </p>
-        <div className="divide-y divide-white/5 rounded-2xl bg-zinc-900/60 border border-white/5 overflow-hidden">
-          <div className="px-4 py-4 space-y-1">
-            <div className="flex items-center justify-between gap-2">
-              <p className="font-display text-base font-bold text-white">Melodic Android APK</p>
-              <span className="text-[11px] font-medium" style={{ color: accentColor }}>
-                {apkRuntime ? 'APK Native' : 'Capacitor Ready'}
-              </span>
-            </div>
-            <p className="text-xs text-zinc-300">Version 2.0.3 · app.melodic.player</p>
-            <p className="text-xs text-zinc-500">Android Capacitor Shell · 32-Band DSP</p>
-          </div>
-          <Row
-            icon={Smartphone}
-            label={es ? 'Android APK y servidor' : 'Android APK & Server'}
-            sub={es ? 'Paquete, permisos nativos y URL API' : 'Package ID, native permissions & API host'}
-            onClick={() => openSub('app_info')}
-          />
-        </div>
-      </div>
+        />
+        <M3Row
+          icon={Radio}
+          label={es ? 'Audio y ecualizador' : 'Audio & equalizer'}
+          value={es ? `${audioDriverLabel} · EQ 32 bandas` : `${audioDriverLabel} · 32-band EQ`}
+          accentColor={accentColor}
+          onClick={() => openSub('audio')}
+        />
+        <M3Row
+          icon={Bookmark}
+          label={es ? 'Marcador rápido y suscripciones' : 'Speed dial & subscriptions'}
+          value={`${subscriptions.length} ${es ? 'suscripciones' : 'subscriptions'}`}
+          accentColor={accentColor}
+          onClick={() => openSub('speed_dial')}
+        />
+        <M3Row
+          icon={Music2}
+          label="YouTube Music"
+          value={loadYtmCookie() ? (es ? 'Conectado' : 'Connected') : undefined}
+          accentColor={accentColor}
+          onClick={() => openSub('ytmusic')}
+        />
+        <M3Row
+          icon={Music2}
+          label="Last.fm"
+          value={lfm.sessionKey ? lfm.username : undefined}
+          accentColor={accentColor}
+          onClick={() => openSub('lastfm')}
+        />
+        <M3Row
+          icon={Heart}
+          label={translate(lang, 'taste')}
+          accentColor={accentColor}
+          onClick={() => openSub('taste')}
+        />
+        <M3Row
+          icon={Activity}
+          label={translate(lang, 'statistics')}
+          accentColor={accentColor}
+          onClick={() => openSub('statistics')}
+        />
+        <M3Row
+          icon={Eye}
+          label={translate(lang, 'privacy')}
+          accentColor={accentColor}
+          onClick={() => openSub('privacy')}
+        />
+        <M3Row
+          icon={Bell}
+          label={translate(lang, 'notifications')}
+          accentColor={accentColor}
+          onClick={() => openSub('notifications')}
+        />
+        <M3Row
+          icon={Gem}
+          label={translate(lang, 'subscription')}
+          accentColor={accentColor}
+          onClick={() => openSub('subscription')}
+        />
+        <M3Row
+          icon={Sparkles}
+          label={translate(lang, 'yourServices')}
+          accentColor={accentColor}
+          onClick={onOpenServices}
+        />
+        <M3Row
+          icon={Globe}
+          label={translate(lang, 'language')}
+          value={langDetailLabel}
+          accentColor={accentColor}
+          onClick={onOpenLanguage}
+        />
+        <M3Row
+          icon={HardDrive}
+          label={translate(lang, 'cache')}
+          value={`${getStorageKb()} KB`}
+          accentColor={accentColor}
+          onClick={() => openSub('cache')}
+        />
+        <M3Row
+          icon={CloudUpload}
+          label={es ? 'Respaldar y restaurar' : 'Backup & restore'}
+          accentColor={accentColor}
+          onClick={onExportData}
+        />
+        <M3Row
+          icon={RotateCcw}
+          label={es ? 'Restablecer valores predeterminados' : 'Reset to defaults'}
+          accentColor={accentColor}
+          onClick={() => setResetDialogOpen(true)}
+        />
+        <M3Row
+          icon={Smartphone}
+          label={es ? 'Android APK y servidor' : 'Android APK & server'}
+          value={apkRuntime ? 'APK Native' : 'Version 2.0.3'}
+          accentColor={accentColor}
+          onClick={() => openSub('app_info')}
+        />
+      </M3Section>
 
       {/* Reusable Option Picker Modal */}
       {picker && (

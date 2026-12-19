@@ -15,12 +15,14 @@ import {
   ImagePlus,
   ListEnd,
   ListPlus,
+  Martini,
   MoreVertical,
   Music2,
   Pencil,
   Play,
   Radio,
   RefreshCw,
+  Repeat,
   Search,
   Share2,
   Shuffle,
@@ -1025,15 +1027,16 @@ export const CollectionDetailView: React.FC<CollectionDetailViewProps> = ({
               {totalDurationLabel ? ` · ${totalDurationLabel}` : ''}
             </p>
 
-            {/* Action Buttons */}
-            <div className="flex flex-wrap items-center justify-center sm:justify-start gap-2.5 pt-2">
+            {/* Sleek Reference Action Row: Play, Shuffle, Repeat, Play Next, Mix | Heart, More */}
+            <div className="flex flex-wrap items-center justify-center sm:justify-start gap-2 pt-2">
               {resolved.tracks.length > 0 && (
                 <>
                   <button
                     type="button"
                     onClick={() => onPlayQueue(resolved.tracks, 0)}
-                    className="min-h-[42px] px-5 rounded-full font-semibold text-sm text-zinc-950 inline-flex items-center gap-2 shadow-lg transition-transform active:scale-95"
+                    className="min-w-[44px] min-h-[44px] px-4 rounded-full font-semibold text-sm text-zinc-950 inline-flex items-center gap-2 shadow-lg transition-transform active:scale-95"
                     style={{ backgroundColor: accentColor }}
+                    aria-label={translate(lang, 'playAll')}
                   >
                     <Play className="w-4 h-4 fill-current" />
                     <span>{translate(lang, 'playAll')}</span>
@@ -1042,19 +1045,65 @@ export const CollectionDetailView: React.FC<CollectionDetailViewProps> = ({
                   <button
                     type="button"
                     onClick={() => onShuffleQueue(resolved.tracks)}
-                    className="min-h-[42px] px-4 rounded-full bg-white/10 hover:bg-white/15 border border-white/15 text-sm font-semibold text-white inline-flex items-center gap-2 transition-transform active:scale-95"
+                    className="min-w-[44px] min-h-[44px] rounded-full bg-white/10 hover:bg-white/15 border border-white/10 text-white inline-flex items-center justify-center transition-transform active:scale-95"
+                    aria-label={translate(lang, 'shuffle')}
+                    title={translate(lang, 'shuffle')}
                   >
-                    <Shuffle className="w-4 h-4" />
-                    <span>{translate(lang, 'shuffle')}</span>
+                    <Shuffle className="w-4.5 h-4.5" />
                   </button>
 
                   <button
                     type="button"
-                    onClick={() => onStartRadio(resolved.tracks[0])}
-                    className="min-h-[42px] px-4 rounded-full bg-zinc-900/90 hover:bg-zinc-800 border border-white/10 text-sm font-semibold text-zinc-200 inline-flex items-center gap-2 transition-transform active:scale-95"
+                    onClick={() => onPlayQueue(resolved.tracks, 0)}
+                    className="min-w-[44px] min-h-[44px] rounded-full bg-white/10 hover:bg-white/15 border border-white/10 text-white inline-flex items-center justify-center transition-transform active:scale-95"
+                    aria-label={es ? 'Repetir todo' : 'Replay all'}
+                    title={es ? 'Repetir todo' : 'Replay all'}
                   >
-                    <Radio className="w-4 h-4" />
-                    <span>{es ? 'Emisora' : 'Radio'}</span>
+                    <Repeat className="w-4.5 h-4.5" />
+                  </button>
+
+                  {onPlayTracksNext && (
+                    <button
+                      type="button"
+                      onClick={() => onPlayTracksNext(resolved.tracks)}
+                      className="min-w-[44px] min-h-[44px] rounded-full bg-white/10 hover:bg-white/15 border border-white/10 text-white inline-flex items-center justify-center transition-transform active:scale-95"
+                      aria-label={translate(lang, 'playNext')}
+                      title={translate(lang, 'playNext')}
+                    >
+                      <ListEnd className="w-4.5 h-4.5" />
+                    </button>
+                  )}
+
+                  <button
+                    type="button"
+                    onClick={() => onStartRadio(resolved.tracks[0])}
+                    className="min-w-[44px] min-h-[44px] rounded-full bg-white/10 hover:bg-white/15 border border-white/10 text-white inline-flex items-center justify-center transition-transform active:scale-95"
+                    aria-label={es ? 'Mix / Emisora' : 'Mix / Radio'}
+                    title={es ? 'Mix / Emisora' : 'Mix / Radio'}
+                  >
+                    <Martini className="w-4.5 h-4.5" />
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const first = resolved.tracks[0];
+                      if (first) onToggleLike(first);
+                    }}
+                    className="min-w-[44px] min-h-[44px] rounded-full bg-white/10 hover:bg-white/15 border border-white/10 text-white inline-flex items-center justify-center transition-transform active:scale-95"
+                    aria-label={translate(lang, 'favorites')}
+                    title={translate(lang, 'favorites')}
+                  >
+                    <Heart
+                      className={`w-4.5 h-4.5 ${
+                        resolved.tracks[0] && likedTrackIds.has(resolved.tracks[0].id) ? 'fill-current' : ''
+                      }`}
+                      style={
+                        resolved.tracks[0] && likedTrackIds.has(resolved.tracks[0].id)
+                          ? { color: accentColor }
+                          : undefined
+                      }
+                    />
                   </button>
                 </>
               )}
@@ -1500,6 +1549,72 @@ export const CollectionDetailView: React.FC<CollectionDetailViewProps> = ({
           </div>
         )}
       </section>
+
+      {/* Acerca de section matching reference */}
+      {resolved.tracks.length > 0 && (() => {
+        const genres = Array.from(
+          new Set(resolved.tracks.map((t) => (t.genre || '').trim()).filter(Boolean))
+        ).slice(0, 6);
+        const year = resolved.tracks.find((t) => t.year)?.year;
+        const sampleYt = resolved.tracks.find((t) => t.youtubeId)?.youtubeId;
+        const firstAdded = resolved.tracks.find((t) => t.addedAt)?.addedAt;
+        const addedLabel = firstAdded
+          ? new Date(firstAdded).toLocaleDateString(es ? 'es-ES' : 'en-US', {
+              year: 'numeric',
+              month: 'short',
+              day: 'numeric',
+            })
+          : '';
+        if (!genres.length && !year && !sampleYt && !addedLabel) return null;
+        return (
+          <section className="space-y-4 pt-3 pb-2 px-1">
+            <h2 className="font-display text-xl font-semibold text-white">
+              {es ? 'Acerca de' : 'About'}
+            </h2>
+            {genres.length > 0 && (
+              <div className="space-y-2">
+                <p className="text-xs font-medium text-zinc-400">{es ? 'Géneros' : 'Genres'}</p>
+                <div className="flex flex-wrap gap-2">
+                  {genres.map((g) => (
+                    <span
+                      key={g}
+                      className="px-3 py-1 rounded-lg bg-[#0d0e11] border border-white/15 text-xs font-medium text-zinc-200"
+                    >
+                      {g}
+                    </span>
+                  ))}
+                </div>
+              </div>
+            )}
+            {sampleYt && (
+              <div className="space-y-2">
+                <p className="text-xs font-medium text-zinc-400">{es ? 'Descripción' : 'Description'}</p>
+                <p className="px-3 py-2 rounded-lg bg-[#0d0e11] border border-white/15 text-xs text-zinc-300 truncate font-mono-tabular">
+                  {`https://www.youtube.com/watch?v=${sampleYt}`}
+                </p>
+              </div>
+            )}
+            {year && (
+              <div className="space-y-2">
+                <p className="text-xs font-medium text-zinc-400">{es ? 'Año' : 'Year'}</p>
+                <span className="inline-block px-3 py-1 rounded-lg bg-[#0d0e11] border border-white/15 text-xs font-medium text-zinc-200 font-mono-tabular">
+                  {year}
+                </span>
+              </div>
+            )}
+            {addedLabel && (
+              <div className="space-y-2">
+                <p className="text-xs font-medium text-zinc-400">
+                  {es ? 'Fecha de adición' : 'Date added'}
+                </p>
+                <span className="inline-block px-3 py-1 rounded-lg bg-[#0d0e11] border border-white/15 text-xs font-medium text-zinc-200 font-mono-tabular">
+                  {addedLabel}
+                </span>
+              </div>
+            )}
+          </section>
+        );
+      })()}
 
       {coverDetailsOpen &&
         typeof document !== 'undefined' &&

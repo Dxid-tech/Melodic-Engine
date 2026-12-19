@@ -3,15 +3,22 @@ import {
   Bell,
   BellRing,
   Bookmark,
+  Calendar,
+  Cast,
   ChevronRight,
   Copy,
+  Disc3,
   ExternalLink,
   FileText,
+  Filter,
   ImagePlus,
   ListEnd,
+  ListMusic,
   ListPlus,
+  Martini,
   MoreVertical,
   Pause,
+  Pencil,
   Play,
   Radio,
   RotateCcw,
@@ -22,6 +29,7 @@ import {
   X,
 } from 'lucide-react';
 import { CoverArt } from './CoverArt';
+import { StationStarsIcon } from './StationStarsIcon';
 import { MelodicBrandMark } from './MelodicBrandMark';
 import { COVER_ARTWORKS } from '../data/catalog';
 import { formatTime, resolveTrackCover, upgradeCoverUrl } from '../lib/importers';
@@ -62,7 +70,7 @@ interface HomeViewProps {
   onShuffleAllArtists?: () => void;
   onOpenFavorites: () => void;
   onOpenMix?: (mix: { title: string; subtitle?: string; cover?: string; tracks: Track[] }) => void;
-  onSeeAllLibrary: (subtab?: 'songs' | 'favorites' | 'albums' | 'subscriptions') => void;
+  onSeeAllLibrary: (subtab?: 'songs' | 'favorites' | 'albums' | 'artists' | 'playlists' | 'subscriptions') => void;
   onOpenContext: (track: Track) => void;
   subscriptions?: RemoteCollection[];
   onOpenSubscription?: (item: RemoteCollection) => void;
@@ -89,6 +97,7 @@ interface HomeViewProps {
   onToast?: (msg: string) => void;
   onAddTracksToQueue?: (tracks: Track[]) => void;
   onPlayNextTracks?: (tracks: Track[]) => void;
+  onOpenStreaming?: () => void;
   refreshTick?: number;
 }
 
@@ -189,6 +198,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
   onToast,
   onAddTracksToQueue,
   onPlayNextTracks,
+  onOpenStreaming,
   refreshTick = 0,
 }) => {
   const es = resolveLanguage(lang) === 'es';
@@ -616,6 +626,243 @@ export const HomeView: React.FC<HomeViewProps> = ({
       .slice(0, 100);
   }, [genreFilteredPool, playCounts]);
 
+  const recentAlbumsList = useMemo(() => {
+    const map = new Map<
+      string,
+      { key: string; title: string; artist: string; cover: string; tracks: Track[]; latestAdded: number }
+    >();
+    const source = recentlyAddedPool.length ? recentlyAddedPool : effectivePool;
+    for (const tr of source) {
+      const albTitle = String(tr.album || '').trim() || String(tr.title || '').trim();
+      if (!albTitle) continue;
+      const k = albTitle.toLowerCase();
+      const existing = map.get(k);
+      if (existing) {
+        existing.tracks.push(tr);
+        if ((tr.addedAt || 0) > existing.latestAdded) {
+          existing.latestAdded = tr.addedAt || 0;
+        }
+        if (!existing.cover && resolveTrackCover(tr)) {
+          existing.cover = resolveTrackCover(tr);
+        }
+      } else {
+        map.set(k, {
+          key: k,
+          title: albTitle,
+          artist: tr.artist || (es ? 'Artista' : 'Artist'),
+          cover: resolveTrackCover(tr) || COVER_ARTWORKS.neonSynth,
+          tracks: [tr],
+          latestAdded: tr.addedAt || 0,
+        });
+      }
+    }
+    return [...map.values()]
+      .sort((a, b) => b.latestAdded - a.latestAdded)
+      .slice(0, 16);
+  }, [recentlyAddedPool, effectivePool, es]);
+
+  const continueListeningCards = useMemo(() => {
+    type ContinueCard = {
+      key: string;
+      progressLabel: string;
+      title: string;
+      subtitle: string;
+      cover: string;
+      track: Track;
+      tracks: Track[];
+      index: number;
+    };
+    const out: ContinueCard[] = [];
+    const seen = new Set<string>();
+    const totalPool = Math.max(effectivePool.length, 1);
+    const pushCard = (
+      key: string,
+      tr: Track | null | undefined,
+      subtitle: string,
+      tracksList: Track[],
+      index: number
+    ) => {
+      if (!tr || seen.has(key) || out.length >= 10) return;
+      seen.add(key);
+      const count = Math.max(tracksList.length, 1);
+      const pos = Math.min(Math.max(index + 1, 1), count);
+      out.push({
+        key,
+        progressLabel: `${pos} / ${count} · ${tr.artist || ''} - ${tr.title || ''}`,
+        title: tr.title,
+        subtitle,
+        cover: resolveTrackCover(tr) || COVER_ARTWORKS.grooveRadio,
+        track: tr,
+        tracks: tracksList.length ? tracksList : [tr],
+        index: Math.max(0, Math.min(index, Math.max(0, tracksList.length - 1))),
+      });
+    };
+
+    if (activeOrFeaturedTrack) {
+      const idx = effectivePool.findIndex((t) => t.id === activeOrFeaturedTrack.id);
+      pushCard(
+        `active_${activeOrFeaturedTrack.id}`,
+        activeOrFeaturedTrack,
+        activeOrFeaturedTrack.album || 'Track list',
+        effectivePool.length ? effectivePool : [activeOrFeaturedTrack],
+        idx >= 0 ? idx : 0
+      );
+    }
+
+    for (const pl of playlists.slice(0, 3)) {
+      if (!pl.tracks?.length) continue;
+      pushCard(`pl_${pl.id}`, pl.tracks[0], pl.name, pl.tracks, 0);
+    }
+
+    const historySource = recentHistory.length ? recentHistory : recentlyPlayedPool;
+    for (let i = 0; i < historySource.length && out.length < 10; i++) {
+      const tr = historySource[i];
+      if (activeOrFeaturedTrack && tr.id === activeOrFeaturedTrack.id) continue;
+      pushCard(
+        `hist_${tr.id}`,
+        tr,
+        tr.album || (es ? 'Escuchado recientemente' : 'Recently played'),
+        historySource.slice(0, Math.min(historySource.length, totalPool)),
+        i
+      );
+    }
+
+    return out;
+  }, [activeOrFeaturedTrack, playlists, recentHistory, recentlyPlayedPool, effectivePool, es]);
+
+  const rediscoverAlbumsList = useMemo(() => {
+    if (!recentAlbumsList.length) return [];
+    const shift = (Math.floor(Date.now() / 86400000) + refreshTick * 3) % recentAlbumsList.length;
+    const rotated = [...recentAlbumsList.slice(shift), ...recentAlbumsList.slice(0, shift)];
+    return rotated.slice(0, 12);
+  }, [recentAlbumsList, refreshTick]);
+
+  const recentPlayedAlbumsList = useMemo(() => {
+    const map = new Map<
+      string,
+      { key: string; title: string; artist: string; cover: string; tracks: Track[] }
+    >();
+    const source = recentlyPlayedPool.length ? recentlyPlayedPool : effectivePool;
+    for (const tr of source) {
+      const albTitle = String(tr.album || '').trim() || String(tr.title || '').trim();
+      if (!albTitle) continue;
+      const k = albTitle.toLowerCase();
+      if (!map.has(k)) {
+        map.set(k, {
+          key: k,
+          title: albTitle,
+          artist: tr.artist || (es ? 'Artista' : 'Artist'),
+          cover: resolveTrackCover(tr) || COVER_ARTWORKS.neonSynth,
+          tracks: [tr],
+        });
+      } else {
+        map.get(k)!.tracks.push(tr);
+      }
+      if (map.size >= 16) break;
+    }
+    return [...map.values()];
+  }, [recentlyPlayedPool, effectivePool, es]);
+
+  const randomArtistsList = useMemo(() => {
+    const map = new Map<string, { key: string; name: string; cover: string; track: Track; tracks: Track[] }>();
+    const source = effectivePool.length ? effectivePool : allTracks;
+    for (const tr of source) {
+      const raw = String(tr.artist || '').trim();
+      if (!raw || raw.toLowerCase() === 'unknown') continue;
+      const first = raw.split(/[,&/]/)[0].trim() || raw;
+      const k = first.toLowerCase();
+      const existing = map.get(k);
+      if (existing) {
+        existing.tracks.push(tr);
+      } else {
+        map.set(k, {
+          key: k,
+          name: first,
+          cover: resolveTrackCover(tr) || COVER_ARTWORKS.velvetEcho,
+          track: tr,
+          tracks: [tr],
+        });
+      }
+    }
+    const items = [...map.values()];
+    if (!items.length) return [];
+    const shift = (refreshTick * 5 + 3) % items.length;
+    return [...items.slice(shift), ...items.slice(0, shift)].slice(0, 16);
+  }, [effectivePool, allTracks, refreshTick]);
+
+  const randomAlbumsList = useMemo(() => {
+    if (!recentAlbumsList.length) return [];
+    const reversed = [...recentAlbumsList].reverse();
+    const shift = (refreshTick * 4 + 1) % reversed.length;
+    return [...reversed.slice(shift), ...reversed.slice(0, shift)].slice(0, 12);
+  }, [recentAlbumsList, refreshTick]);
+
+  const topTracksRows = useMemo(() => {
+    const list = mostPlayedPool.length ? mostPlayedPool : effectivePool;
+    return list.slice(0, 5);
+  }, [mostPlayedPool, effectivePool]);
+
+  const handleCycleSourceFilter = () => {
+    const order: HomeSourceFilter[] = ['all', 'local', 'network'];
+    const next = order[(order.indexOf(sourceFilter) + 1) % order.length];
+    onChangeSourceFilter(next);
+    const label =
+      next === 'all'
+        ? es
+          ? 'Filtro: Todo'
+          : 'Filter: All'
+        : next === 'local'
+        ? es
+          ? 'Filtro: Local'
+          : 'Filter: Local'
+        : es
+        ? 'Filtro: Red / Streaming'
+        : 'Filter: Network';
+    onToast?.(label);
+  };
+
+  const handleLaunchHomeMix = (kind: 'tracks' | 'album' | 'decade') => {
+    const pool = effectivePool.length ? effectivePool : allTracks;
+    if (!pool.length) {
+      onToast?.(es ? 'No hay pistas disponibles' : 'No tracks available');
+      return;
+    }
+    const shuffleCopy = (arr: Track[]) => {
+      const copy = arr.slice();
+      for (let i = copy.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        [copy[i], copy[j]] = [copy[j], copy[i]];
+      }
+      return copy;
+    };
+    if (kind === 'tracks') {
+      const queue = shuffleCopy(pool).slice(0, 60);
+      onPlayQueue(queue, 0);
+      onToast?.(es ? 'Mix de pistas iniciado' : 'Tracks mix started');
+      return;
+    }
+    if (kind === 'album') {
+      const picked =
+        recentAlbumsList.length > 0
+          ? recentAlbumsList[Math.floor(Math.random() * Math.min(recentAlbumsList.length, 10))]
+          : null;
+      if (picked && picked.tracks.length) {
+        onPlayQueue(picked.tracks, 0);
+        onToast?.(es ? `Mix de álbum: ${picked.title}` : `Album mix: ${picked.title}`);
+        return;
+      }
+      onPlayQueue(shuffleCopy(pool).slice(0, 40), 0);
+      return;
+    }
+    const decadeMatches = pool.filter((t) => {
+      const yr = String(t.year || '');
+      return /^(198|199|200|201|202)/.test(yr);
+    });
+    const decadeQueue = shuffleCopy(decadeMatches.length >= 4 ? decadeMatches : pool).slice(0, 50);
+    onPlayQueue(decadeQueue, 0);
+    onToast?.(es ? 'Mix de la década iniciado' : 'Decade mix started');
+  };
+
   const speedDialCards = useMemo(() => {
     type Card = {
       key: string;
@@ -629,16 +876,17 @@ export const HomeView: React.FC<HomeViewProps> = ({
     };
     const out: Card[] = [];
     const seen = new Set<string>();
+    const maxCards = Math.max(speedDialLimit, 17); // leaves room for the trailing 3-dots tile to form clean pages of 6
     const push = (c: Card) => {
       const k = `${c.kind}:${c.key.toLowerCase()}`;
-      if (seen.has(k) || out.length >= speedDialLimit) return;
+      if (seen.has(k) || out.length >= maxCards) return;
       seen.add(k);
       out.push(c);
     };
 
     // 1. User-pinned items from Settings -> Marcador rápido
     for (const item of speedDialItems) {
-      if (out.length >= speedDialLimit) break;
+      if (out.length >= maxCards) break;
       if (item.kind === 'playlist') {
         const pl = playlists.find((p) => p.id === item.id || p.name === item.title);
         if (pl) {
@@ -691,7 +939,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
 
     // 2. Auto-fill with playlists (iconic 2x2 collage look)
     for (const pl of playlists) {
-      if (out.length >= speedDialLimit) break;
+      if (out.length >= maxCards) break;
       if (!pl.tracks.length) continue;
       push({
         key: pl.id,
@@ -705,7 +953,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
 
     // 3. Auto-fill with top tracks from quickPicksPool
     for (const tr of quickPicksPool) {
-      if (out.length >= speedDialLimit) break;
+      if (out.length >= maxCards) break;
       push({
         key: tr.id,
         title: tr.title,
@@ -774,8 +1022,8 @@ export const HomeView: React.FC<HomeViewProps> = ({
         role="button"
         tabIndex={0}
         {...createCalmTapHandler(() => onPlayQueue(pool, idx))}
-        className={`group relative w-36 sm:w-44 aspect-square shrink-0 snap-start rounded-2xl overflow-hidden bg-zinc-900 border transition-all cursor-pointer select-none ${
-          active ? 'ring-2 border-transparent' : 'border-white/[0.08] hover:border-white/20'
+        className={`group relative w-[43vw] max-w-[192px] sm:w-[184px] aspect-square shrink-0 snap-start rounded-[20px] overflow-hidden bg-zinc-900 border transition-all cursor-pointer select-none shadow-lg ${
+          active ? 'ring-2 border-transparent' : 'border-white/[0.08] hover:border-white/25'
         }`}
         style={
           {
@@ -872,14 +1120,14 @@ export const HomeView: React.FC<HomeViewProps> = ({
       {/* Full-Bleed Single Release Hero reaching top edge; Melodic logo top-left & 3-dots + Equalizer top-right */}
       <div className="relative -mx-4 sm:-mx-8 overflow-x-clip">
         {/* Floating Top-Left Brand Logo & Wordmark */}
-        <div className="absolute top-[max(0.95rem,calc(env(safe-area-inset-top,0px)+0.6rem))] left-5 sm:left-8 z-30 pointer-events-none flex items-center gap-2.5 drop-shadow-[0_2px_14px_rgba(0,0,0,0.85)]">
+        <div className="absolute top-[max(0.9rem,calc(env(safe-area-inset-top,0px)+0.55rem))] left-4 sm:left-8 z-30 pointer-events-none flex items-center gap-2 drop-shadow-[0_2px_14px_rgba(0,0,0,0.85)]">
           <span
-            className="flex items-center justify-center w-9 h-9 rounded-xl bg-black/35 backdrop-blur-md border border-white/15 shadow-lg"
+            className="flex items-center justify-center w-8 h-8 rounded-xl bg-black/35 backdrop-blur-md border border-white/15 shadow-lg"
             style={{ color: accentColor }}
           >
-            <MelodicBrandMark className="w-6 h-6" />
+            <MelodicBrandMark className="w-[19px] h-[19px]" />
           </span>
-          <span className="font-display text-[22px] sm:text-2xl font-extrabold tracking-tight text-white">
+          <span className="font-display text-[19px] sm:text-xl font-extrabold tracking-tight text-white">
             Melodic
           </span>
         </div>
@@ -887,30 +1135,30 @@ export const HomeView: React.FC<HomeViewProps> = ({
         {/* Minimal floating top-right pill: Three Dots + Equalizer ONLY */}
         <div
           ref={headerMenuRef}
-          className="absolute top-[max(0.85rem,calc(env(safe-area-inset-top,0px)+0.5rem))] right-4 sm:right-6 z-30"
+          className="absolute top-[max(0.85rem,calc(env(safe-area-inset-top,0px)+0.5rem))] right-3.5 sm:right-6 z-30"
         >
-          <div className="flex flex-col items-center gap-0.5 p-1 rounded-full bg-black/35 backdrop-blur-xl border border-white/20 shadow-[0_8px_28px_rgba(0,0,0,0.45)]">
+          <div className="flex flex-col items-center gap-0.5 p-0.5 rounded-full bg-black/35 backdrop-blur-xl border border-white/20 shadow-[0_8px_28px_rgba(0,0,0,0.45)]">
             <button
               type="button"
               onClick={() => setHeaderMenuOpen((v) => !v)}
-              className="w-10 h-10 rounded-full hover:bg-white/15 text-white flex items-center justify-center transition-colors"
+              className="w-9 h-9 rounded-full hover:bg-white/15 text-white flex items-center justify-center transition-colors"
               aria-label={es ? 'Opciones y ajustes' : 'Options and settings'}
               aria-expanded={headerMenuOpen}
               title={es ? 'Opciones' : 'Options'}
             >
-              <MoreVertical className="w-5 h-5" />
+              <MoreVertical className="w-[17px] h-[17px]" />
             </button>
 
             {onOpenEq && (
               <button
                 type="button"
                 onClick={onOpenEq}
-                className="w-10 h-10 rounded-full hover:bg-white/15 text-white flex items-center justify-center transition-colors"
+                className="w-9 h-9 rounded-full hover:bg-white/15 text-white flex items-center justify-center transition-colors"
                 style={eqEnabled ? { color: accentColor } : undefined}
                 aria-label={translate(lang, 'equalizer')}
                 title={translate(lang, 'equalizer')}
               >
-                <SlidersHorizontal className="w-[18px] h-[18px]" />
+                <SlidersHorizontal className="w-4 h-4" />
               </button>
             )}
           </div>
@@ -996,7 +1244,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
                     }}
                     className="w-full px-3 py-2.5 rounded-xl hover:bg-white/10 text-xs font-semibold text-white flex items-center gap-2.5 text-left transition-colors"
                   >
-                    <Radio className="w-4 h-4 shrink-0" style={{ color: accentColor }} />
+                    <StationStarsIcon className="w-4 h-4 shrink-0" style={{ color: accentColor }} />
                     <span className="truncate">{translate(lang, 'startRadio')}</span>
                   </button>
 
@@ -1262,7 +1510,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
                           aria-label={translate(lang, 'startRadio')}
                           title={translate(lang, 'startRadio')}
                         >
-                          <Radio className="w-3.5 h-3.5 shrink-0" style={{ color: accentColor }} />
+                          <StationStarsIcon className="w-3.5 h-3.5 shrink-0" style={{ color: accentColor }} />
                           <span>{es ? 'Iniciar emisora' : translate(lang, 'startRadio')}</span>
                         </button>
                         <h1 className="font-display text-[28px] sm:text-4xl font-extrabold leading-[1.08] tracking-tight text-white line-clamp-2 drop-shadow-[0_2px_16px_rgba(0,0,0,0.92)]">
@@ -1342,212 +1590,696 @@ export const HomeView: React.FC<HomeViewProps> = ({
         )}
       </div>
 
-      {/* Marcador rápido — 3-column pinned grid card matching screenshot */}
-      {showSpeedDial && speedDialCards.length > 0 && (
+      {/* Quick Accent Action Toolbar + 3 Solid Mix Tiles matching reference proportions */}
+      <section className="space-y-2.5">
+        {/* 3-icon accent toolbar matching reference */}
+        <div className="grid grid-cols-3 items-center justify-items-center pt-0.5">
+          <button
+            type="button"
+            onClick={handleCycleSourceFilter}
+            className="min-w-[44px] min-h-[36px] rounded-xl flex items-center justify-center hover:bg-white/[0.06] active:scale-95 transition-all"
+            aria-label={es ? 'Filtrar origen de música' : 'Filter music source'}
+            title={
+              sourceFilter === 'all'
+                ? es
+                  ? 'Filtro: Todo'
+                  : 'Filter: All'
+                : sourceFilter === 'local'
+                ? es
+                  ? 'Filtro: Local'
+                  : 'Filter: Local'
+                : es
+                ? 'Filtro: Red'
+                : 'Filter: Network'
+            }
+          >
+            <Filter className="w-[18px] h-[18px]" strokeWidth={1.85} style={{ color: accentColor }} />
+          </button>
+
+          <button
+            type="button"
+            onClick={() => handleLaunchHomeMix('tracks')}
+            className="min-w-[44px] min-h-[36px] rounded-xl flex items-center justify-center hover:bg-white/[0.06] active:scale-95 transition-all"
+            aria-label={es ? 'Reproducir cola aleatoria' : 'Play shuffled queue'}
+            title={es ? 'Reproducir cola aleatoria' : 'Play shuffled queue'}
+          >
+            <ListMusic className="w-[18px] h-[18px]" strokeWidth={1.85} style={{ color: accentColor }} />
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              if (onOpenStreaming) {
+                onOpenStreaming();
+              } else if (activeOrFeaturedTrack) {
+                onStartRadio(activeOrFeaturedTrack);
+              } else {
+                onOpenEq?.();
+              }
+            }}
+            className="min-w-[44px] min-h-[36px] rounded-xl flex items-center justify-center hover:bg-white/[0.06] active:scale-95 transition-all"
+            aria-label={es ? 'Radios y streaming' : 'Radio & streaming'}
+            title={es ? 'Radios y streaming' : 'Radio & streaming'}
+          >
+            <Cast className="w-[18px] h-[18px]" strokeWidth={1.85} style={{ color: accentColor }} />
+          </button>
+        </div>
+
+        {/* 3 Solid Accent Mix Tiles */}
+        <div className="grid grid-cols-3 gap-2">
+          <button
+            type="button"
+            onClick={() => handleLaunchHomeMix('tracks')}
+            className="min-h-[68px] px-2 py-2.5 rounded-xl flex flex-col items-center justify-center gap-1.5 text-center shadow-lg active:scale-[0.97] transition-transform"
+            style={{ backgroundColor: accentColor }}
+          >
+            <Martini className="w-[19px] h-[19px] text-[#070708]" strokeWidth={1.9} />
+            <span className="text-[11.5px] sm:text-[12px] font-medium text-[#070708] leading-tight truncate max-w-full">
+              {es ? 'Mix de pistas' : 'Track mix'}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => handleLaunchHomeMix('album')}
+            className="min-h-[68px] px-2 py-2.5 rounded-xl flex flex-col items-center justify-center gap-1.5 text-center shadow-lg active:scale-[0.97] transition-transform"
+            style={{ backgroundColor: accentColor }}
+          >
+            <Disc3 className="w-[19px] h-[19px] text-[#070708]" strokeWidth={1.9} />
+            <span className="text-[11.5px] sm:text-[12px] font-medium text-[#070708] leading-tight truncate max-w-full">
+              {es ? 'Mix de álbum...' : 'Album mix'}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => handleLaunchHomeMix('decade')}
+            className="min-h-[68px] px-2 py-2.5 rounded-xl flex flex-col items-center justify-center gap-1.5 text-center shadow-lg active:scale-[0.97] transition-transform"
+            style={{ backgroundColor: accentColor }}
+          >
+            <Calendar className="w-[19px] h-[19px] text-[#070708]" strokeWidth={1.9} />
+            <span className="text-[11.5px] sm:text-[12px] font-medium text-[#070708] leading-tight truncate max-w-full">
+              {es ? 'Mix de la déc...' : 'Decade mix'}
+            </span>
+          </button>
+        </div>
+      </section>
+
+      {/* Continuar escuchando — wide horizontal cards matching reference */}
+      {continueListeningCards.length > 0 && (
         <section className="space-y-3">
           <div className="flex items-center justify-between gap-2">
             <h2 className="font-display text-lg sm:text-xl font-bold text-white tracking-tight truncate">
-              {es ? 'Marcador rápido' : 'Speed dial'}
+              {es ? 'Continuar escuchando' : 'Continue listening'}
             </h2>
-            <div className="flex items-center gap-1.5 shrink-0">
-              <button
-                type="button"
-                onClick={handleShuffleSpeedDial}
-                className="min-h-[34px] px-3 rounded-full bg-white/[0.08] hover:bg-white/[0.15] border border-white/10 text-xs font-semibold text-white inline-flex items-center gap-1.5 transition-colors active:scale-95"
-                aria-label={es ? 'Reproducir marcador rápido en aleatorio' : 'Shuffle speed dial'}
-                title={es ? 'Reproducir todo lo marcado en aleatorio' : 'Shuffle all pinned items'}
-              >
-                <Shuffle className="w-3.5 h-3.5 shrink-0" style={{ color: accentColor }} />
-                <span>{es ? 'Aleatorio' : 'Shuffle'}</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => (onOpenSpeedDialSettings ? onOpenSpeedDialSettings() : onOpenSettings?.())}
-                className="w-9 h-9 rounded-full text-zinc-400 hover:text-white hover:bg-white/10 flex items-center justify-center transition-colors shrink-0"
-                aria-label={es ? 'Opciones de marcador rápido' : 'Speed dial options'}
-                title={es ? 'Opciones de marcador rápido' : 'Speed dial options'}
-              >
-                <MoreVertical className="w-5 h-5" />
-              </button>
-            </div>
+            <button
+              type="button"
+              onClick={() => onSeeAllLibrary('songs')}
+              className="w-9 h-9 rounded-full hover:bg-white/10 flex items-center justify-center shrink-0 transition-colors"
+              aria-label={es ? 'Ver todas las canciones' : 'See all songs'}
+            >
+              <ChevronRight className="w-5 h-5" style={{ color: accentColor }} />
+            </button>
           </div>
 
-          <div className="rounded-[28px] bg-[#141418]/92 border border-white/[0.08] p-3 shadow-xl">
-            <div className="grid grid-cols-3 gap-2.5">
-              {speedDialCards.map((card) => {
-                const handleTap = () => {
-                  if (card.kind === 'playlist' && card.playlistId && onOpenPlaylist) {
-                    onOpenPlaylist(card.playlistId);
-                  } else if (card.kind === 'artist' && card.artistName && onOpenArtist) {
-                    onOpenArtist(card.artistName, card.tracks);
-                  } else if (card.kind === 'track' && card.track) {
-                    const idx = quickPicksPool.findIndex((t) => t.id === card.track!.id);
-                    if (idx >= 0) onPlayQueue(quickPicksPool, idx);
-                    else onPlayQueue([card.track], 0);
-                  } else if (card.tracks.length > 0) {
-                    if (onOpenMix) {
-                      onOpenMix({
-                        title: card.title,
-                        cover: card.cover,
-                        tracks: card.tracks,
-                      });
-                    } else {
-                      onPlayQueue(card.tracks, 0);
-                    }
-                  }
-                };
-                return (
-                  <div
-                    key={`${card.kind}_${card.key}`}
-                    role="button"
-                    tabIndex={0}
-                    {...createCalmTapHandler(handleTap)}
-                    className="group relative aspect-square rounded-2xl overflow-hidden bg-zinc-900 border border-white/[0.08] hover:border-white/25 transition-all cursor-pointer select-none shadow-md touch-pan-y"
-                  >
-                    {card.tracks.length > 1 ? (
-                      <MixCoverCollage
-                        tracks={card.tracks}
-                        fallbackCover={card.cover}
-                        title={card.title}
-                      />
-                    ) : (
-                      <CoverArt
-                        track={card.track || card.tracks[0]}
-                        src={card.cover}
-                        alt={card.title}
-                        className="w-full h-full"
-                        rounded="rounded-none"
-                      />
-                    )}
-                    <div className="absolute inset-0 bg-gradient-to-t from-black/92 via-black/25 to-transparent pointer-events-none" />
-
-                    {/* Top-right white bookmark badge matching reference */}
-                    <span
-                      className="absolute top-2 right-2 pointer-events-none drop-shadow-[0_1px_4px_rgba(0,0,0,0.85)]"
-                      aria-hidden="true"
-                    >
-                      <Bookmark className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-white fill-white" />
-                    </span>
-
-                    <div className="absolute inset-x-0 bottom-0 p-2 flex items-center justify-between gap-1 pointer-events-none">
-                      <p className="text-[11px] sm:text-xs font-bold text-white truncate leading-tight drop-shadow-[0_1px_6px_rgba(0,0,0,0.9)]">
-                        {card.title}
-                      </p>
-                      <ChevronRight className="w-3.5 h-3.5 text-white/90 shrink-0" />
-                    </div>
-                  </div>
-                );
-              })}
-
-              {/* 3-dots tile matching reference screenshot: opens Marcador rápido settings */}
-              <button
-                type="button"
-                onClick={() => (onOpenSpeedDialSettings ? onOpenSpeedDialSettings() : onOpenSettings?.())}
-                className="aspect-square rounded-2xl bg-[#2c2c31] hover:bg-[#38383f] active:scale-95 border border-white/[0.06] flex items-center justify-center transition-all cursor-pointer"
-                aria-label={es ? 'Configurar marcador rápido' : 'Configure speed dial'}
-                title={es ? 'Configurar marcador rápido' : 'Configure speed dial'}
-              >
-                <MoreVertical className="w-10 h-10 text-white" />
-              </button>
-            </div>
-          </div>
-        </section>
-      )}
-
-      {/* Full-Color Mix & Multimedia Cards (Acceso rápido style + 3-dots options + horizontal touch swipe) */}
-      {!usePreviousUi && (
-        <section className="space-y-3">
-          <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2 min-w-0">
-              <h2 className="font-display text-lg sm:text-xl font-bold text-white tracking-tight truncate">
-                {translate(lang, 'mixesForYou')}
-              </h2>
-              <span className="text-[11px] font-mono-tabular text-zinc-400 shrink-0">
-                {mixes.length}
-              </span>
-            </div>
-          </div>
           <div
-            ref={(el) => {
-              railRefs.current.mixes = el;
-            }}
-            className="flex gap-3 overflow-x-auto no-scrollbar pb-1 snap-x -mx-4 px-4 sm:mx-0 sm:px-0"
+            className="flex gap-3 overflow-x-auto no-scrollbar pb-1 -mx-4 px-4 sm:mx-0 sm:px-0 snap-x snap-mandatory"
             style={{ touchAction: 'pan-x pan-y', WebkitOverflowScrolling: 'touch' }}
           >
-            {mixes.map((mix) => {
-              const subtitleText =
-                'leadArtist' in mix ? `${mix.leadArtist}, ${mix.secondArtist}` : mix.subtitle;
-              const handleMixCardTap = () => {
-                if (!mix.tracks.length) return;
-                if (onOpenMix) {
-                  onOpenMix({
-                    title: mix.title,
-                    subtitle: subtitleText,
-                    cover: mix.cover,
-                    tracks: mix.tracks,
-                  });
-                } else {
-                  onPlayQueue(mix.tracks, 0);
-                }
-              };
-              return (
+            {continueListeningCards.map((card) => (
+              <div
+                key={card.key}
+                role="button"
+                tabIndex={0}
+                {...createCalmTapHandler(() => onPlayQueue(card.tracks, card.index))}
+                className="relative snap-start shrink-0 w-[84vw] max-w-[340px] h-[96px] rounded-xl overflow-hidden bg-zinc-950/90 border border-white/[0.06] cursor-pointer active:scale-[0.985] transition-transform flex items-center gap-3 p-2"
+              >
+                {/* Dimmed full-width cover backdrop */}
+                <img
+                  src={upgradeCoverUrl(card.cover)}
+                  alt=""
+                  referrerPolicy="no-referrer"
+                  className="absolute inset-0 w-full h-full object-cover opacity-35 scale-105 pointer-events-none"
+                />
                 <div
-                  key={mix.key}
-                  role="button"
-                  tabIndex={0}
-                  {...createCalmTapHandler(handleMixCardTap)}
-                  className="group relative w-36 sm:w-44 aspect-square shrink-0 snap-start rounded-2xl overflow-hidden bg-zinc-900 border border-white/[0.08] hover:border-white/20 transition-all focus:outline-none select-none cursor-pointer shadow-lg"
-                  style={{ touchAction: 'pan-x pan-y' }}
-                >
-                  <MixCoverCollage
-                    tracks={mix.tracks}
-                    fallbackCover={mix.cover}
-                    title={mix.title}
-                  />
-                  <div className="absolute inset-0 bg-gradient-to-t from-black/92 via-black/40 to-transparent pointer-events-none" />
+                  className="absolute inset-0 bg-gradient-to-r from-[#070708]/95 via-[#070708]/70 to-[#070708]/80 pointer-events-none"
+                  aria-hidden="true"
+                />
 
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      setCollectionMenu({
-                        kind: 'mix',
-                        title: mix.title,
-                        subtitle: subtitleText,
-                        cover: mix.cover,
-                        tracks: mix.tracks,
-                      });
-                    }}
-                    className="absolute top-1.5 right-1.5 w-8 h-8 rounded-full bg-black/65 backdrop-blur-sm border border-white/10 text-white hover:bg-black/90 flex items-center justify-center opacity-95 sm:opacity-0 sm:group-hover:opacity-100 focus:opacity-100 transition-opacity z-10"
-                    aria-label={es ? `Opciones de ${mix.title}` : `Options for ${mix.title}`}
+                {/* Square thumbnail with circular play badge bottom-left */}
+                <div className="relative z-10 w-[80px] h-[80px] rounded-lg overflow-hidden shrink-0 shadow-md ring-1 ring-white/10">
+                  <CoverArt track={card.track} alt={card.title} className="w-full h-full" rounded="rounded-lg" />
+                  <span
+                    className="absolute bottom-1.5 left-1.5 w-7 h-7 rounded-full bg-black/75 border border-white/15 flex items-center justify-center backdrop-blur-sm"
+                    aria-hidden="true"
                   >
-                    <MoreVertical className="w-3.5 h-3.5" />
-                  </button>
-
-                  <div className="absolute inset-x-0 bottom-0 p-2 sm:p-2.5 pr-11 pointer-events-none">
-                    <p className="text-xs sm:text-[13px] font-bold text-white truncate leading-tight">
-                      {mix.title}
-                    </p>
-                    <p className="text-[11px] text-zinc-300 truncate mt-0.5">{subtitleText}</p>
-                  </div>
-
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      if (mix.tracks.length) onPlayQueue(mix.tracks, 0);
-                    }}
-                    className="absolute right-2 bottom-2 w-8 h-8 rounded-full bg-white text-black flex items-center justify-center shadow-lg transition-transform hover:scale-105 active:scale-95 z-10"
-                    aria-label={`${translate(lang, 'playAll')} · ${mix.title}`}
-                  >
-                    <Play className="w-3.5 h-3.5 fill-current ml-0.5" />
-                  </button>
+                    <Play className="w-3.5 h-3.5 fill-current ml-0.5" style={{ color: accentColor }} />
+                  </span>
                 </div>
-              );
-            })}
+
+                {/* Progress + Artist - Title + Subtitle */}
+                <div className="relative z-10 min-w-0 flex-1 self-end pb-1">
+                  <p className="text-[13px] font-medium text-white truncate drop-shadow-sm">
+                    {card.progressLabel}
+                  </p>
+                  <p className="text-xs text-zinc-300/90 truncate mt-0.5">
+                    {card.subtitle}
+                  </p>
+                </div>
+              </div>
+            ))}
           </div>
         </section>
       )}
+
+      {/* Álbumes añadidos recientemente — square cover strip matching reference */}
+      {recentAlbumsList.length > 0 && (
+        <section className="space-y-3">
+          <div className="flex items-center justify-between gap-2">
+            <h2 className="font-display text-lg sm:text-xl font-bold text-white tracking-tight truncate">
+              {es ? 'Álbumes añadidos recientemente' : 'Recently added albums'}
+            </h2>
+            <button
+              type="button"
+              onClick={() => onSeeAllLibrary('albums')}
+              className="w-9 h-9 rounded-full hover:bg-white/10 flex items-center justify-center shrink-0 transition-colors"
+              aria-label={es ? 'Ver todos los álbumes' : 'See all albums'}
+            >
+              <ChevronRight className="w-5 h-5" style={{ color: accentColor }} />
+            </button>
+          </div>
+
+          <div
+            className="flex gap-3 overflow-x-auto no-scrollbar pb-1 -mx-4 px-4 sm:mx-0 sm:px-0 snap-x snap-mandatory"
+            style={{ touchAction: 'pan-x pan-y', WebkitOverflowScrolling: 'touch' }}
+          >
+            {recentAlbumsList.map((alb) => (
+              <div
+                key={alb.key}
+                role="button"
+                tabIndex={0}
+                {...createCalmTapHandler(() => {
+                  if (onOpenMix) {
+                    onOpenMix({
+                      title: alb.title,
+                      subtitle: alb.artist,
+                      cover: alb.cover,
+                      tracks: alb.tracks,
+                    });
+                  } else {
+                    onPlayQueue(alb.tracks, 0);
+                  }
+                })}
+                className="snap-start shrink-0 w-[132px] sm:w-[152px] cursor-pointer group active:scale-[0.98] transition-transform"
+              >
+                <div className="w-full aspect-square rounded-xl overflow-hidden bg-zinc-900 border border-white/[0.06] shadow-md">
+                  <CoverArt
+                    track={alb.tracks[0]}
+                    alt={alb.title}
+                    className="w-full h-full group-hover:scale-105 transition-transform duration-300"
+                    rounded="rounded-xl"
+                  />
+                </div>
+                <p className="text-[13px] font-semibold text-white truncate mt-2 leading-tight">
+                  {alb.title}
+                </p>
+                <p className="text-xs text-zinc-400 truncate mt-0.5 leading-tight">
+                  {alb.artist}
+                </p>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
+
+      {/* Redescubrir álbumes — large square cards with overlaid artist & album title */}
+      {rediscoverAlbumsList.length > 0 && (
+        <section className="space-y-3">
+          <div className="flex items-center justify-between gap-2">
+            <h2 className="font-display text-lg sm:text-xl font-bold text-white tracking-tight truncate">
+              {es ? 'Redescubrir álbumes' : 'Rediscover albums'}
+            </h2>
+            <button
+              type="button"
+              onClick={() => onSeeAllLibrary('albums')}
+              className="w-9 h-9 rounded-full hover:bg-white/10 flex items-center justify-center shrink-0 transition-colors"
+              aria-label={es ? 'Ver todos los álbumes' : 'See all albums'}
+            >
+              <ChevronRight className="w-5 h-5" style={{ color: accentColor }} />
+            </button>
+          </div>
+
+          <div
+            className="flex gap-3 overflow-x-auto no-scrollbar pb-1 -mx-4 px-4 sm:mx-0 sm:px-0 snap-x snap-mandatory"
+            style={{ touchAction: 'pan-x pan-y', WebkitOverflowScrolling: 'touch' }}
+          >
+            {rediscoverAlbumsList.map((alb) => (
+              <div
+                key={`redisc_${alb.key}`}
+                role="button"
+                tabIndex={0}
+                {...createCalmTapHandler(() => {
+                  if (onOpenMix) {
+                    onOpenMix({
+                      title: alb.title,
+                      subtitle: alb.artist,
+                      cover: alb.cover,
+                      tracks: alb.tracks,
+                    });
+                  } else {
+                    onPlayQueue(alb.tracks, 0);
+                  }
+                })}
+                className="relative snap-start shrink-0 w-[52vw] max-w-[204px] aspect-square rounded-2xl overflow-hidden bg-zinc-900 border border-white/[0.06] shadow-lg cursor-pointer group active:scale-[0.98] transition-transform"
+              >
+                <CoverArt
+                  track={alb.tracks[0]}
+                  alt={alb.title}
+                  className="w-full h-full group-hover:scale-105 transition-transform duration-300"
+                  rounded="rounded-none"
+                />
+                <div
+                  className="absolute inset-0 bg-gradient-to-t from-black/90 via-black/25 to-transparent pointer-events-none"
+                  aria-hidden="true"
+                />
+                <div className="absolute inset-x-0 bottom-0 p-3 pointer-events-none">
+                  <p className="text-[11px] font-medium text-zinc-200 truncate">{alb.artist}</p>
+                  <p className="text-sm font-bold text-white truncate leading-tight mt-0.5">{alb.title}</p>
+                </div>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
+
+      {/* Últimos álbumes reproducidos — 2-row horizontal scrollable grid matching reference */}
+      {recentPlayedAlbumsList.length > 0 && (
+        <section className="space-y-3">
+          <div className="flex items-center justify-between gap-2">
+            <h2 className="font-display text-lg sm:text-xl font-bold text-white tracking-tight truncate">
+              {es ? 'Últimos álbumes reproducidos' : 'Recently played albums'}
+            </h2>
+            <button
+              type="button"
+              onClick={() => onSeeAllLibrary('albums')}
+              className="w-9 h-9 rounded-full hover:bg-white/10 flex items-center justify-center shrink-0 transition-colors"
+              aria-label={es ? 'Ver todos los álbumes' : 'See all albums'}
+            >
+              <ChevronRight className="w-5 h-5" style={{ color: accentColor }} />
+            </button>
+          </div>
+
+          <div
+            className="grid grid-flow-col grid-rows-2 auto-cols-[68vw] sm:auto-cols-[248px] gap-2.5 overflow-x-auto no-scrollbar pb-1 -mx-4 px-4 sm:mx-0 sm:px-0 snap-x snap-mandatory"
+            style={{ touchAction: 'pan-x pan-y', WebkitOverflowScrolling: 'touch' }}
+          >
+            {recentPlayedAlbumsList.map((alb) => (
+              <div
+                key={`recplay_alb_${alb.key}`}
+                role="button"
+                tabIndex={0}
+                {...createCalmTapHandler(() => {
+                  if (onOpenMix) {
+                    onOpenMix({
+                      title: alb.title,
+                      subtitle: alb.artist,
+                      cover: alb.cover,
+                      tracks: alb.tracks,
+                    });
+                  } else {
+                    onPlayQueue(alb.tracks, 0);
+                  }
+                })}
+                className="relative snap-start h-[138px] rounded-xl overflow-hidden bg-zinc-900 border border-white/[0.06] cursor-pointer group active:scale-[0.985] transition-transform"
+              >
+                <CoverArt
+                  track={alb.tracks[0]}
+                  alt={alb.title}
+                  className="w-full h-full group-hover:scale-105 transition-transform duration-300"
+                  rounded="rounded-none"
+                />
+                <div
+                  className="absolute inset-0 bg-gradient-to-t from-black/88 via-black/20 to-transparent pointer-events-none"
+                  aria-hidden="true"
+                />
+                <p className="absolute inset-x-3 bottom-2.5 text-center text-[13px] font-semibold text-white truncate drop-shadow pointer-events-none">
+                  {alb.title}
+                </p>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
+
+      {/* Artistas aleatorios — circular avatars matching reference */}
+      {randomArtistsList.length > 0 && (
+        <section className="space-y-3">
+          <div className="flex items-center justify-between gap-2">
+            <h2 className="font-display text-lg sm:text-xl font-bold text-white tracking-tight truncate">
+              {es ? 'Artistas aleatorios' : 'Random artists'}
+            </h2>
+            <button
+              type="button"
+              onClick={() => onSeeAllLibrary('artists')}
+              className="w-9 h-9 rounded-full hover:bg-white/10 flex items-center justify-center shrink-0 transition-colors"
+              aria-label={es ? 'Ver artistas' : 'See artists'}
+            >
+              <ChevronRight className="w-5 h-5" style={{ color: accentColor }} />
+            </button>
+          </div>
+
+          <div
+            className="flex gap-3.5 overflow-x-auto no-scrollbar pb-1 -mx-4 px-4 sm:mx-0 sm:px-0 snap-x snap-mandatory"
+            style={{ touchAction: 'pan-x pan-y', WebkitOverflowScrolling: 'touch' }}
+          >
+            {randomArtistsList.map((artist) => (
+              <div
+                key={`rand_art_${artist.key}`}
+                role="button"
+                tabIndex={0}
+                {...createCalmTapHandler(() => {
+                  if (onOpenArtist) {
+                    onOpenArtist(artist.name, artist.tracks);
+                  } else {
+                    onPlayQueue(artist.tracks, 0);
+                  }
+                })}
+                className="snap-start shrink-0 w-[120px] sm:w-[136px] flex flex-col items-center cursor-pointer group active:scale-[0.97] transition-transform"
+              >
+                <div className="w-[120px] h-[120px] sm:w-[136px] sm:h-[136px] rounded-full overflow-hidden bg-zinc-900 border border-white/[0.08] shadow-md">
+                  <CoverArt
+                    track={artist.track}
+                    alt={artist.name}
+                    className="w-full h-full group-hover:scale-105 transition-transform duration-300"
+                    rounded="rounded-full"
+                  />
+                </div>
+                <p className="text-[13px] font-medium text-white truncate max-w-full mt-2.5 text-center">
+                  {artist.name}
+                </p>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
+
+      {/* Álbumes aleatorios — wide landscape backdrop cards matching reference */}
+      {randomAlbumsList.length > 0 && (
+        <section className="space-y-3">
+          <div className="flex items-center justify-between gap-2">
+            <h2 className="font-display text-lg sm:text-xl font-bold text-white tracking-tight truncate">
+              {es ? 'Álbumes aleatorios' : 'Random albums'}
+            </h2>
+            <button
+              type="button"
+              onClick={() => onSeeAllLibrary('albums')}
+              className="w-9 h-9 rounded-full hover:bg-white/10 flex items-center justify-center shrink-0 transition-colors"
+              aria-label={es ? 'Ver todos los álbumes' : 'See all albums'}
+            >
+              <ChevronRight className="w-5 h-5" style={{ color: accentColor }} />
+            </button>
+          </div>
+
+          <div
+            className="flex gap-3 overflow-x-auto no-scrollbar pb-1 -mx-4 px-4 sm:mx-0 sm:px-0 snap-x snap-mandatory"
+            style={{ touchAction: 'pan-x pan-y', WebkitOverflowScrolling: 'touch' }}
+          >
+            {randomAlbumsList.map((alb) => (
+              <div
+                key={`rand_alb_${alb.key}`}
+                role="button"
+                tabIndex={0}
+                {...createCalmTapHandler(() => onPlayQueue(alb.tracks, 0))}
+                className="relative snap-start shrink-0 w-[72vw] max-w-[280px] h-[82px] rounded-xl overflow-hidden bg-zinc-950 border border-white/[0.06] cursor-pointer active:scale-[0.985] transition-transform flex items-center gap-3 p-2.5"
+              >
+                <img
+                  src={upgradeCoverUrl(alb.cover)}
+                  alt=""
+                  referrerPolicy="no-referrer"
+                  className="absolute inset-0 w-full h-full object-cover opacity-35 scale-105 pointer-events-none"
+                />
+                <div
+                  className="absolute inset-0 bg-gradient-to-r from-[#070708]/92 via-[#070708]/68 to-[#070708]/82 pointer-events-none"
+                  aria-hidden="true"
+                />
+                <div className="relative z-10 w-[62px] h-[62px] rounded-lg overflow-hidden shrink-0 ring-1 ring-white/10 shadow-md">
+                  <CoverArt track={alb.tracks[0]} alt={alb.title} className="w-full h-full" rounded="rounded-lg" />
+                  <span
+                    className="absolute bottom-1 left-1 w-6 h-6 rounded-full bg-black/75 border border-white/15 flex items-center justify-center backdrop-blur-sm"
+                    aria-hidden="true"
+                  >
+                    <Play className="w-3 h-3 fill-current ml-0.5" style={{ color: accentColor }} />
+                  </span>
+                </div>
+                <div className="relative z-10 min-w-0 flex-1">
+                  <p className="text-[13px] font-semibold text-white truncate">{alb.title}</p>
+                  <p className="text-xs text-zinc-300/90 truncate mt-0.5">{alb.artist}</p>
+                </div>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
+
+      {/* Continuar escuchando el álbum — compact square covers with play badge bottom-left */}
+      {recentAlbumsList.length > 0 && (
+        <section className="space-y-3">
+          <div className="flex items-center justify-between gap-2">
+            <h2 className="font-display text-lg sm:text-xl font-bold text-white tracking-tight truncate">
+              {es ? 'Continuar escuchando el álbum' : 'Continue listening to album'}
+            </h2>
+            <button
+              type="button"
+              onClick={() => onSeeAllLibrary('albums')}
+              className="w-9 h-9 rounded-full hover:bg-white/10 flex items-center justify-center shrink-0 transition-colors"
+              aria-label={es ? 'Ver todos los álbumes' : 'See all albums'}
+            >
+              <ChevronRight className="w-5 h-5" style={{ color: accentColor }} />
+            </button>
+          </div>
+
+          <div
+            className="flex gap-2.5 overflow-x-auto no-scrollbar pb-1 -mx-4 px-4 sm:mx-0 sm:px-0 snap-x snap-mandatory"
+            style={{ touchAction: 'pan-x pan-y', WebkitOverflowScrolling: 'touch' }}
+          >
+            {recentAlbumsList.slice(0, 12).map((alb) => (
+              <div
+                key={`cont_alb_${alb.key}`}
+                role="button"
+                tabIndex={0}
+                {...createCalmTapHandler(() => onPlayQueue(alb.tracks, 0))}
+                className="relative snap-start shrink-0 w-[100px] h-[100px] rounded-xl overflow-hidden bg-zinc-900 border border-white/[0.06] cursor-pointer active:scale-[0.97] transition-transform"
+              >
+                <CoverArt track={alb.tracks[0]} alt={alb.title} className="w-full h-full" rounded="rounded-xl" />
+                <span
+                  className="absolute bottom-1.5 left-1.5 w-7 h-7 rounded-full bg-black/75 border border-white/15 flex items-center justify-center backdrop-blur-sm"
+                  aria-hidden="true"
+                >
+                  <Play className="w-3.5 h-3.5 fill-current ml-0.5" style={{ color: accentColor }} />
+                </span>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
+
+      {/* Pistas más reproducidas — clean vertical list matching reference */}
+      {topTracksRows.length > 0 && (
+        <section className="space-y-2.5">
+          <div className="flex items-center justify-between gap-2">
+            <h2 className="font-display text-lg sm:text-xl font-bold text-white tracking-tight truncate">
+              {es ? 'Pistas más reproducidas' : 'Most played tracks'}
+            </h2>
+            <button
+              type="button"
+              onClick={() => onSeeAllLibrary('songs')}
+              className="w-9 h-9 rounded-full hover:bg-white/10 flex items-center justify-center shrink-0 transition-colors"
+              aria-label={es ? 'Ver todas las canciones' : 'See all songs'}
+            >
+              <ChevronRight className="w-5 h-5" style={{ color: accentColor }} />
+            </button>
+          </div>
+
+          <div className="space-y-1">
+            {topTracksRows.map((tr, idx) => (
+              <div
+                key={`top_row_${tr.id}`}
+                role="button"
+                tabIndex={0}
+                {...createCalmTapHandler(() => onPlayQueue(mostPlayedPool, idx))}
+                className="flex items-center gap-3 px-1.5 py-2 rounded-xl hover:bg-white/[0.06] active:bg-white/[0.1] cursor-pointer transition-colors"
+              >
+                <div className="w-12 h-12 rounded-lg overflow-hidden bg-zinc-900 shrink-0 border border-white/[0.06]">
+                  <CoverArt track={tr} alt={tr.title} className="w-full h-full" rounded="rounded-lg" />
+                </div>
+                <div className="min-w-0 flex-1">
+                  <p className="text-[14px] font-medium text-white truncate leading-tight">{tr.title}</p>
+                  <p className="text-xs text-zinc-400 truncate mt-0.5 leading-tight">
+                    {[tr.artist, tr.year].filter(Boolean).join(' · ')}
+                  </p>
+                </div>
+                <span className="text-xs font-mono-tabular text-zinc-400 shrink-0">
+                  {tr.duration > 0 ? formatTime(tr.duration) : 'LIVE'}
+                </span>
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onOpenContext(tr);
+                  }}
+                  className="w-9 h-9 rounded-full text-zinc-400 hover:text-white hover:bg-white/10 flex items-center justify-center shrink-0"
+                  aria-label={es ? `Opciones de ${tr.title}` : `Options for ${tr.title}`}
+                >
+                  <MoreVertical className="w-4 h-4" />
+                </button>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
+
+      {/* Marcador rápido — swipeable horizontal columns/pages of 6 large icons */}
+      {showSpeedDial && speedDialCards.length > 0 && (() => {
+        const tiles: Array<
+          | { isConfig: false; card: (typeof speedDialCards)[number] }
+          | { isConfig: true }
+        > = [
+          ...speedDialCards.map((card) => ({ isConfig: false as const, card })),
+          { isConfig: true as const },
+        ];
+        const pages: Array<typeof tiles> = [];
+        for (let i = 0; i < tiles.length; i += 6) {
+          pages.push(tiles.slice(i, i + 6));
+        }
+        return (
+          <section className="space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <h2 className="font-display text-lg sm:text-xl font-bold text-white tracking-tight truncate">
+                {es ? 'Marcador rápido' : 'Speed dial'}
+              </h2>
+              <div className="flex items-center gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={handleShuffleSpeedDial}
+                  className="min-h-[34px] px-3 rounded-full bg-white/[0.08] hover:bg-white/[0.15] border border-white/10 text-xs font-semibold text-white inline-flex items-center gap-1.5 transition-colors active:scale-95"
+                  aria-label={es ? 'Reproducir marcador rápido en aleatorio' : 'Shuffle speed dial'}
+                  title={es ? 'Reproducir todo lo marcado en aleatorio' : 'Shuffle all pinned items'}
+                >
+                  <Shuffle className="w-3.5 h-3.5 shrink-0" style={{ color: accentColor }} />
+                  <span>{es ? 'Aleatorio' : 'Shuffle'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => (onOpenSpeedDialSettings ? onOpenSpeedDialSettings() : onOpenSettings?.())}
+                  className="w-9 h-9 rounded-full text-zinc-400 hover:text-white hover:bg-white/10 flex items-center justify-center transition-colors shrink-0"
+                  aria-label={es ? 'Opciones de marcador rápido' : 'Speed dial options'}
+                  title={es ? 'Opciones de marcador rápido' : 'Speed dial options'}
+                >
+                  <MoreVertical className="w-5 h-5" />
+                </button>
+              </div>
+            </div>
+
+            <div
+              className="flex gap-3 overflow-x-auto no-scrollbar pb-1 -mx-4 px-4 sm:mx-0 sm:px-0 snap-x snap-mandatory"
+              style={{ touchAction: 'pan-x pan-y', WebkitOverflowScrolling: 'touch' }}
+            >
+              {pages.map((page, pageIdx) => (
+                <div
+                  key={`sd_page_${pageIdx}`}
+                  className="snap-start shrink-0 w-[88vw] max-w-[420px] sm:w-[404px] rounded-[28px] bg-[#141418]/92 border border-white/[0.08] p-3 shadow-xl"
+                >
+                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
+                    {page.map((entry, idx) => {
+                      if (entry.isConfig) {
+                        return (
+                          <button
+                            key={`sd_cfg_${pageIdx}_${idx}`}
+                            type="button"
+                            onClick={() => (onOpenSpeedDialSettings ? onOpenSpeedDialSettings() : onOpenSettings?.())}
+                            className="aspect-square rounded-[20px] bg-[#2c2c31] hover:bg-[#38383f] active:scale-95 border border-white/[0.06] flex flex-col items-center justify-center gap-1.5 transition-all cursor-pointer"
+                            aria-label={es ? 'Configurar marcador rápido' : 'Configure speed dial'}
+                            title={es ? 'Configurar marcador rápido' : 'Configure speed dial'}
+                          >
+                            <MoreVertical className="w-11 h-11 text-white" />
+                            <span className="text-[11px] font-medium text-zinc-300">
+                              {es ? 'Editar' : 'Edit'}
+                            </span>
+                          </button>
+                        );
+                      }
+                      const { card } = entry;
+                      const handleTap = () => {
+                        if (card.kind === 'playlist' && card.playlistId && onOpenPlaylist) {
+                          onOpenPlaylist(card.playlistId);
+                        } else if (card.kind === 'artist' && card.artistName && onOpenArtist) {
+                          onOpenArtist(card.artistName, card.tracks);
+                        } else if (card.kind === 'track' && card.track) {
+                          const trackIdx = quickPicksPool.findIndex((t) => t.id === card.track!.id);
+                          if (trackIdx >= 0) onPlayQueue(quickPicksPool, trackIdx);
+                          else onPlayQueue([card.track], 0);
+                        } else if (card.tracks.length > 0) {
+                          if (onOpenMix) {
+                            onOpenMix({
+                              title: card.title,
+                              cover: card.cover,
+                              tracks: card.tracks,
+                            });
+                          } else {
+                            onPlayQueue(card.tracks, 0);
+                          }
+                        }
+                      };
+                      return (
+                        <div
+                          key={`${card.kind}_${card.key}`}
+                          role="button"
+                          tabIndex={0}
+                          {...createCalmTapHandler(handleTap)}
+                          className="group relative aspect-square rounded-[20px] overflow-hidden bg-zinc-900 border border-white/[0.08] hover:border-white/25 transition-all cursor-pointer select-none shadow-md"
+                          style={{ touchAction: 'pan-x pan-y' }}
+                        >
+                          {card.tracks.length > 1 ? (
+                            <MixCoverCollage
+                              tracks={card.tracks}
+                              fallbackCover={card.cover}
+                              title={card.title}
+                            />
+                          ) : (
+                            <CoverArt
+                              track={card.track || card.tracks[0]}
+                              src={card.cover}
+                              alt={card.title}
+                              className="w-full h-full"
+                              rounded="rounded-none"
+                            />
+                          )}
+                          <div className="absolute inset-0 bg-gradient-to-t from-black/92 via-black/25 to-transparent pointer-events-none" />
+
+                          {/* Top-right white bookmark badge */}
+                          <span
+                            className="absolute top-2.5 right-2.5 pointer-events-none drop-shadow-[0_1px_4px_rgba(0,0,0,0.85)]"
+                            aria-hidden="true"
+                          >
+                            <Bookmark className="w-4 h-4 text-white fill-white" />
+                          </span>
+
+                          <div className="absolute inset-x-0 bottom-0 p-2.5 flex items-center justify-between gap-1.5 pointer-events-none">
+                            <p className="text-[13px] font-bold text-white truncate leading-tight drop-shadow-[0_1px_6px_rgba(0,0,0,0.9)]">
+                              {card.title}
+                            </p>
+                            <ChevronRight className="w-4 h-4 text-white/90 shrink-0" />
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              ))}
+            </div>
+          </section>
+        );
+      })()}
 
       {subscriptions.length > 0 && (
         <section className="space-y-3">
@@ -1576,7 +2308,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
                 role="button"
                 tabIndex={0}
                 {...createCalmTapHandler(() => onOpenSubscription?.(sub))}
-                className="group relative w-36 sm:w-44 aspect-square shrink-0 snap-start rounded-2xl overflow-hidden bg-zinc-900 border border-white/[0.08] hover:border-white/20 transition-all cursor-pointer select-none shadow-lg"
+                className="group relative w-[43vw] max-w-[192px] sm:w-[184px] aspect-square shrink-0 snap-start rounded-[20px] overflow-hidden bg-zinc-900 border border-white/[0.08] hover:border-white/25 transition-all cursor-pointer select-none shadow-lg"
                 style={{ touchAction: 'pan-x pan-y' }}
               >
                 <CoverArt
@@ -1619,51 +2351,19 @@ export const HomeView: React.FC<HomeViewProps> = ({
         </section>
       )}
 
-      {/* Tendencias — Acceso rápido Cover Art Showcase */}
-      {mostPlayedPool.length > 0 && (
-        <section className="space-y-3">
-          <div className="flex items-center justify-between gap-2">
-            <h2 className="font-display text-lg sm:text-xl font-bold text-white tracking-tight truncate">
-              {translate(lang, 'trending')}
-            </h2>
-            <div className="flex items-center gap-1.5 shrink-0">
-              <button
-                type="button"
-                onClick={() => onSeeAllLibrary('songs')}
-                className="min-h-[34px] px-2.5 rounded-full text-xs font-semibold text-zinc-400 hover:text-white hover:bg-white/5 transition-colors whitespace-nowrap shrink-0"
-              >
-                {translate(lang, 'seeAll')}
-              </button>
-            </div>
-          </div>
-          <div
-            ref={(el) => {
-              railRefs.current.trending = el;
-            }}
-            className="flex gap-3 overflow-x-auto no-scrollbar pb-1 snap-x -mx-4 px-4 sm:mx-0 sm:px-0"
-            style={{ touchAction: 'pan-x pan-y', WebkitOverflowScrolling: 'touch' }}
+      {/* Right-aligned Personalizar action matching reference */}
+      {onOpenSettings && (
+        <div className="flex justify-end pt-2 pb-1">
+          <button
+            type="button"
+            onClick={onOpenSettings}
+            className="min-h-[40px] px-4 rounded-xl text-sm font-medium text-zinc-200 hover:text-white hover:bg-white/[0.06] inline-flex items-center gap-2 transition-colors active:scale-95"
           >
-            {mostPlayedPool.map((tr, idx) =>
-              renderAccesoRapidoTrackCard(tr, idx, mostPlayedPool, 'trend')
-            )}
-          </div>
-        </section>
+            <Pencil className="w-4 h-4 text-zinc-300" />
+            <span>{es ? 'Personalizar' : 'Customize'}</span>
+          </button>
+        </div>
       )}
-
-      {/* Horizontal Cover Art Carousels (Acceso rápido style) */}
-      <HorizontalCardRail
-        railKey="recentlyPlayed"
-        title={translate(lang, 'recentlyPlayed')}
-        tracks={recentlyPlayedPool}
-        onSeeAll={() => onSeeAllLibrary('songs')}
-      />
-
-      <HorizontalCardRail
-        railKey="recentlyAdded"
-        title={translate(lang, 'recentlyAdded')}
-        tracks={recentlyAddedPool}
-        onSeeAll={() => onSeeAllLibrary('songs')}
-      />
 
       {/* Three-dots Quick Options Sheet for Mix & Subscription Cards */}
       {collectionMenu && (

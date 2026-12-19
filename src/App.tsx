@@ -3,13 +3,17 @@ import { createPortal } from 'react-dom';
 import {
   AlertTriangle,
   ArrowDown,
+  Clock,
   Disc3,
   Download,
   FolderSync,
   Heart,
   ListEnd,
+  ListMusic,
   ListPlus,
   Loader2,
+  MoreVertical,
+  Palette,
   Pause,
   Play,
   Plus,
@@ -27,7 +31,7 @@ import { YTM_STATUS_KEY, fetchYtmLibrary, loadYtmCookie } from './lib/ytmLibrary
 import { flushLastFmQueue, lastFmNowPlaying, lastFmScrobble } from './lib/lastfm';
 import { PLATFORM_CATALOGS } from './data/catalog';
 import { audioEngine } from './lib/audioEngine';
-import { diversifyRadioTracks, hasCompatibleRadioGenre } from './lib/radio';
+import { diversifyRadioTracks, hasCompatibleRadioGenre, hasExactOrRelatedGenre } from './lib/radio';
 import { isUnavailableTrack, isUnavailableYouTubeError, removeUnavailableFromQueue } from './lib/unavailableTracks';
 import {
   decodePlaylistBuffer,
@@ -392,7 +396,7 @@ export default function App() {
   const [searchRefreshTick, setSearchRefreshTick] = useState(0);
 
   // Library UI State
-  const [libSubtab, setLibSubtab] = useState<LibrarySubtab>('artists');
+  const [libSubtab, setLibSubtab] = useState<LibrarySubtab>('all');
   const [libSortMode, setLibSortMode] = useState<SortMode>(
     () => (localStorage.getItem('melodic_lib_sort') as SortMode) || 'recent'
   );
@@ -470,6 +474,7 @@ export default function App() {
 
   // Sheets, Collection Detail Stack & Context
   const [activeSheet, setActiveSheet] = useState<ActiveSheet>(null);
+  const [moreNavOpen, setMoreNavOpen] = useState(false);
   const [selectedPlaylistId, setSelectedPlaylistId] = useState<string | null>(null);
   const [detailStack, setDetailStack] = useState<CollectionDetailTarget[]>([]);
   const [pendingTrackForPlaylist, setPendingTrackForPlaylist] = useState<Track | null>(null);
@@ -1317,12 +1322,19 @@ export default function App() {
         const meta = `${String(t.title || '').toLowerCase()}::${String(t.artist || '').toLowerCase()}`;
         if (excludeKeys.has(t.id) || (yt && excludeKeys.has(yt)) || excludeKeys.has(meta)) continue;
 
+        const artistLower = (t.artist || '').split(',')[0].trim().toLowerCase();
+        const isSameArtist = Boolean(seedArtist && artistLower === seedArtist);
+        const isSameGenre = hasExactOrRelatedGenre(seed, t);
         let score = 0;
-        const artistLower = (t.artist || '').toLowerCase();
-        if (seedArtist && artistLower === seedArtist) score += 4;
-        if (seedGenre && (t.genre || '').trim().toLowerCase() === seedGenre) score += 6;
+
+        if (isSameGenre && !isSameArtist) score += 12;
+        else if (isSameGenre && isSameArtist) score += 5;
+        else if (!seedGenre && !isSameArtist) score += 4;
+        else if (!seedGenre && isSameArtist) score += 2;
+        else if (!(t.genre || '').trim() && !isSameArtist) score += 3;
+
         if (!score) continue;
-        score += Math.random() * 1.25;
+        score += Math.random() * 5;
         scored.push({ track: t, score });
       }
 
@@ -1631,6 +1643,71 @@ export default function App() {
     [extendInfinityQueue, infinityQueue, lang, playTrackFromList, showToast]
   );
 
+  const handleReorderQueueIndex = useCallback(
+    (fromIdx: number, toIdx: number) => {
+      const oldActive = activeListRef.current;
+      if (
+        fromIdx < 0 ||
+        toIdx < 0 ||
+        fromIdx >= oldActive.length ||
+        toIdx >= oldActive.length ||
+        fromIdx === toIdx
+      ) {
+        return;
+      }
+      const nextList = oldActive.slice();
+      const [moved] = nextList.splice(fromIdx, 1);
+      nextList.splice(toIdx, 0, moved);
+
+      if (isShuffleRef.current) {
+        setShuffledQueue(nextList);
+        shuffledQueueRef.current = nextList;
+      } else {
+        setQueue(nextList);
+        queueRef.current = nextList;
+      }
+      activeListRef.current = nextList;
+
+      const curIdx = currentIndexRef.current;
+      if (curIdx === fromIdx) {
+        setCurrentIndex(toIdx);
+        currentIndexRef.current = toIdx;
+      } else if (fromIdx < curIdx && toIdx >= curIdx) {
+        setCurrentIndex(curIdx - 1);
+        currentIndexRef.current = curIdx - 1;
+      } else if (fromIdx > curIdx && toIdx <= curIdx) {
+        setCurrentIndex(curIdx + 1);
+        currentIndexRef.current = curIdx + 1;
+      }
+    },
+    []
+  );
+
+  const handleClearUpcomingQueue = useCallback(() => {
+    const es = resolveLanguage(lang) === 'es';
+    const cur = currentTrackRef.current;
+    if (!cur) {
+      setQueue([]);
+      queueRef.current = [];
+      setShuffledQueue([]);
+      shuffledQueueRef.current = [];
+      activeListRef.current = [];
+      setCurrentIndex(-1);
+      currentIndexRef.current = -1;
+      showToast(es ? 'Cola vaciada' : 'Queue cleared');
+      return;
+    }
+    const kept = [cur];
+    setQueue(kept);
+    queueRef.current = kept;
+    setShuffledQueue(kept);
+    shuffledQueueRef.current = kept;
+    activeListRef.current = kept;
+    setCurrentIndex(0);
+    currentIndexRef.current = 0;
+    showToast(es ? 'Cola vaciada (pista actual conservada)' : 'Queue cleared (kept current track)');
+  }, [lang, showToast]);
+
   const startTrackRadio = useCallback(
     async (seed: Track) => {
       if (!seed) return;
@@ -1641,23 +1718,37 @@ export default function App() {
         seedTrack.platform = 'youtube';
       }
 
+      const seedGenreLabel = (seedTrack.genre || '').trim();
       stationSeedRef.current = seedTrack;
       stationRoundRef.current = 0;
       lastAutoExtendKeyRef.current = '';
-      setActiveStationLabel(seedTrack.title);
+      setInfinityQueue(true);
+      try {
+        localStorage.setItem('melodic_infinity', '1');
+      } catch {
+        // Ignore storage errors
+      }
+      setActiveStationLabel(seedGenreLabel || seedTrack.title);
       setStationLoading(true);
       showToast(
-        resolveLanguage(lang) === 'es' ? `Iniciando emisora: ${seedTrack.title}` : `Starting radio: ${seedTrack.title}`
+        resolveLanguage(lang) === 'es'
+          ? seedGenreLabel
+            ? `Emisora ${seedGenreLabel} · Artistas aleatorios`
+            : `Iniciando emisora: ${seedTrack.title}`
+          : seedGenreLabel
+          ? `Radio ${seedGenreLabel} · Random artists`
+          : `Starting radio: ${seedTrack.title}`
       );
 
-      // Local immediate related tracks so station plays instantly without waiting
+      // Local immediate tracks from random artists of the same genre so the station starts instantly
       const seedExcludes = new Set<string>(hiddenTrackIds);
       seedExcludes.add(seedTrack.id);
       if (seedTrack.youtubeId) seedExcludes.add(seedTrack.youtubeId);
       seedExcludes.add(`${String(seedTrack.title || '').toLowerCase()}::${String(seedTrack.artist || '').toLowerCase()}`);
 
       const localRelated = getLocalSimilarTracks(seedTrack, seedExcludes);
-      const initialQueue = [seedTrack, ...diversifyRadioTracks(localRelated, seedTrack).slice(0, 14)];
+      const variedLocal = diversifyRadioTracks(localRelated, seedTrack);
+      const initialQueue = [seedTrack, ...variedLocal.slice(0, 24)];
 
       const alreadyPlayingSeed = currentTrack?.id === seedTrack.id && isPlaying;
       setIsShuffle(false);
@@ -1683,7 +1774,19 @@ export default function App() {
           queueRef.current === initialQueue &&
           currentTrackRef.current?.id === seedTrack.id
         ) {
-          const nextQueue = [seedTrack, ...similarTracks.slice(0, 38)];
+          const seedArtist = (seedTrack.artist || '').split(',')[0].trim().toLowerCase();
+          const preferredRemote = similarTracks.filter(
+            (t) => (t.artist || '').split(',')[0].trim().toLowerCase() !== seedArtist
+          );
+          const mergedPool = preferredRemote.length >= 6 ? [...preferredRemote, ...variedLocal] : [...similarTracks, ...variedLocal];
+          const dedupSeen = new Set<string>([seedTrack.id]);
+          const deduped: Track[] = [];
+          for (const t of mergedPool) {
+            if (!t || dedupSeen.has(t.id)) continue;
+            dedupSeen.add(t.id);
+            deduped.push(t);
+          }
+          const nextQueue = [seedTrack, ...diversifyRadioTracks(deduped, seedTrack).slice(0, 38)];
           setQueue(nextQueue);
           queueRef.current = nextQueue;
           setShuffledQueue(nextQueue);
@@ -2682,6 +2785,9 @@ export default function App() {
   const switchMainTab = useCallback((tab: NavTab) => {
     setDetailStack([]);
     setActiveTab(tab);
+    if (tab === 'library') {
+      setLibSubtab('all');
+    }
     requestAnimationFrame(() => mainScrollRef.current?.scrollTo({ top: 0 }));
   }, []);
 
@@ -5468,6 +5574,7 @@ export default function App() {
                 }
                 showToast(translate(lang, 'playNextToast'));
               }}
+              onOpenStreaming={() => switchMainTab('streaming')}
               refreshTick={refreshTick}
             />
           )}
@@ -5646,6 +5753,24 @@ export default function App() {
               onClearSubscriptions={() => {
                 clearSubscriptions();
                 showToast(resolveLanguage(lang) === 'es' ? 'Suscripciones eliminadas' : 'Subscriptions cleared');
+              }}
+              onOpenStreaming={() => switchMainTab('streaming')}
+              onToggleLike={toggleLike}
+              onPlayNextTracks={(tracksToInsert) => {
+                if (!tracksToInsert.length) return;
+                setQueue((prev) => {
+                  const next = [...prev];
+                  next.splice(Math.max(0, currentIndex + 1), 0, ...tracksToInsert);
+                  return next;
+                });
+                if (isShuffle) {
+                  setShuffledQueue((prev) => {
+                    const next = [...prev];
+                    next.splice(Math.max(0, currentIndex + 1), 0, ...tracksToInsert);
+                    return next;
+                  });
+                }
+                showToast(translate(lang, 'playNextToast'));
               }}
             />
           )}
@@ -6020,37 +6145,225 @@ export default function App() {
             </div>
           )}
 
-          {/* Mobile Translucent Bottom Nav Bar (fixed geometry, instant tap, no swipe-capture interference) */}
-          <nav
+          {/* Mobile Floating Transparent Bottom Nav Bar with multi-color gradient border & Más opciones */}
+          {moreNavOpen && (
+            <div
+              className="fixed inset-0 z-[55] pointer-events-auto"
+              onClick={() => setMoreNavOpen(false)}
+              aria-hidden="true"
+            />
+          )}
+          <div
             onTouchStart={(e) => e.stopPropagation()}
             className={`${
               forcePhone ? '' : 'lg:hidden'
-            } pointer-events-auto w-full min-h-[64px] pt-1 pb-safe grid grid-cols-4 items-center px-2 bg-[#09090d]/88 backdrop-blur-md border-t border-white/[0.06] shadow-[0_-4px_18px_rgba(0,0,0,0.28)] select-none touch-manipulation`}
-            style={{ contain: 'layout style paint' }}
-            aria-label="Mobile navigation"
+            } pointer-events-auto relative z-[60] w-full px-3 pt-1 pb-[max(0.55rem,env(safe-area-inset-bottom,0px))]`}
           >
-            {navItems.map((item) => {
-              const Icon = item.icon;
-              const active = activeTab === item.id;
-              return (
+            {moreNavOpen && (
+              <div
+                role="menu"
+                aria-label="Más opciones"
+                className="absolute right-3 bottom-[calc(100%+4px)] w-56 rounded-[24px] p-[1px] shadow-[0_18px_48px_rgba(0,0,0,0.68)]"
+                style={{
+                  background: `linear-gradient(135deg, ${accentColor}aa, #a855f788, #38bdf888, #10b98188)`,
+                }}
+              >
+                <div className="rounded-[23px] bg-[#0b0c10]/78 backdrop-blur-2xl p-1.5 space-y-0.5">
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setMoreNavOpen(false);
+                      setPendingSettingsSubpage(null);
+                      switchMainTab('settings');
+                    }}
+                    className={`w-full px-3.5 py-2.5 rounded-[16px] flex items-center gap-3 text-[13.5px] font-medium transition-colors ${
+                      activeTab === 'settings'
+                        ? 'bg-white/[0.12] text-white'
+                        : 'text-zinc-100 hover:bg-white/[0.08]'
+                    }`}
+                  >
+                    <SettingsHexIcon active={activeTab === 'settings'} className="w-[18px] h-[18px] shrink-0 text-amber-400" />
+                    <span>{translate(lang, 'settings')}</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setMoreNavOpen(false);
+                      setPendingSettingsSubpage('themes');
+                      switchMainTab('settings');
+                    }}
+                    className="w-full px-3.5 py-2.5 rounded-[16px] flex items-center gap-3 text-[13.5px] font-medium text-zinc-100 hover:bg-white/[0.08] transition-colors"
+                  >
+                    <Palette className="w-[18px] h-[18px] shrink-0 text-violet-400" />
+                    <span>Temas y colores</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setMoreNavOpen(false);
+                      setActiveSheet('queue');
+                    }}
+                    className="w-full px-3.5 py-2.5 rounded-[16px] flex items-center gap-3 text-[13.5px] font-medium text-zinc-100 hover:bg-white/[0.08] transition-colors"
+                  >
+                    <ListMusic className="w-[18px] h-[18px] shrink-0 text-sky-400" />
+                    <span>Cola de reproducción</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setMoreNavOpen(false);
+                      setActiveSheet('eq');
+                    }}
+                    className="w-full px-3.5 py-2.5 rounded-[16px] flex items-center justify-between text-[13.5px] font-medium text-zinc-100 hover:bg-white/[0.08] transition-colors"
+                  >
+                    <span className="flex items-center gap-3">
+                      <SlidersHorizontal className="w-[18px] h-[18px] shrink-0" style={{ color: accentColor }} />
+                      <span>{translate(lang, 'equalizer')}</span>
+                    </span>
+                    <span className="text-[10.5px] font-mono-tabular text-zinc-400">
+                      {eqEnabled ? 'ON' : 'OFF'}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setMoreNavOpen(false);
+                      setActiveSheet('timer');
+                    }}
+                    className="w-full px-3.5 py-2.5 rounded-[16px] flex items-center justify-between text-[13.5px] font-medium text-zinc-100 hover:bg-white/[0.08] transition-colors"
+                  >
+                    <span className="flex items-center gap-3">
+                      <Clock className="w-[18px] h-[18px] shrink-0 text-emerald-400" />
+                      <span>{translate(lang, 'timer')}</span>
+                    </span>
+                    {sleepLabel && (
+                      <span className="text-[10.5px] font-mono-tabular text-emerald-300">
+                        {sleepLabel}
+                      </span>
+                    )}
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setMoreNavOpen(false);
+                      switchMainTab('streaming');
+                    }}
+                    className="w-full px-3.5 py-2.5 rounded-[16px] flex items-center gap-3 text-[13.5px] font-medium text-zinc-100 hover:bg-white/[0.08] transition-colors"
+                  >
+                    <Radio className="w-[18px] h-[18px] shrink-0 text-rose-400" />
+                    <span>{translate(lang, 'streaming')}</span>
+                  </button>
+                </div>
+              </div>
+            )}
+
+            <div
+              className="rounded-[29px] p-[1px] shadow-[0_8px_32px_rgba(0,0,0,0.48)]"
+              style={{
+                background: `linear-gradient(90deg, ${accentColor}cc, #a855f7aa, #38bdf8aa, #10b981aa, ${accentColor}cc)`,
+              }}
+            >
+              <nav
+                className="w-full min-h-[58px] grid grid-cols-5 items-center px-1.5 rounded-[28px] bg-[#070709]/38 backdrop-blur-2xl select-none touch-manipulation"
+                style={{ contain: 'layout style paint' }}
+                aria-label="Mobile navigation"
+              >
+                {navItems.map((item) => {
+                  const Icon = item.icon;
+                  const active = activeTab === item.id;
+                  const tabAccent =
+                    item.id === 'home'
+                      ? accentColor
+                      : item.id === 'library'
+                      ? '#a78bfa'
+                      : item.id === 'search'
+                      ? '#38bdf8'
+                      : '#34d399';
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => {
+                        setMoreNavOpen(false);
+                        switchMainTab(item.id);
+                      }}
+                      aria-label={item.label}
+                      className="h-[50px] w-full px-0.5 flex flex-col items-center justify-center gap-0.5 transition-transform active:scale-95 touch-manipulation"
+                    >
+                      <span
+                        className="flex items-center justify-center transition-all pointer-events-none rounded-full"
+                        style={
+                          active
+                            ? {
+                                padding: '5px 14px',
+                                backgroundColor: `${tabAccent}26`,
+                                color: tabAccent,
+                                boxShadow: `inset 0 0 0 1px ${tabAccent}88, 0 0 14px ${tabAccent}33`,
+                              }
+                            : {
+                                padding: '4px 10px',
+                                color: `${tabAccent}d9`,
+                              }
+                        }
+                      >
+                        <Icon active={active} className="w-[19px] h-[19px] shrink-0 pointer-events-none" />
+                      </span>
+                      <span
+                        className="text-[10px] leading-none font-medium truncate max-w-[66px] pointer-events-none"
+                        style={{ color: active ? '#ffffff' : 'rgba(228,228,231,0.78)' }}
+                      >
+                        {item.label}
+                      </span>
+                    </button>
+                  );
+                })}
+
                 <button
-                  key={item.id}
                   type="button"
-                  onClick={() => switchMainTab(item.id)}
-                  aria-label={item.label}
-                  className={`h-[52px] w-full px-1 flex flex-col items-center justify-center gap-1 transition-colors touch-manipulation ${
-                    active ? 'text-white' : 'text-zinc-300/75 hover:text-white'
-                  }`}
-                  style={active ? { color: accentColor } : undefined}
+                  onClick={() => setMoreNavOpen((prev) => !prev)}
+                  aria-label="Más opciones"
+                  aria-expanded={moreNavOpen}
+                  className="h-[50px] w-full px-0.5 flex flex-col items-center justify-center gap-0.5 transition-transform active:scale-95 touch-manipulation"
                 >
-                  <Icon active={active} className="w-5 h-5 shrink-0 pointer-events-none" />
-                  <span className="text-[10px] font-medium truncate max-w-full leading-none whitespace-nowrap pointer-events-none">
-                    {item.label}
+                  <span
+                    className="flex items-center justify-center transition-all pointer-events-none rounded-full"
+                    style={
+                      moreNavOpen || activeTab === 'settings'
+                        ? {
+                            padding: '5px 14px',
+                            backgroundColor: '#fbbf2426',
+                            color: '#fbbf24',
+                            boxShadow: 'inset 0 0 0 1px #fbbf2488, 0 0 14px #fbbf2433',
+                          }
+                        : {
+                            padding: '4px 10px',
+                            color: '#fbbf24d9',
+                          }
+                    }
+                  >
+                    <MoreVertical className="w-[19px] h-[19px] shrink-0 pointer-events-none" />
+                  </span>
+                  <span
+                    className="text-[10px] leading-none font-medium truncate max-w-[66px] pointer-events-none"
+                    style={{
+                      color:
+                        moreNavOpen || activeTab === 'settings'
+                          ? '#ffffff'
+                          : 'rgba(228,228,231,0.78)',
+                    }}
+                  >
+                    Más
                   </span>
                 </button>
-              );
-            })}
-          </nav>
+              </nav>
+            </div>
+          </div>
         </div>
       </div>
 
@@ -6134,6 +6447,7 @@ export default function App() {
         onShare={() => {
           if (currentTrack) void shareTrackSafely(currentTrack);
         }}
+        onOpenMenu={() => setActiveSheet('playerMenu')}
       />
 
       {/* Sheets & Modals */}
@@ -6204,6 +6518,39 @@ export default function App() {
         onPlayQueue={startPlaybackQueue}
         onJumpToQueueIndex={(idx) => playTrackFromList(activeList, idx)}
         onRemoveFromQueueIndex={handleRemoveQueueIndex}
+        onReorderQueue={handleReorderQueueIndex}
+        onClearQueue={handleClearUpcomingQueue}
+        isShuffle={isShuffle}
+        repeatMode={repeatMode}
+        currentTime={currentTime}
+        duration={duration}
+        activeStationLabel={activeStationLabel}
+        onToggleShuffle={() => {
+          const next = !isShuffle;
+          setIsShuffle(next);
+          if (next && queue.length) {
+            const shuf = generateShuffled(queue, currentTrack || undefined);
+            setShuffledQueue(shuf);
+            setCurrentIndex(0);
+          } else if (!next && currentTrack) {
+            const idx = queue.findIndex((t) => t.id === currentTrack.id);
+            if (idx >= 0) setCurrentIndex(idx);
+          }
+        }}
+        onToggleRepeat={() => {
+          const modes: RepeatMode[] = ['off', 'all', 'one'];
+          setRepeatMode(modes[(modes.indexOf(repeatMode) + 1) % modes.length]);
+        }}
+        onSaveQueueAsPlaylist={() => {
+          if (!activeList.length) return;
+          const es = resolveLanguage(lang) === 'es';
+          const name = activeStationLabel
+            ? `${es ? 'Cola' : 'Queue'} · ${activeStationLabel}`
+            : es
+            ? `Cola (${activeList.length})`
+            : `Queue (${activeList.length})`;
+          createPlaylist(name, '', activeList);
+        }}
         onToggleInfinityQueue={handleToggleInfinityQueue}
         onLoadMoreSimilar={() => {
           void handleLoadMoreSimilar();

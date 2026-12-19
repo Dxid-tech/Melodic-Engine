@@ -6,28 +6,43 @@ import {
   ArrowUpDown,
   Bell,
   BellRing,
+  Cast,
+  Check,
   CheckSquare,
+  ChevronLeft,
   ChevronRight,
+  Disc3,
   Download,
   ExternalLink,
   FileAudio,
   FileText,
+  Filter,
   Folder,
+  FolderOpen,
   FolderSync,
   HardDrive,
   Heart,
   LayoutGrid,
+  Library,
+  ListEnd,
+  ListMusic,
   ListPlus,
+  Martini,
   MoreVertical,
   Music2,
   Play,
+  PlayCircle,
   Plus,
+  Radio,
   RefreshCw,
+  Repeat,
   Search,
   Shuffle,
   SlidersHorizontal,
   Square,
+  Tag,
   Trash2,
+  User,
   UserPlus,
   Users,
   X,
@@ -95,6 +110,9 @@ interface LibraryViewProps {
   onOpenSubscription?: (item: RemoteCollection) => void;
   onToggleSubscribe?: (item: RemoteCollection) => void;
   onClearSubscriptions?: () => void;
+  onOpenStreaming?: () => void;
+  onPlayNextTracks?: (tracks: Track[]) => void;
+  onToggleLike?: (track: Track) => void;
 }
 
 interface ArtistEntry {
@@ -165,6 +183,9 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
   onOpenSubscription,
   onToggleSubscribe,
   onClearSubscriptions,
+  onOpenStreaming,
+  onPlayNextTracks,
+  onToggleLike,
 }) => {
   const es = resolveLanguage(lang) === 'es';
   const [visibleSongsCount, setVisibleSongsCount] = useState(80);
@@ -177,6 +198,8 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
   const [confirmDeleteSongs, setConfirmDeleteSongs] = useState(false);
   const [confirmDeleteFolderId, setConfirmDeleteFolderId] = useState<string | null>(null);
   const [confirmClearSubs, setConfirmClearSubs] = useState(false);
+  const [collectionSelectMode, setCollectionSelectMode] = useState(false);
+  const [selectedCollectionKeys, setSelectedCollectionKeys] = useState<Set<string>>(() => new Set());
   const [subsHeaderMenuOpen, setSubsHeaderMenuOpen] = useState(false);
   const [subMenu, setSubMenu] = useState<RemoteCollection | null>(null);
   const [collectionMenu, setCollectionMenu] = useState<{
@@ -338,6 +361,8 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
     setConfirmDeleteSongs(false);
     setConfirmDeleteFolderId(null);
     setConfirmClearSubs(false);
+    setCollectionSelectMode(false);
+    setSelectedCollectionKeys(new Set());
   }, [subtab, sortMode, sortAsc]);
 
   useEffect(() => {
@@ -612,14 +637,233 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
     );
   };
 
+  if (subtab === 'all') {
+    const hubItems: Array<{
+      id: string;
+      label: string;
+      icon: React.ReactNode;
+      onClick: () => void;
+    }> = [
+      {
+        id: 'albums',
+        label: es ? 'Álbumes' : 'Albums',
+        icon: <Disc3 className="w-6 h-6 shrink-0" style={{ color: accentColor }} strokeWidth={1.9} />,
+        onClick: () => onSubtabChange('albums'),
+      },
+      {
+        id: 'album_artists',
+        label: es ? 'Artistas del álbum' : 'Album artists',
+        icon: <Users className="w-6 h-6 shrink-0" style={{ color: accentColor }} strokeWidth={1.9} />,
+        onClick: () => onSubtabChange('artists'),
+      },
+      {
+        id: 'genres',
+        label: es ? 'Géneros' : 'Genres',
+        icon: <Tag className="w-6 h-6 shrink-0" style={{ color: accentColor }} strokeWidth={1.9} />,
+        onClick: () => onSubtabChange('genres'),
+      },
+      {
+        id: 'songs',
+        label: es ? 'Pistas' : 'Tracks',
+        icon: <Music2 className="w-6 h-6 shrink-0" style={{ color: accentColor }} strokeWidth={1.9} />,
+        onClick: () => onSubtabChange('songs'),
+      },
+      {
+        id: 'playlists',
+        label: es ? 'Listas de reproducción' : 'Playlists',
+        icon: <ListMusic className="w-6 h-6 shrink-0" style={{ color: accentColor }} strokeWidth={1.9} />,
+        onClick: () => onSubtabChange('playlists'),
+      },
+      {
+        id: 'explorer',
+        label: es ? 'Archivos' : 'Files',
+        icon: <Folder className="w-6 h-6 shrink-0" style={{ color: accentColor }} strokeWidth={1.9} />,
+        onClick: () => onSubtabChange('explorer'),
+      },
+      {
+        id: 'radios',
+        label: es ? 'Radios de internet' : 'Internet radio',
+        icon: <Radio className="w-6 h-6 shrink-0" style={{ color: accentColor }} strokeWidth={1.9} />,
+        onClick: () => {
+          if (onOpenStreaming) {
+            onOpenStreaming();
+          } else {
+            onSubtabChange('genres');
+          }
+        },
+      },
+      {
+        id: 'subscriptions',
+        label: es ? 'Suscripciones' : 'Subscriptions',
+        icon: <Bell className="w-6 h-6 shrink-0" style={{ color: accentColor }} strokeWidth={1.9} />,
+        onClick: () => onSubtabChange('subscriptions'),
+      },
+      {
+        id: 'all_artists',
+        label: es ? 'Todos los artistas' : 'All artists',
+        icon: <Users className="w-6 h-6 shrink-0" style={{ color: accentColor }} strokeWidth={1.9} />,
+        onClick: () => onSubtabChange('artists'),
+      },
+      {
+        id: 'favorites',
+        label: es ? 'Favoritos' : 'Favorites',
+        icon: <Heart className="w-6 h-6 shrink-0" style={{ color: accentColor }} strokeWidth={1.9} />,
+        onClick: () => onSubtabChange('favorites'),
+      },
+      {
+        id: 'folders',
+        label: es ? 'Carpetas' : 'Folders',
+        icon: <FolderOpen className="w-6 h-6 shrink-0" style={{ color: accentColor }} strokeWidth={1.9} />,
+        onClick: () => onSubtabChange('folders'),
+      },
+      {
+        id: 'import',
+        label: es ? 'Importar' : 'Import',
+        icon: <Plus className="w-6 h-6 shrink-0" style={{ color: accentColor }} strokeWidth={1.9} />,
+        onClick: onOpenPlusSheet,
+      },
+    ];
+
+    return (
+      <div className="space-y-4 sm:space-y-5 pb-6 min-w-0 max-w-full overflow-x-clip">
+        {/* Hub Header matching reference */}
+        <div className="flex items-center justify-between gap-3 min-w-0">
+          <div className="flex items-center gap-3 min-w-0">
+            <Library className="w-6 h-6 text-zinc-200 shrink-0" strokeWidth={1.9} />
+            <h1 className="font-display text-2xl sm:text-3xl font-bold text-white truncate">
+              {translate(lang, 'library')}
+            </h1>
+          </div>
+
+          <div className="inline-flex items-center rounded-full bg-zinc-900/90 border border-white/[0.08] p-0.5 shrink-0">
+            <button
+              type="button"
+              onClick={onCycleSort}
+              className="min-w-[44px] min-h-[40px] rounded-full flex items-center justify-center text-zinc-200 hover:text-white hover:bg-white/10 transition-colors"
+              aria-label={sortLabel}
+              title={sortLabel}
+            >
+              <Filter className="w-5 h-5" />
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                if (onOpenStreaming) {
+                  onOpenStreaming();
+                } else {
+                  onGoSearch();
+                }
+              }}
+              className="min-w-[44px] min-h-[40px] rounded-full flex items-center justify-center text-zinc-200 hover:text-white hover:bg-white/10 transition-colors"
+              aria-label={es ? 'Radios y streaming' : 'Radio & streaming'}
+              title={es ? 'Radios y streaming' : 'Radio & streaming'}
+            >
+              <Cast className="w-5 h-5" />
+            </button>
+          </div>
+        </div>
+
+        {/* 2-column dark category grid */}
+        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2.5 sm:gap-3">
+          {hubItems.map((item) => (
+            <button
+              key={item.id}
+              type="button"
+              onClick={item.onClick}
+              className="min-h-[64px] px-4 py-3.5 rounded-xl bg-[#0d0e11] hover:bg-[#15171c] border border-white/[0.04] flex items-center gap-3.5 text-left transition-all active:scale-[0.98]"
+            >
+              {item.icon}
+              <span className="text-[14px] font-medium text-white leading-snug line-clamp-2 min-w-0">
+                {item.label}
+              </span>
+            </button>
+          ))}
+        </div>
+
+        {/* Local Audio Recovery Alert Banner */}
+        {brokenLocalCount > 0 && onRecoverLocalTracks && (
+          <div className="rounded-2xl bg-amber-500/10 border border-amber-400/25 px-4 py-3.5 flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-3 min-w-0">
+              <div className="w-9 h-9 rounded-full bg-amber-500/20 flex items-center justify-center shrink-0">
+                <AlertTriangle className="w-4 h-4 text-amber-300" />
+              </div>
+              <div className="min-w-0">
+                <p className="text-sm font-semibold text-white truncate">
+                  {es
+                    ? `${brokenLocalCount} audios locales desconectados`
+                    : `${brokenLocalCount} disconnected local tracks`}
+                </p>
+                <p className="text-xs text-zinc-300 truncate">
+                  {es
+                    ? 'Re-vincula tus MP3 o carpeta para recuperar la reproducción'
+                    : 'Re-link your MP3s or folder to restore playback'}
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={onRecoverLocalTracks}
+              className="min-h-[38px] px-4 rounded-full font-semibold text-xs text-zinc-950 inline-flex items-center gap-1.5 shrink-0 transition-transform active:scale-95"
+              style={{ backgroundColor: accentColor }}
+            >
+              <RefreshCw className="w-3.5 h-3.5" />
+              <span>{es ? 'Recuperar' : 'Recover'}</span>
+            </button>
+          </div>
+        )}
+
+        {/* Android APK Device Music Scan Banner */}
+        {isAndroidApkRuntime() && localTracksCount === 0 && (
+          <div className="rounded-2xl bg-zinc-900/90 border border-white/10 px-4 py-3.5 flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-3 min-w-0">
+              <div className="w-9 h-9 rounded-full bg-white/10 flex items-center justify-center shrink-0">
+                <HardDrive className="w-4 h-4" style={{ color: accentColor }} />
+              </div>
+              <div className="min-w-0">
+                <p className="text-sm font-semibold text-white truncate">
+                  {es ? 'Cargar canciones del dispositivo' : 'Load songs from device'}
+                </p>
+                <p className="text-xs text-zinc-400 truncate">
+                  {es
+                    ? 'Escanea tu música local (MP3, FLAC, M4A, OGG)'
+                    : 'Scan local music (MP3, FLAC, M4A, OGG)'}
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={onTriggerAudioFolderImport}
+              className="min-h-[38px] px-4 rounded-full font-semibold text-xs text-zinc-950 inline-flex items-center gap-1.5 shrink-0 transition-transform active:scale-95"
+              style={{ backgroundColor: accentColor }}
+            >
+              <FolderSync className="w-3.5 h-3.5" />
+              <span>{es ? 'Cargar música' : 'Scan audio'}</span>
+            </button>
+          </div>
+        )}
+      </div>
+    );
+  }
+
   return (
     <div className="space-y-4 sm:space-y-5 pb-6 min-w-0 max-w-full overflow-x-clip">
       {/* Compact Adaptive Header & Controls */}
       <div className="space-y-2.5 min-w-0">
         <div className="flex items-center justify-between gap-2 min-w-0">
-          <h1 className="font-display text-2xl sm:text-3xl font-bold text-white truncate min-w-0">
-            {translate(lang, 'library')}
-          </h1>
+          <div className="flex items-center gap-1.5 min-w-0">
+            <button
+              type="button"
+              onClick={() => onSubtabChange('all')}
+              className="min-w-[38px] min-h-[38px] -ml-1.5 rounded-full hover:bg-white/10 flex items-center justify-center text-zinc-200 hover:text-white shrink-0 transition-colors"
+              aria-label={es ? 'Volver a Biblioteca' : 'Back to Library'}
+              title={es ? 'Biblioteca' : 'Library'}
+            >
+              <ChevronLeft className="w-5 h-5" />
+            </button>
+            <h1 className="font-display text-2xl sm:text-3xl font-bold text-white truncate min-w-0">
+              {translate(lang, 'library')}
+            </h1>
+          </div>
 
           <div className="flex items-center gap-1.5 shrink-0">
             <button
@@ -738,6 +982,195 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
           </div>
         </div>
       </div>
+
+      {/* Unified action bar for Albums, Artists & Playlists matching reference */}
+      {(subtab === 'albums' || subtab === 'artists' || subtab === 'playlists') && (() => {
+        const currentCollections: Array<{ key: string; label: string; tracks: Track[] }> =
+          subtab === 'albums'
+            ? sortedAlbums.map(([name, list]) => ({ key: `alb_${name}`, label: name, tracks: list }))
+            : subtab === 'artists'
+            ? sortedArtists.map((e) => ({ key: `art_${e.name.toLowerCase()}`, label: e.name, tracks: e.tracks }))
+            : [
+                {
+                  key: 'pl_favorites',
+                  label: translate(lang, 'favorites'),
+                  tracks: allTracks.filter((t) => likedTrackIds.has(t.id)),
+                },
+                {
+                  key: 'pl_downloads',
+                  label: translate(lang, 'downloads'),
+                  tracks: offlineDownloads,
+                },
+                ...visibleLibraryPlaylists.map((pl) => ({
+                  key: `pl_${pl.id}`,
+                  label: pl.name,
+                  tracks: pl.tracks,
+                })),
+              ];
+        const allFlatTracks = currentCollections.flatMap((c) => c.tracks);
+        const headerTitle =
+          subtab === 'albums'
+            ? sortMode === 'recent'
+              ? es
+                ? 'Álbumes añadidos recientemente'
+                : 'Recently added albums'
+              : translate(lang, 'albums')
+            : subtab === 'artists'
+            ? es
+              ? 'Artistas aleatorios'
+              : 'Random artists'
+            : translate(lang, 'playlists');
+        const HeaderIcon = subtab === 'albums' ? Disc3 : subtab === 'artists' ? User : ListMusic;
+
+        return (
+          <div className="space-y-3">
+            <div className="flex items-center justify-between gap-2.5 min-w-0">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <HeaderIcon className="w-6 h-6 text-zinc-200 shrink-0" strokeWidth={1.9} />
+                <h2 className="font-display text-xl sm:text-2xl font-semibold text-white truncate">
+                  {headerTitle}
+                </h2>
+              </div>
+              <div className="inline-flex items-center rounded-full bg-zinc-900/90 border border-white/[0.08] p-0.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={onCycleSort}
+                  className="min-w-[40px] min-h-[36px] rounded-full flex items-center justify-center text-zinc-200 hover:text-white hover:bg-white/10 transition-colors"
+                  aria-label={sortLabel}
+                >
+                  <Filter className="w-4 h-4" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => (onOpenStreaming ? onOpenStreaming() : onGoSearch())}
+                  className="min-w-[40px] min-h-[36px] rounded-full flex items-center justify-center text-zinc-200 hover:text-white hover:bg-white/10 transition-colors"
+                  aria-label={es ? 'Radios y streaming' : 'Radio & streaming'}
+                >
+                  <Cast className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
+
+            {/* 5-icon evenly spaced toolbar */}
+            <div className="grid grid-cols-5 items-center justify-items-center py-1">
+              <button
+                type="button"
+                onClick={() => {
+                  if (allFlatTracks.length) onPlayQueue(allFlatTracks, 0);
+                }}
+                className="min-w-[44px] min-h-[44px] rounded-xl flex items-center justify-center hover:bg-white/[0.06] active:scale-95 transition-all"
+                aria-label={translate(lang, 'playAll')}
+                title={translate(lang, 'playAll')}
+              >
+                <PlayCircle className="w-5 h-5" style={{ color: accentColor }} />
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const flat = allFlatTracks.slice();
+                  for (let i = flat.length - 1; i > 0; i--) {
+                    const j = Math.floor(Math.random() * (i + 1));
+                    [flat[i], flat[j]] = [flat[j], flat[i]];
+                  }
+                  if (flat.length) onPlayQueue(flat, 0);
+                }}
+                className="min-w-[44px] min-h-[44px] rounded-xl flex items-center justify-center text-zinc-200 hover:text-white hover:bg-white/[0.06] active:scale-95 transition-all"
+                aria-label={es ? 'Aleatorio' : 'Shuffle'}
+                title={es ? 'Aleatorio' : 'Shuffle'}
+              >
+                <Shuffle className="w-5 h-5" />
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  if (allFlatTracks.length) onPlayQueue(allFlatTracks, 0);
+                }}
+                className="min-w-[44px] min-h-[44px] rounded-xl flex items-center justify-center text-zinc-200 hover:text-white hover:bg-white/[0.06] active:scale-95 transition-all"
+                aria-label={es ? 'Reproducir todo' : 'Replay all'}
+                title={es ? 'Reproducir todo' : 'Replay all'}
+              >
+                <Repeat className="w-5 h-5" />
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  if (!allFlatTracks.length) return;
+                  if (onPlayNextTracks) {
+                    onPlayNextTracks(allFlatTracks);
+                  } else {
+                    onAddTracksToQueue?.(allFlatTracks);
+                  }
+                }}
+                className="min-w-[44px] min-h-[44px] rounded-xl flex items-center justify-center text-zinc-200 hover:text-white hover:bg-white/[0.06] active:scale-95 transition-all"
+                aria-label={es ? 'Reproducir siguiente' : 'Play next'}
+                title={es ? 'Reproducir siguiente' : 'Play next'}
+              >
+                <ListEnd className="w-5 h-5" />
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const nonEmpty = currentCollections.filter((c) => c.tracks.length > 0);
+                  if (!nonEmpty.length) return;
+                  const picked = nonEmpty[Math.floor(Math.random() * nonEmpty.length)];
+                  onPlayQueue(picked.tracks, 0);
+                  onToast(es ? `Mix: ${picked.label}` : `Mix: ${picked.label}`);
+                }}
+                className="min-w-[44px] min-h-[44px] rounded-xl flex items-center justify-center text-zinc-200 hover:text-white hover:bg-white/[0.06] active:scale-95 transition-all"
+                aria-label={es ? 'Mix aleatorio' : 'Random mix'}
+                title={es ? 'Mix aleatorio' : 'Random mix'}
+              >
+                <Martini className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="flex items-center justify-end gap-1">
+              <button
+                type="button"
+                onClick={() => {
+                  setCollectionSelectMode((prev) => {
+                    if (prev) setSelectedCollectionKeys(new Set());
+                    return !prev;
+                  });
+                }}
+                className={`min-w-[38px] min-h-[38px] rounded-xl flex items-center justify-center transition-colors ${
+                  collectionSelectMode
+                    ? 'bg-white/15 text-white'
+                    : 'text-zinc-300 hover:text-white hover:bg-white/10'
+                }`}
+                aria-label={es ? 'Selección múltiple' : 'Multi-select'}
+                title={es ? 'Seleccionar varios' : 'Select multiple'}
+              >
+                <CheckSquare className="w-4.5 h-4.5" style={collectionSelectMode ? { color: accentColor } : undefined} />
+              </button>
+              <button
+                type="button"
+                onClick={() => setCardFlowMode((m) => (m === 'grid' ? 'horizontal' : 'grid'))}
+                className="min-w-[38px] min-h-[38px] rounded-xl text-zinc-300 hover:text-white hover:bg-white/10 flex items-center justify-center transition-colors"
+                aria-label={es ? 'Cambiar vista' : 'Toggle layout'}
+              >
+                <LayoutGrid className="w-4.5 h-4.5" />
+              </button>
+              <button
+                type="button"
+                onClick={onCycleSort}
+                className="min-w-[38px] min-h-[38px] rounded-xl text-zinc-300 hover:text-white hover:bg-white/10 flex items-center justify-center transition-colors"
+                aria-label={sortLabel}
+              >
+                <SlidersHorizontal className="w-4.5 h-4.5" />
+              </button>
+              <button
+                type="button"
+                onClick={onGoSearch}
+                className="min-w-[38px] min-h-[38px] rounded-xl text-zinc-300 hover:text-white hover:bg-white/10 flex items-center justify-center transition-colors"
+                aria-label={translate(lang, 'search')}
+              >
+                <Search className="w-4.5 h-4.5" />
+              </button>
+            </div>
+          </div>
+        );
+      })()}
 
       {/* Segmented Subtabs (edge-to-edge swipeable without scrollbar) */}
       <div
@@ -1378,6 +1811,8 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
           className={
             cardFlowMode === 'horizontal'
               ? 'grid grid-flow-col grid-rows-2 auto-cols-[9.5rem] sm:auto-cols-[11rem] gap-3 overflow-x-auto no-scrollbar pb-1 snap-x -mx-4 px-4 sm:mx-0 sm:px-0'
+              : subtab === 'albums' || subtab === 'artists' || subtab === 'playlists'
+              ? 'grid grid-cols-3 sm:grid-cols-4 md:grid-cols-5 xl:grid-cols-6 gap-2.5 sm:gap-3 min-w-0'
               : 'grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-5 gap-3 sm:gap-4 min-w-0'
           }
           style={
@@ -1386,129 +1821,233 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
               : undefined
           }
         >
-          {(subtab === 'playlists' || subtab === 'all') && (
+          {subtab === 'playlists' && (
             <>
               {/* Favorites Card */}
-              <div
-                role="button"
-                tabIndex={0}
-                {...createCalmTapHandler(() => onOpenCollection({ kind: 'favorites' }))}
-                className="group relative aspect-square snap-start rounded-2xl overflow-hidden bg-zinc-900 border border-white/[0.08] hover:border-white/20 transition-all cursor-pointer select-none shadow-lg touch-pan-y"
-                style={cardFlowMode === 'horizontal' ? { touchAction: 'pan-x pan-y' } : undefined}
-              >
-                <div className="w-full h-full bg-gradient-to-br from-rose-950/80 via-zinc-900 to-zinc-950 flex items-center justify-center">
-                  <Heart className="w-12 h-12 text-rose-400" />
-                </div>
-                <div className="absolute inset-0 bg-gradient-to-t from-black/92 via-black/35 to-transparent pointer-events-none" />
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    setCollectionMenu({
-                      title: translate(lang, 'favorites'),
-                      subtitle: `${likedTrackIds.size} ${translate(lang, 'tracks')}`,
-                      tracks: allTracks.filter((t) => likedTrackIds.has(t.id)),
-                      target: { kind: 'favorites' },
-                    });
-                  }}
-                  className="absolute top-1.5 right-1.5 w-8 h-8 rounded-full bg-black/65 backdrop-blur-sm border border-white/10 text-white hover:bg-black/90 flex items-center justify-center opacity-95 sm:opacity-0 sm:group-hover:opacity-100 focus:opacity-100 transition-opacity z-10"
-                  aria-label={es ? 'Opciones de favoritos' : 'Favorites options'}
-                >
-                  <MoreVertical className="w-3.5 h-3.5" />
-                </button>
-                <div className="absolute inset-x-0 bottom-0 p-2 sm:p-2.5 pointer-events-none">
-                  <p className="text-xs sm:text-[13px] font-bold text-white truncate leading-tight">
-                    {translate(lang, 'favorites')}
-                  </p>
-                  <p className="text-[11px] text-zinc-300 mt-0.5 font-mono-tabular truncate">
-                    {likedTrackIds.size} {translate(lang, 'tracks')}
-                  </p>
-                </div>
-              </div>
+              {(() => {
+                const key = 'pl_favorites';
+                const selected = selectedCollectionKeys.has(key);
+                const toggleSelect = () => {
+                  setSelectedCollectionKeys((prev) => {
+                    const next = new Set(prev);
+                    if (next.has(key)) next.delete(key);
+                    else next.add(key);
+                    return next;
+                  });
+                };
+                return (
+                  <div
+                    role="button"
+                    tabIndex={0}
+                    {...createCalmTapHandler(() =>
+                      collectionSelectMode ? toggleSelect() : onOpenCollection({ kind: 'favorites' })
+                    )}
+                    className={`group relative snap-start rounded-xl border p-2.5 flex flex-col items-center cursor-pointer select-none transition-all active:scale-[0.98] touch-pan-y ${
+                      selected
+                        ? 'border-white/20'
+                        : 'bg-[#0d0e11] hover:bg-[#15171c] border-white/[0.04]'
+                    }`}
+                    style={{
+                      ...(cardFlowMode === 'horizontal' ? { touchAction: 'pan-x pan-y' } : undefined),
+                      ...(selected ? { backgroundColor: `${accentColor}30` } : undefined),
+                    }}
+                  >
+                    <div className="w-full aspect-square rounded-full overflow-hidden bg-gradient-to-br from-rose-950/85 via-zinc-900 to-zinc-950 flex items-center justify-center shadow-md ring-1 ring-white/[0.06]">
+                      <Heart className="w-10 h-10 text-rose-400" />
+                    </div>
+                    {collectionSelectMode ? (
+                      <span
+                        className="absolute top-2 left-2 w-6 h-6 rounded-full flex items-center justify-center border-2 z-10"
+                        style={
+                          selected
+                            ? { backgroundColor: accentColor, borderColor: accentColor }
+                            : { borderColor: accentColor, backgroundColor: 'rgba(0,0,0,0.45)' }
+                        }
+                      >
+                        {selected && <Check className="w-3.5 h-3.5 text-black" strokeWidth={3} />}
+                      </span>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setCollectionMenu({
+                            title: translate(lang, 'favorites'),
+                            subtitle: `${likedTrackIds.size} ${translate(lang, 'tracks')}`,
+                            tracks: allTracks.filter((t) => likedTrackIds.has(t.id)),
+                            target: { kind: 'favorites' },
+                          });
+                        }}
+                        className="absolute top-1.5 right-1.5 w-7 h-7 rounded-full bg-black/55 backdrop-blur-sm text-zinc-200 hover:text-white hover:bg-black/85 flex items-center justify-center opacity-80 sm:opacity-0 sm:group-hover:opacity-100 focus:opacity-100 transition-opacity z-10"
+                        aria-label={es ? 'Opciones de favoritos' : 'Favorites options'}
+                      >
+                        <MoreVertical className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                    <p className="text-[12px] sm:text-[13px] font-medium text-white truncate max-w-full mt-2 text-center leading-tight">
+                      {translate(lang, 'favorites')}
+                    </p>
+                    <p className="text-[11px] text-zinc-400 truncate max-w-full mt-0.5 text-center leading-tight font-mono-tabular">
+                      {likedTrackIds.size} {translate(lang, 'tracks')}
+                    </p>
+                  </div>
+                );
+              })()}
 
               {/* Downloads Card */}
-              <div
-                role="button"
-                tabIndex={0}
-                {...createCalmTapHandler(() => onOpenCollection({ kind: 'downloads' }))}
-                className="group relative aspect-square snap-start rounded-2xl overflow-hidden bg-zinc-900 border border-white/[0.08] hover:border-white/20 transition-all cursor-pointer select-none shadow-lg touch-pan-y"
-                style={cardFlowMode === 'horizontal' ? { touchAction: 'pan-x pan-y' } : undefined}
-              >
-                <div className="w-full h-full bg-gradient-to-br from-amber-950/60 via-zinc-900 to-zinc-950 flex items-center justify-center">
-                  <Download className="w-12 h-12 text-amber-400" />
-                </div>
-                <div className="absolute inset-0 bg-gradient-to-t from-black/92 via-black/35 to-transparent pointer-events-none" />
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    setCollectionMenu({
-                      title: translate(lang, 'downloads'),
-                      subtitle: `${offlineDownloads.length} ${translate(lang, 'tracks')}`,
-                      tracks: offlineDownloads,
-                      target: { kind: 'downloads' },
-                    });
-                  }}
-                  className="absolute top-1.5 right-1.5 w-8 h-8 rounded-full bg-black/65 backdrop-blur-sm border border-white/10 text-white hover:bg-black/90 flex items-center justify-center opacity-95 sm:opacity-0 sm:group-hover:opacity-100 focus:opacity-100 transition-opacity z-10"
-                  aria-label={es ? 'Opciones de descargas' : 'Downloads options'}
-                >
-                  <MoreVertical className="w-3.5 h-3.5" />
-                </button>
-                <div className="absolute inset-x-0 bottom-0 p-2 sm:p-2.5 pointer-events-none">
-                  <p className="text-xs sm:text-[13px] font-bold text-white truncate leading-tight">
-                    {translate(lang, 'downloads')}
-                  </p>
-                  <p className="text-[11px] text-zinc-300 mt-0.5 font-mono-tabular truncate">
-                    {offlineDownloads.length} {translate(lang, 'tracks')}
-                  </p>
-                </div>
-              </div>
+              {(() => {
+                const key = 'pl_downloads';
+                const selected = selectedCollectionKeys.has(key);
+                const toggleSelect = () => {
+                  setSelectedCollectionKeys((prev) => {
+                    const next = new Set(prev);
+                    if (next.has(key)) next.delete(key);
+                    else next.add(key);
+                    return next;
+                  });
+                };
+                return (
+                  <div
+                    role="button"
+                    tabIndex={0}
+                    {...createCalmTapHandler(() =>
+                      collectionSelectMode ? toggleSelect() : onOpenCollection({ kind: 'downloads' })
+                    )}
+                    className={`group relative snap-start rounded-xl border p-2.5 flex flex-col items-center cursor-pointer select-none transition-all active:scale-[0.98] touch-pan-y ${
+                      selected
+                        ? 'border-white/20'
+                        : 'bg-[#0d0e11] hover:bg-[#15171c] border-white/[0.04]'
+                    }`}
+                    style={{
+                      ...(cardFlowMode === 'horizontal' ? { touchAction: 'pan-x pan-y' } : undefined),
+                      ...(selected ? { backgroundColor: `${accentColor}30` } : undefined),
+                    }}
+                  >
+                    <div className="w-full aspect-square rounded-full overflow-hidden bg-gradient-to-br from-amber-950/70 via-zinc-900 to-zinc-950 flex items-center justify-center shadow-md ring-1 ring-white/[0.06]">
+                      <Download className="w-10 h-10 text-amber-400" />
+                    </div>
+                    {collectionSelectMode ? (
+                      <span
+                        className="absolute top-2 left-2 w-6 h-6 rounded-full flex items-center justify-center border-2 z-10"
+                        style={
+                          selected
+                            ? { backgroundColor: accentColor, borderColor: accentColor }
+                            : { borderColor: accentColor, backgroundColor: 'rgba(0,0,0,0.45)' }
+                        }
+                      >
+                        {selected && <Check className="w-3.5 h-3.5 text-black" strokeWidth={3} />}
+                      </span>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setCollectionMenu({
+                            title: translate(lang, 'downloads'),
+                            subtitle: `${offlineDownloads.length} ${translate(lang, 'tracks')}`,
+                            tracks: offlineDownloads,
+                            target: { kind: 'downloads' },
+                          });
+                        }}
+                        className="absolute top-1.5 right-1.5 w-7 h-7 rounded-full bg-black/55 backdrop-blur-sm text-zinc-200 hover:text-white hover:bg-black/85 flex items-center justify-center opacity-80 sm:opacity-0 sm:group-hover:opacity-100 focus:opacity-100 transition-opacity z-10"
+                        aria-label={es ? 'Opciones de descargas' : 'Downloads options'}
+                      >
+                        <MoreVertical className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                    <p className="text-[12px] sm:text-[13px] font-medium text-white truncate max-w-full mt-2 text-center leading-tight">
+                      {translate(lang, 'downloads')}
+                    </p>
+                    <p className="text-[11px] text-zinc-400 truncate max-w-full mt-0.5 text-center leading-tight font-mono-tabular">
+                      {offlineDownloads.length} {translate(lang, 'tracks')}
+                    </p>
+                  </div>
+                );
+              })()}
 
               {/* User Playlists */}
-              {visibleLibraryPlaylists.map((pl) => (
-                <div
-                  key={pl.id}
-                  role="button"
-                  tabIndex={0}
-                  {...createCalmTapHandler(() => onOpenCollection({ kind: 'playlist', playlistId: pl.id }))}
-                  className="group relative aspect-square snap-start rounded-2xl overflow-hidden bg-zinc-900 border border-white/[0.08] hover:border-white/20 transition-all cursor-pointer select-none shadow-lg touch-pan-y"
-                  style={cardFlowMode === 'horizontal' ? { touchAction: 'pan-x pan-y' } : undefined}
-                >
-                  {pl.tracks[0] ? (
-                    <CoverArt track={pl.tracks[0]} alt={pl.name} className="w-full h-full" rounded="rounded-none" />
-                  ) : (
-                    <div className="w-full h-full bg-zinc-950 flex items-center justify-center">
-                      <Music2 className="w-10 h-10 text-zinc-600" />
-                    </div>
-                  )}
-                  <div className="absolute inset-0 bg-gradient-to-t from-black/92 via-black/35 to-transparent pointer-events-none" />
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      setCollectionMenu({
-                        title: pl.name,
-                        subtitle: `${pl.tracks.length} ${translate(lang, 'tracks')}`,
-                        tracks: pl.tracks,
-                        cover: pl.tracks[0]?.cover,
-                        target: { kind: 'playlist', playlistId: pl.id },
-                      });
+              {visibleLibraryPlaylists.map((pl) => {
+                const key = `pl_${pl.id}`;
+                const selected = selectedCollectionKeys.has(key);
+                const toggleSelect = () => {
+                  setSelectedCollectionKeys((prev) => {
+                    const next = new Set(prev);
+                    if (next.has(key)) next.delete(key);
+                    else next.add(key);
+                    return next;
+                  });
+                };
+                return (
+                  <div
+                    key={pl.id}
+                    role="button"
+                    tabIndex={0}
+                    {...createCalmTapHandler(() =>
+                      collectionSelectMode
+                        ? toggleSelect()
+                        : onOpenCollection({ kind: 'playlist', playlistId: pl.id })
+                    )}
+                    className={`group relative snap-start rounded-xl border p-2.5 flex flex-col items-center cursor-pointer select-none transition-all active:scale-[0.98] touch-pan-y ${
+                      selected
+                        ? 'border-white/20'
+                        : 'bg-[#0d0e11] hover:bg-[#15171c] border-white/[0.04]'
+                    }`}
+                    style={{
+                      ...(cardFlowMode === 'horizontal' ? { touchAction: 'pan-x pan-y' } : undefined),
+                      ...(selected ? { backgroundColor: `${accentColor}30` } : undefined),
                     }}
-                    className="absolute top-1.5 right-1.5 w-8 h-8 rounded-full bg-black/65 backdrop-blur-sm border border-white/10 text-white hover:bg-black/90 flex items-center justify-center opacity-95 sm:opacity-0 sm:group-hover:opacity-100 focus:opacity-100 transition-opacity z-10"
-                    aria-label={es ? `Opciones de ${pl.name}` : `Options for ${pl.name}`}
                   >
-                    <MoreVertical className="w-3.5 h-3.5" />
-                  </button>
-                  <div className="absolute inset-x-0 bottom-0 p-2 sm:p-2.5 pointer-events-none">
-                    <p className="text-xs sm:text-[13px] font-bold text-white truncate leading-tight">
+                    <div className="w-full aspect-square rounded-full overflow-hidden bg-zinc-900 shadow-md ring-1 ring-white/[0.06] flex items-center justify-center">
+                      {pl.tracks[0] ? (
+                        <CoverArt
+                          track={pl.tracks[0]}
+                          alt={pl.name}
+                          className="w-full h-full group-hover:scale-105 transition-transform duration-300"
+                          rounded="rounded-full"
+                        />
+                      ) : (
+                        <Music2 className="w-10 h-10 text-zinc-500" />
+                      )}
+                    </div>
+                    {collectionSelectMode ? (
+                      <span
+                        className="absolute top-2 left-2 w-6 h-6 rounded-full flex items-center justify-center border-2 z-10"
+                        style={
+                          selected
+                            ? { backgroundColor: accentColor, borderColor: accentColor }
+                            : { borderColor: accentColor, backgroundColor: 'rgba(0,0,0,0.45)' }
+                        }
+                      >
+                        {selected && <Check className="w-3.5 h-3.5 text-black" strokeWidth={3} />}
+                      </span>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setCollectionMenu({
+                            title: pl.name,
+                            subtitle: `${pl.tracks.length} ${translate(lang, 'tracks')}`,
+                            tracks: pl.tracks,
+                            cover: pl.tracks[0]?.cover,
+                            target: { kind: 'playlist', playlistId: pl.id },
+                          });
+                        }}
+                        className="absolute top-1.5 right-1.5 w-7 h-7 rounded-full bg-black/55 backdrop-blur-sm text-zinc-200 hover:text-white hover:bg-black/85 flex items-center justify-center opacity-80 sm:opacity-0 sm:group-hover:opacity-100 focus:opacity-100 transition-opacity z-10"
+                        aria-label={es ? `Opciones de ${pl.name}` : `Options for ${pl.name}`}
+                      >
+                        <MoreVertical className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                    <p className="text-[12px] sm:text-[13px] font-medium text-white truncate max-w-full mt-2 text-center leading-tight">
                       {pl.name}
                     </p>
-                    <p className="text-[11px] text-zinc-300 mt-0.5 font-mono-tabular truncate">
+                    <p className="text-[11px] text-zinc-400 truncate max-w-full mt-0.5 text-center leading-tight font-mono-tabular">
                       {pl.tracks.length} {translate(lang, 'tracks')}
                     </p>
                   </div>
-                </div>
-              ))}
+                );
+              })}
             </>
           )}
 
@@ -1600,7 +2139,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
               </div>
             ))}
 
-          {(subtab === 'albums' || subtab === 'all') &&
+          {subtab === 'albums' &&
             sortedAlbums.map(([name, list]) => {
               const target: CollectionDetailTarget = {
                 kind: 'album',
@@ -1616,45 +2155,82 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                   key={`alb_${name}`}
                   role="button"
                   tabIndex={0}
-                  {...createCalmTapHandler(() => onOpenCollection(target))}
-                  className="group relative aspect-square snap-start rounded-2xl overflow-hidden bg-zinc-900 border border-white/[0.08] hover:border-white/20 transition-all cursor-pointer select-none shadow-lg touch-pan-y"
-                  style={cardFlowMode === 'horizontal' ? { touchAction: 'pan-x pan-y' } : undefined}
-                >
-                  <CoverArt track={list[0]} alt={name} className="w-full h-full" rounded="rounded-none" />
-                  <div className="absolute inset-0 bg-gradient-to-t from-black/92 via-black/35 to-transparent pointer-events-none" />
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      setCollectionMenu({
-                        title: name,
-                        subtitle: `${list[0]?.artist || ''} · ${list.length} ${translate(lang, 'tracks')}`,
-                        tracks: list,
-                        cover: list[0]?.cover,
-                        target,
+                  {...createCalmTapHandler(() => {
+                    if (collectionSelectMode) {
+                      setSelectedCollectionKeys((prev) => {
+                        const next = new Set(prev);
+                        const k = `alb_${name}`;
+                        if (next.has(k)) next.delete(k);
+                        else next.add(k);
+                        return next;
                       });
-                    }}
-                    className="absolute top-1.5 right-1.5 w-8 h-8 rounded-full bg-black/65 backdrop-blur-sm border border-white/10 text-white hover:bg-black/90 flex items-center justify-center opacity-95 sm:opacity-0 sm:group-hover:opacity-100 focus:opacity-100 transition-opacity z-10"
-                    aria-label={es ? `Opciones de ${name}` : `Options for ${name}`}
-                  >
-                    <MoreVertical className="w-3.5 h-3.5" />
-                  </button>
-                  <div className="absolute inset-x-0 bottom-0 p-2 sm:p-2.5 pointer-events-none">
-                    <p className="text-xs sm:text-[13px] font-bold text-white truncate leading-tight">
-                      {name}
-                    </p>
-                    <p className="text-[11px] text-zinc-300 truncate mt-0.5">
-                      {list[0]?.artist || `${list.length} ${translate(lang, 'tracks')}`}
-                    </p>
+                    } else {
+                      onOpenCollection(target);
+                    }
+                  })}
+                  className={`group relative snap-start rounded-xl border p-2.5 flex flex-col items-center cursor-pointer select-none transition-all active:scale-[0.98] touch-pan-y ${
+                    selectedCollectionKeys.has(`alb_${name}`)
+                      ? 'border-white/20'
+                      : 'bg-[#0d0e11] hover:bg-[#15171c] border-white/[0.04]'
+                  }`}
+                  style={{
+                    ...(cardFlowMode === 'horizontal' ? { touchAction: 'pan-x pan-y' } : undefined),
+                    ...(selectedCollectionKeys.has(`alb_${name}`)
+                      ? { backgroundColor: `${accentColor}30` }
+                      : undefined),
+                  }}
+                >
+                  <div className="w-full aspect-square rounded-full overflow-hidden bg-zinc-900 shadow-md ring-1 ring-white/[0.06]">
+                    <CoverArt track={list[0]} alt={name} className="w-full h-full group-hover:scale-105 transition-transform duration-300" rounded="rounded-full" />
                   </div>
+                  {collectionSelectMode ? (
+                    <span
+                      className="absolute top-2 left-2 w-6 h-6 rounded-full flex items-center justify-center border-2 z-10"
+                      style={
+                        selectedCollectionKeys.has(`alb_${name}`)
+                          ? { backgroundColor: accentColor, borderColor: accentColor }
+                          : { borderColor: accentColor, backgroundColor: 'rgba(0,0,0,0.45)' }
+                      }
+                    >
+                      {selectedCollectionKeys.has(`alb_${name}`) && (
+                        <Check className="w-3.5 h-3.5 text-black" strokeWidth={3} />
+                      )}
+                    </span>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setCollectionMenu({
+                          title: name,
+                          subtitle: `${list[0]?.artist || ''} · ${list.length} ${translate(lang, 'tracks')}`,
+                          tracks: list,
+                          cover: list[0]?.cover,
+                          target,
+                        });
+                      }}
+                      className="absolute top-1.5 right-1.5 w-7 h-7 rounded-full bg-black/55 backdrop-blur-sm text-zinc-200 hover:text-white hover:bg-black/85 flex items-center justify-center opacity-80 sm:opacity-0 sm:group-hover:opacity-100 focus:opacity-100 transition-opacity z-10"
+                      aria-label={es ? `Opciones de ${name}` : `Options for ${name}`}
+                    >
+                      <MoreVertical className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+                  <p className="text-[12px] sm:text-[13px] font-medium text-white truncate max-w-full mt-2 text-center leading-tight">
+                    {name}
+                  </p>
+                  <p className="text-[11px] text-zinc-400 truncate max-w-full mt-0.5 text-center leading-tight">
+                    {list[0]?.artist || `${list.length} ${translate(lang, 'tracks')}`}
+                  </p>
                 </div>
               );
             })}
 
-          {(subtab === 'artists' || subtab === 'all') &&
+          {subtab === 'artists' &&
             sortedArtists.map((entry) => {
               const { name, tracks: list, imported } = entry;
               const previewCover = imported?.cover || list[0]?.cover;
+              const artKey = `art_${name.toLowerCase()}`;
+              const selected = selectedCollectionKeys.has(artKey);
               const target: CollectionDetailTarget = {
                 kind: 'artist',
                 title: name,
@@ -1664,64 +2240,85 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
               };
               return (
                 <div
-                  key={`art_${name.toLowerCase()}`}
+                  key={artKey}
                   role="button"
                   tabIndex={0}
-                  {...createCalmTapHandler(() => onOpenCollection(target))}
-                  className="group relative aspect-square snap-start rounded-2xl overflow-hidden bg-zinc-900 border border-white/[0.08] hover:border-white/20 transition-all cursor-pointer select-none shadow-lg touch-pan-y"
-                  style={cardFlowMode === 'horizontal' ? { touchAction: 'pan-x pan-y' } : undefined}
-                >
-                  {list[0] ? (
-                    <CoverArt track={list[0]} alt={name} className="w-full h-full" rounded="rounded-none" />
-                  ) : previewCover ? (
-                    <img
-                      src={previewCover}
-                      alt={name}
-                      loading="lazy"
-                      referrerPolicy="no-referrer"
-                      className="w-full h-full object-cover"
-                    />
-                  ) : (
-                    <div className="w-full h-full bg-zinc-950 flex items-center justify-center">
-                      <span className="font-display text-3xl font-bold text-zinc-400">
-                        {name.slice(0, 2).toUpperCase()}
-                      </span>
-                    </div>
-                  )}
-                  <div className="absolute inset-0 bg-gradient-to-t from-black/92 via-black/35 to-transparent pointer-events-none" />
-
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      setCollectionMenu({
-                        title: name,
-                        subtitle:
-                          list.length > 0
-                            ? `${list.length} ${translate(lang, 'tracks')}`
-                            : imported?.genre || (es ? 'Ver perfil' : 'View profile'),
-                        tracks: list,
-                        cover: previewCover,
-                        target,
-                        importedArtistId: imported?.id,
+                  {...createCalmTapHandler(() => {
+                    if (collectionSelectMode) {
+                      setSelectedCollectionKeys((prev) => {
+                        const next = new Set(prev);
+                        if (next.has(artKey)) next.delete(artKey);
+                        else next.add(artKey);
+                        return next;
                       });
-                    }}
-                    className="absolute top-1.5 right-1.5 w-8 h-8 rounded-full bg-black/65 backdrop-blur-sm border border-white/10 text-white hover:bg-black/90 flex items-center justify-center opacity-95 sm:opacity-0 sm:group-hover:opacity-100 focus:opacity-100 transition-opacity z-10"
-                    aria-label={es ? `Opciones de ${name}` : `Options for ${name}`}
-                  >
-                    <MoreVertical className="w-3.5 h-3.5" />
-                  </button>
-
-                  <div className="absolute inset-x-0 bottom-0 p-2 sm:p-2.5 pointer-events-none">
-                    <p className="text-xs sm:text-[13px] font-bold text-white truncate leading-tight">
-                      {name}
-                    </p>
-                    <p className="text-[11px] text-zinc-300 mt-0.5 font-mono-tabular truncate">
-                      {list.length > 0
-                        ? `${list.length} ${translate(lang, 'tracks')}`
-                        : imported?.genre || (es ? 'Ver perfil' : 'View profile')}
-                    </p>
+                    } else {
+                      onOpenCollection(target);
+                    }
+                  })}
+                  className={`group relative snap-start rounded-xl border p-2.5 flex flex-col items-center cursor-pointer select-none transition-all active:scale-[0.98] touch-pan-y ${
+                    selected
+                      ? 'border-white/20'
+                      : 'bg-[#0d0e11] hover:bg-[#15171c] border-white/[0.04]'
+                  }`}
+                  style={{
+                    ...(cardFlowMode === 'horizontal' ? { touchAction: 'pan-x pan-y' } : undefined),
+                    ...(selected ? { backgroundColor: `${accentColor}30` } : undefined),
+                  }}
+                >
+                  <div className="w-full aspect-square rounded-full overflow-hidden bg-zinc-900 shadow-md ring-1 ring-white/[0.06] flex items-center justify-center">
+                    {list[0] ? (
+                      <CoverArt track={list[0]} alt={name} className="w-full h-full group-hover:scale-105 transition-transform duration-300" rounded="rounded-full" />
+                    ) : previewCover ? (
+                      <img
+                        src={previewCover}
+                        alt={name}
+                        loading="lazy"
+                        referrerPolicy="no-referrer"
+                        className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+                      />
+                    ) : (
+                      <User className="w-10 h-10 text-zinc-400" strokeWidth={1.6} />
+                    )}
                   </div>
+
+                  {collectionSelectMode ? (
+                    <span
+                      className="absolute top-2 left-2 w-6 h-6 rounded-full flex items-center justify-center border-2 z-10"
+                      style={
+                        selected
+                          ? { backgroundColor: accentColor, borderColor: accentColor }
+                          : { borderColor: accentColor, backgroundColor: 'rgba(0,0,0,0.45)' }
+                      }
+                    >
+                      {selected && <Check className="w-3.5 h-3.5 text-black" strokeWidth={3} />}
+                    </span>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setCollectionMenu({
+                          title: name,
+                          subtitle:
+                            list.length > 0
+                              ? `${list.length} ${translate(lang, 'tracks')}`
+                              : imported?.genre || (es ? 'Ver perfil' : 'View profile'),
+                          tracks: list,
+                          cover: previewCover,
+                          target,
+                          importedArtistId: imported?.id,
+                        });
+                      }}
+                      className="absolute top-1.5 right-1.5 w-7 h-7 rounded-full bg-black/55 backdrop-blur-sm text-zinc-200 hover:text-white hover:bg-black/85 flex items-center justify-center opacity-80 sm:opacity-0 sm:group-hover:opacity-100 focus:opacity-100 transition-opacity z-10"
+                      aria-label={es ? `Opciones de ${name}` : `Options for ${name}`}
+                    >
+                      <MoreVertical className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+
+                  <p className="text-[12px] sm:text-[13px] font-medium text-white truncate max-w-full mt-2 text-center leading-tight">
+                    {name}
+                  </p>
                 </div>
               );
             })}
@@ -1942,6 +2539,144 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
           onCreatePlaylist={onCreatePlaylistWithReturn}
         />
       )}
+      {/* Floating Multi-Select Accent Pill Action Bar matching reference */}
+      {collectionSelectMode && (subtab === 'albums' || subtab === 'artists' || subtab === 'playlists') && (() => {
+        const allItems: Array<{ key: string; tracks: Track[] }> =
+          subtab === 'albums'
+            ? sortedAlbums.map(([name, list]) => ({ key: `alb_${name}`, tracks: list }))
+            : subtab === 'artists'
+            ? sortedArtists.map((e) => ({ key: `art_${e.name.toLowerCase()}`, tracks: e.tracks }))
+            : [
+                { key: 'pl_favorites', tracks: allTracks.filter((t) => likedTrackIds.has(t.id)) },
+                { key: 'pl_downloads', tracks: offlineDownloads },
+                ...visibleLibraryPlaylists.map((pl) => ({ key: `pl_${pl.id}`, tracks: pl.tracks })),
+              ];
+        const selectedTracks = allItems
+          .filter((i) => selectedCollectionKeys.has(i.key))
+          .flatMap((i) => i.tracks);
+        const totalItems = allItems.length;
+        const selectedCount = selectedCollectionKeys.size;
+
+        return (
+          <div className="fixed inset-x-0 bottom-[calc(env(safe-area-inset-bottom,0px)+132px)] lg:bottom-24 z-[65] flex justify-center px-3 pointer-events-none">
+            <div
+              className="pointer-events-auto flex items-center gap-1 px-2 py-1.5 rounded-full shadow-2xl border border-black/15 max-w-full"
+              style={{ backgroundColor: accentColor }}
+            >
+              <button
+                type="button"
+                onClick={() => {
+                  setCollectionSelectMode(false);
+                  setSelectedCollectionKeys(new Set());
+                }}
+                className="w-9 h-9 rounded-full bg-black/85 text-white flex items-center justify-center shrink-0 active:scale-95 transition-transform"
+                aria-label={es ? 'Salir de selección' : 'Exit selection'}
+              >
+                <X className="w-4 h-4" />
+              </button>
+
+              <span className="px-2 text-xs font-bold text-[#070708] font-mono-tabular whitespace-nowrap border-r border-black/20">
+                {selectedCount}/{totalItems}
+              </span>
+
+              <button
+                type="button"
+                disabled={selectedTracks.length === 0}
+                onClick={() => {
+                  if (!selectedTracks.length) return;
+                  onPlayQueue(selectedTracks, 0);
+                  setCollectionSelectMode(false);
+                  setSelectedCollectionKeys(new Set());
+                }}
+                className="w-9 h-9 rounded-full text-[#070708] hover:bg-black/10 disabled:opacity-40 flex items-center justify-center shrink-0"
+                aria-label={translate(lang, 'playAll')}
+              >
+                <Play className="w-4 h-4" />
+              </button>
+
+              <button
+                type="button"
+                disabled={selectedTracks.length === 0}
+                onClick={() => {
+                  if (!selectedTracks.length) return;
+                  if (onPlayNextTracks) {
+                    onPlayNextTracks(selectedTracks);
+                  } else {
+                    onAddTracksToQueue?.(selectedTracks);
+                  }
+                  setCollectionSelectMode(false);
+                  setSelectedCollectionKeys(new Set());
+                }}
+                className="w-9 h-9 rounded-full text-[#070708] hover:bg-black/10 disabled:opacity-40 flex items-center justify-center shrink-0"
+                aria-label={es ? 'Reproducir siguiente' : 'Play next'}
+              >
+                <ListEnd className="w-4 h-4" />
+              </button>
+
+              <button
+                type="button"
+                disabled={selectedTracks.length === 0}
+                onClick={() => {
+                  if (!selectedTracks.length) return;
+                  onAddTracksToQueue?.(selectedTracks);
+                  setCollectionSelectMode(false);
+                  setSelectedCollectionKeys(new Set());
+                }}
+                className="w-9 h-9 rounded-full text-[#070708] hover:bg-black/10 disabled:opacity-40 flex items-center justify-center shrink-0"
+                aria-label={es ? 'Añadir a la cola' : 'Add to queue'}
+              >
+                <ListPlus className="w-4 h-4" />
+              </button>
+
+              <button
+                type="button"
+                disabled={selectedTracks.length === 0}
+                onClick={() => {
+                  if (!selectedTracks.length) return;
+                  if (onToggleLike) {
+                    let added = 0;
+                    for (const t of selectedTracks) {
+                      if (!likedTrackIds.has(t.id)) {
+                        onToggleLike(t);
+                        added++;
+                      }
+                    }
+                    onToast(
+                      added > 0
+                        ? es
+                          ? `${added} añadidas a favoritos`
+                          : `${added} added to favorites`
+                        : es
+                        ? 'Ya están en favoritos'
+                        : 'Already in favorites'
+                    );
+                  }
+                }}
+                className="w-9 h-9 rounded-full text-[#070708] hover:bg-black/10 disabled:opacity-40 flex items-center justify-center shrink-0"
+                aria-label={translate(lang, 'favorites')}
+              >
+                <Heart className="w-4 h-4 fill-current" />
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  if (selectedCount === totalItems) {
+                    setSelectedCollectionKeys(new Set());
+                  } else {
+                    setSelectedCollectionKeys(new Set(allItems.map((i) => i.key)));
+                  }
+                }}
+                className="w-9 h-9 rounded-full text-[#070708] hover:bg-black/10 flex items-center justify-center shrink-0"
+                aria-label={selectedCount === totalItems ? (es ? 'Desmarcar todo' : 'Clear all') : (es ? 'Marcar todo' : 'Select all')}
+                title={selectedCount === totalItems ? (es ? 'Desmarcar todo' : 'Clear all') : (es ? 'Marcar todo' : 'Select all')}
+              >
+                <MoreVertical className="w-4 h-4" />
+              </button>
+            </div>
+          </div>
+        );
+      })()}
     </div>
   );
 };

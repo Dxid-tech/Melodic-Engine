@@ -28,6 +28,7 @@ import {
   X,
 } from 'lucide-react';
 import { CoverArt } from './CoverArt';
+import { StationStarsIcon } from './StationStarsIcon';
 import { fetchLyrics, type LyricsResult } from '../lib/lyrics';
 import { audioEngine } from '../lib/audioEngine';
 import { extractYouTubeId, formatTime, getYouTubeCoverCandidates, resolveTrackCover, upgradeCoverUrl } from '../lib/importers';
@@ -79,6 +80,7 @@ interface FullPlayerDrawerProps {
   onAddToPlaylist: () => void;
   onDownload: () => void;
   onShare: () => void;
+  onOpenMenu?: () => void;
 }
 
 interface CanvasParticle {
@@ -530,6 +532,7 @@ export const FullPlayerDrawer: React.FC<FullPlayerDrawerProps> = ({
   onAddToPlaylist,
   onDownload,
   onShare,
+  onOpenMenu,
 }) => {
   const [showLyrics, setShowLyrics] = useState(false);
   const [lyrics, setLyrics] = useState<LyricsResult | null>(null);
@@ -784,17 +787,17 @@ export const FullPlayerDrawer: React.FC<FullPlayerDrawerProps> = ({
       {/* Top Scrim & Controls */}
       <header className={`relative z-20 flex flex-col px-4 ${partial ? 'pt-1 pb-1' : 'pt-safe-top pb-8'} bg-gradient-to-b from-black/80 via-black/35 to-transparent shrink-0`}>
         <div className="w-10 h-1 rounded-full bg-white/30 mx-auto mt-1.5 mb-2" aria-hidden="true" />
-        <div className="flex items-center justify-between">
+        <div className="relative flex items-center justify-between min-h-[44px]">
           <button
             type="button"
             onClick={onClose}
-            className="min-w-[44px] min-h-[44px] flex items-center justify-center rounded-full bg-black/45 backdrop-blur-md text-white hover:bg-black/70 transition-colors"
+            className="relative z-10 min-w-[44px] min-h-[44px] flex items-center justify-center rounded-full bg-black/45 backdrop-blur-md text-white hover:bg-black/70 transition-colors shrink-0"
             aria-label={translate(lang, 'close')}
           >
             <ChevronDown className="w-6 h-6" />
           </button>
 
-          <div className="min-w-0 px-3 text-center">
+          <div className="absolute left-1/2 -translate-x-1/2 max-w-[calc(100%-176px)] px-2 text-center pointer-events-none">
             <p className="text-[11px] font-medium tracking-wider text-zinc-200/95 truncate">
               {activeStationLabel
                 ? `${translate(lang, 'stationActive')} · ${activeStationLabel}`
@@ -963,17 +966,48 @@ export const FullPlayerDrawer: React.FC<FullPlayerDrawerProps> = ({
             </button>
           </div>
 
-          {/* Lower Bottom Bar: Three-Dots Options Button in Thumb Zone */}
+          {/* Lower Bottom Bar: Start Station (Radio), Like, Share & Three-Dots Options */}
           <div className="flex items-center justify-between pt-1">
             <button
               type="button"
+              disabled={stationLoading}
+              onClick={onStartRadio}
+              className={`min-w-[44px] min-h-[44px] px-2 flex items-center justify-center gap-1.5 rounded-full transition-all active:scale-95 disabled:opacity-60 ${
+                activeStationLabel
+                  ? 'bg-white/15 ring-1 ring-white/20'
+                  : 'text-zinc-300 hover:text-white hover:bg-white/10'
+              }`}
+              style={
+                activeStationLabel
+                  ? { color: accentColor, boxShadow: `0 0 16px ${accentColor}33` }
+                  : undefined
+              }
+              aria-label={translate(lang, 'startRadio')}
+              aria-pressed={!!activeStationLabel}
+              title={
+                es
+                  ? 'Iniciar emisora con artistas aleatorios del mismo género'
+                  : 'Start station with random artists of the same genre'
+              }
+            >
+              <StationStarsIcon className={`w-5 h-5 ${stationLoading ? 'animate-spin' : ''}`} />
+              {activeStationLabel && (
+                <span className="text-[11px] font-semibold tracking-wide pr-1 max-w-[110px] truncate">
+                  {es ? 'Radio' : 'Radio'}
+                </span>
+              )}
+            </button>
+
+            <button
+              type="button"
               onClick={onToggleLike}
-              className="min-w-[44px] min-h-[44px] flex items-center justify-center rounded-full text-zinc-300 hover:text-white hover:bg-white/10 transition-colors"
+              className="ml-auto mr-1 min-w-[44px] min-h-[44px] flex items-center justify-center rounded-full text-zinc-300 hover:text-white hover:bg-white/10 transition-colors"
               aria-label={translate(lang, 'favorites')}
               aria-pressed={isLiked}
+              title={translate(lang, 'favorites')}
             >
-              <Radio
-                className="w-5 h-5"
+              <Heart
+                className={`w-5 h-5 ${isLiked ? 'fill-current' : ''}`}
                 style={isLiked ? { color: accentColor } : undefined}
               />
             </button>
@@ -981,7 +1015,7 @@ export const FullPlayerDrawer: React.FC<FullPlayerDrawerProps> = ({
             <button
               type="button"
               onClick={onShare}
-              className="ml-auto mr-2 min-w-[44px] min-h-[44px] flex items-center justify-center rounded-full text-zinc-300 hover:text-white hover:bg-white/10 transition-colors"
+              className="mr-2 min-w-[44px] min-h-[44px] flex items-center justify-center rounded-full text-zinc-300 hover:text-white hover:bg-white/10 transition-colors"
               aria-label={translate(lang, 'share')}
               title={translate(lang, 'share')}
             >
@@ -990,9 +1024,15 @@ export const FullPlayerDrawer: React.FC<FullPlayerDrawerProps> = ({
 
             <button
               type="button"
-              onClick={() => setDetailsOpen((v) => !v)}
+              onClick={() => {
+                if (onOpenMenu) {
+                  onOpenMenu();
+                } else {
+                  setDetailsOpen((v) => !v);
+                }
+              }}
               className="relative min-w-[44px] min-h-[44px] flex items-center justify-center rounded-full bg-white/10 hover:bg-white/20 border border-white/15 text-white transition-transform active:scale-95"
-              aria-expanded={detailsOpen}
+              aria-expanded={onOpenMenu ? undefined : detailsOpen}
               aria-label={translate(lang, 'details')}
             >
               <MoreVertical className="w-5 h-5" />
@@ -1080,7 +1120,7 @@ export const FullPlayerDrawer: React.FC<FullPlayerDrawerProps> = ({
                 className="w-full min-h-[48px] px-4 rounded-2xl font-semibold text-sm text-zinc-950 flex items-center justify-center gap-2.5 shadow-lg transition-transform active:scale-[0.98] disabled:opacity-60"
                 style={{ backgroundColor: accentColor }}
               >
-                <Radio className={`w-4 h-4 ${stationLoading ? 'animate-spin' : ''}`} />
+                <StationStarsIcon className={`w-4 h-4 ${stationLoading ? 'animate-spin' : ''}`} />
                 <span>
                   {stationLoading
                     ? es
