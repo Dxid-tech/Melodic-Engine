@@ -1,7 +1,10 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
+  AudioLines,
   Ban,
+  BellRing,
+  Bug,
   Clock,
   Disc3,
   Download,
@@ -9,12 +12,16 @@ import {
   EyeOff,
   FileUp,
   FolderOpen,
+  Globe,
   Heart,
   ImagePlus,
   Infinity as InfinityIcon,
+  Info,
   Link2,
   ListEnd,
   ListPlus,
+  Mic,
+  Moon,
   MoreVertical,
   Pencil,
   Play,
@@ -23,7 +30,10 @@ import {
   RefreshCw,
   RotateCcw,
   Search,
+  Share,
   Share2,
+  SlidersHorizontal,
+  Timer,
   Trash2,
   User,
   UserPlus,
@@ -31,7 +41,7 @@ import {
   X,
 } from 'lucide-react';
 import { CoverArt } from './CoverArt';
-import { EQ_FREQUENCIES, EQ_PRESETS, formatEqFreqLabel } from '../lib/audioEngine';
+import { audioEngine, EQ_FREQUENCIES, EQ_PRESETS, formatEqFreqLabel } from '../lib/audioEngine';
 import { fileToCoverDataUrl } from '../lib/audioMetadata';
 import { extractYouTubeId, formatTime } from '../lib/importers';
 import { resolveLanguage, translate } from '../i18n';
@@ -674,6 +684,7 @@ interface SheetsAndModalsProps {
   onContextOpenYouTube: (t: Track) => void;
   onContextAddToPlaylist: (t: Track) => void;
   onSaveTrackEdits: (trackId: string, patch: Partial<Track>) => void;
+  onShowToast?: (msg: string) => void;
 }
 
 export const SheetsAndModals: React.FC<SheetsAndModalsProps> = ({
@@ -743,6 +754,7 @@ export const SheetsAndModals: React.FC<SheetsAndModalsProps> = ({
   onContextOpenYouTube,
   onContextAddToPlaylist,
   onSaveTrackEdits,
+  onShowToast,
 }) => {
   const es = resolveLanguage(lang) === 'es';
   const [plName, setPlName] = useState('');
@@ -764,6 +776,36 @@ export const SheetsAndModals: React.FC<SheetsAndModalsProps> = ({
   const [visiblePlaylistCount, setVisiblePlaylistCount] = useState(120);
   const [visibleQueueCount, setVisibleQueueCount] = useState(120);
   const [queueMenu, setQueueMenu] = useState<{ track: Track; index: number } | null>(null);
+  const [popupSection, setPopupSection] = useState<
+    null | 'audioSource' | 'lyricsOffset' | 'songInfo' | 'automix' | 'speedMode'
+  >(null);
+  const [audioSourcePref, setAudioSourcePref] = useState<string>(() => {
+    try {
+      return localStorage.getItem('melodic_audio_source_pref') || 'Standard Opus +5';
+    } catch {
+      return 'Standard Opus +5';
+    }
+  });
+  const [audioTrackMode, setAudioTrackMode] = useState<'Original' | 'Vocal' | 'Instrumental'>('Original');
+  const [automixSec, setAutomixSec] = useState<number>(() => {
+    try {
+      const n = Number(localStorage.getItem('melodic_automix_sec') || '0');
+      return Number.isFinite(n) ? n : 0;
+    } catch {
+      return 0;
+    }
+  });
+  const [speedMode, setSpeedMode] = useState<'normal' | 'slowed' | 'nightcore'>(() =>
+    audioEngine.getPlaybackSpeedMode()
+  );
+  const [lyricsOffsetMap, setLyricsOffsetMap] = useState<Record<string, number>>(() => {
+    try {
+      const raw = localStorage.getItem('melodic_lyrics_offsets');
+      return raw ? (JSON.parse(raw) as Record<string, number>) : {};
+    } catch {
+      return {};
+    }
+  });
 
   useEffect(() => {
     if (activeSheet !== 'queue' || (queueMenu && queue[queueMenu.index] !== queueMenu.track)) {
@@ -771,10 +813,58 @@ export const SheetsAndModals: React.FC<SheetsAndModalsProps> = ({
     }
   }, [activeSheet, queue, queueMenu]);
 
-  const menuTrack = activeSheet === 'queue' ? queueMenu?.track : contextTrack;
+  useEffect(() => {
+    setPopupSection(null);
+    setSpeedMode(audioEngine.getPlaybackSpeedMode());
+  }, [activeSheet, contextTrack?.id, currentTrack?.id, queueMenu?.track.id]);
+
+  const menuTrack =
+    activeSheet === 'queue'
+      ? queueMenu?.track
+      : activeSheet === 'playerMenu'
+      ? currentTrack
+      : contextTrack;
   const closeTrackMenu = () => {
+    setPopupSection(null);
     if (activeSheet === 'queue') setQueueMenu(null);
     else onClose();
+  };
+
+  const isFloatingTrackMenu = Boolean(
+    menuTrack &&
+      (activeSheet === 'trackContext' ||
+        activeSheet === 'playerMenu' ||
+        (activeSheet === 'queue' && queueMenu))
+  );
+
+  useEffect(() => {
+    if (!isFloatingTrackMenu) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation();
+        closeTrackMenu();
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  });
+
+  const adjustLyricsOffset = (trackId: string, delta: number | 'reset') => {
+    setLyricsOffsetMap((prev) => {
+      const cur = prev[trackId] ?? 0;
+      const nextVal = delta === 'reset' ? 0 : Math.round((cur + delta) * 10) / 10;
+      const next = { ...prev, [trackId]: nextVal };
+      try {
+        localStorage.setItem('melodic_lyrics_offsets', JSON.stringify(next));
+      } catch {
+        // Ignore storage errors
+      }
+      return next;
+    });
+  };
+
+  const notify = (msg: string) => {
+    if (onShowToast) onShowToast(msg);
   };
 
   useEffect(() => {
@@ -863,6 +953,500 @@ export const SheetsAndModals: React.FC<SheetsAndModalsProps> = ({
       </div>
     </button>
   );
+
+  if (isFloatingTrackMenu && menuTrack) {
+    const isPlayerMenu = activeSheet === 'playerMenu';
+    const currentOffset = lyricsOffsetMap[menuTrack.id] ?? 0;
+    const offsetLabel = `${currentOffset > 0 ? '+' : ''}${currentOffset.toFixed(1)} s`;
+    const activeCodec =
+      (isPlayerMenu || currentTrack?.id === menuTrack.id) && audioEngine.currentCodec
+        ? audioEngine.currentCodec
+        : menuTrack.codec || audioSourcePref;
+    const speedLabel =
+      speedMode === 'slowed'
+        ? 'Slowed'
+        : speedMode === 'nightcore'
+        ? 'Nightcore'
+        : undefined;
+    const popupAccent = '#4fd1c5';
+
+    const PopupRow = ({
+      icon: Icon,
+      label,
+      sub,
+      value,
+      valueActive,
+      onClick,
+      danger,
+    }: {
+      icon: React.ComponentType<{ className?: string }>;
+      label: string;
+      sub?: string;
+      value?: string;
+      valueActive?: boolean;
+      onClick: () => void;
+      danger?: boolean;
+    }) => (
+      <button
+        type="button"
+        onClick={onClick}
+        className={`w-full min-h-[48px] px-5 py-2.5 flex items-center gap-4 text-left hover:bg-white/[0.06] active:bg-white/[0.1] transition-colors ${
+          danger ? 'text-rose-400' : 'text-zinc-100'
+        }`}
+      >
+        <Icon className="w-[21px] h-[21px] shrink-0 text-white/90" />
+        <div className="min-w-0 flex-1">
+          <p className="text-[15px] font-medium leading-tight truncate">{label}</p>
+          {sub && <p className="text-[12px] text-zinc-400 leading-tight truncate mt-0.5">{sub}</p>}
+        </div>
+        {value && (
+          <span
+            className="text-[13px] font-semibold shrink-0 max-w-[130px] truncate"
+            style={{ color: valueActive ? accentColor : popupAccent }}
+          >
+            {value}
+          </span>
+        )}
+      </button>
+    );
+
+    const handleCopyTrackLog = async () => {
+      const logPayload = [
+        `Melodic Track Log`,
+        `Title: ${menuTrack.title}`,
+        `Artist: ${menuTrack.artist}`,
+        `Album: ${menuTrack.album || '—'}`,
+        `Source: ${menuTrack.platform || '—'}`,
+        `Audio profile: ${activeCodec}`,
+        `Audio track: ${audioTrackMode}`,
+        `Duration: ${menuTrack.duration > 0 ? formatTime(menuTrack.duration) : 'LIVE'}`,
+        `Lyrics offset: ${offsetLabel}`,
+        `Speed mode: ${speedMode}`,
+        `Automix: ${automixSec > 0 ? `${automixSec}s` : 'Off'}`,
+        `ID: ${menuTrack.id}`,
+      ].join('\n');
+      try {
+        await navigator.clipboard.writeText(logPayload);
+        notify(es ? 'Registro copiado al portapapeles' : 'Log copied to clipboard');
+      } catch {
+        notify(es ? 'No se pudo copiar el registro' : 'Unable to copy log');
+      }
+      closeTrackMenu();
+    };
+
+    const popup = (
+      <div className="fixed inset-0 z-[70] flex items-end sm:items-center justify-end sm:justify-center p-3 sm:p-4">
+        <div
+          className="absolute inset-0 bg-black/55 backdrop-blur-[3px]"
+          onClick={closeTrackMenu}
+          aria-hidden="true"
+        />
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label={menuTrack.title}
+          className="relative z-10 w-[min(86vw,356px)] max-h-[86vh] overflow-y-auto no-scrollbar rounded-[32px] bg-[#141715]/82 backdrop-blur-2xl border border-white/15 shadow-[0_24px_80px_rgba(0,0,0,0.82)] py-2"
+        >
+          {/* Top Centered Share Action */}
+          <div className="flex items-center justify-center pt-3 pb-3.5">
+            <button
+              type="button"
+              onClick={() => {
+                onContextShare(menuTrack);
+                closeTrackMenu();
+              }}
+              className="flex flex-col items-center gap-1.5 px-8 py-1.5 rounded-2xl hover:bg-white/[0.06] active:scale-95 transition-all text-white"
+              aria-label={translate(lang, 'share')}
+            >
+              <Share className="w-[22px] h-[22px]" />
+              <span className="text-[12px] font-medium text-zinc-200">
+                {translate(lang, 'share')}
+              </span>
+            </button>
+          </div>
+
+          <div className="mx-5 border-t border-white/[0.08]" />
+
+          {/* Group 1: Audio source, Audio track, Lyrics offset, Ringtone */}
+          <div className="py-1.5">
+            <PopupRow
+              icon={AudioLines}
+              label={es ? 'Fuente de audio' : 'Audio source'}
+              value={activeCodec}
+              onClick={() =>
+                setPopupSection((prev) => (prev === 'audioSource' ? null : 'audioSource'))
+              }
+            />
+            {popupSection === 'audioSource' && (
+              <div className="mx-5 my-1 p-2 rounded-2xl bg-black/40 border border-white/10 flex flex-wrap gap-1.5">
+                {['Standard Opus +5', 'High AAC 256', 'Lossless FLAC', 'Original'].map((opt) => (
+                  <button
+                    key={opt}
+                    type="button"
+                    onClick={() => {
+                      setAudioSourcePref(opt);
+                      try {
+                        localStorage.setItem('melodic_audio_source_pref', opt);
+                      } catch {
+                        // Ignore
+                      }
+                      notify(es ? `Fuente: ${opt}` : `Source: ${opt}`);
+                      setPopupSection(null);
+                    }}
+                    className={`px-2.5 py-1.5 rounded-xl text-[11px] font-semibold transition-colors ${
+                      audioSourcePref === opt
+                        ? 'text-zinc-950'
+                        : 'bg-white/[0.06] text-zinc-200 hover:bg-white/[0.12]'
+                    }`}
+                    style={audioSourcePref === opt ? { backgroundColor: accentColor } : undefined}
+                  >
+                    {opt}
+                  </button>
+                ))}
+              </div>
+            )}
+
+            <PopupRow
+              icon={Globe}
+              label={es ? 'Pista de audio' : 'Audio track'}
+              value={audioTrackMode}
+              onClick={() => {
+                const order: Array<'Original' | 'Vocal' | 'Instrumental'> = [
+                  'Original',
+                  'Vocal',
+                  'Instrumental',
+                ];
+                const next = order[(order.indexOf(audioTrackMode) + 1) % order.length];
+                setAudioTrackMode(next);
+                notify(es ? `Pista de audio: ${next}` : `Audio track: ${next}`);
+              }}
+            />
+
+            <PopupRow
+              icon={SlidersHorizontal}
+              label={es ? 'Desfase de letras' : 'Lyrics offset'}
+              value={offsetLabel}
+              onClick={() =>
+                setPopupSection((prev) => (prev === 'lyricsOffset' ? null : 'lyricsOffset'))
+              }
+            />
+            {popupSection === 'lyricsOffset' && (
+              <div className="mx-5 my-1 px-3 py-2 rounded-2xl bg-black/40 border border-white/10 flex items-center justify-between gap-2">
+                <button
+                  type="button"
+                  onClick={() => adjustLyricsOffset(menuTrack.id, -0.5)}
+                  className="px-3 py-1.5 rounded-xl bg-white/[0.08] hover:bg-white/[0.15] text-xs font-semibold text-white font-mono-tabular"
+                >
+                  −0.5 s
+                </button>
+                <button
+                  type="button"
+                  onClick={() => adjustLyricsOffset(menuTrack.id, 'reset')}
+                  className="px-2.5 py-1.5 rounded-xl text-xs font-mono-tabular font-bold"
+                  style={{ color: popupAccent }}
+                >
+                  {offsetLabel}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => adjustLyricsOffset(menuTrack.id, 0.5)}
+                  className="px-3 py-1.5 rounded-xl bg-white/[0.08] hover:bg-white/[0.15] text-xs font-semibold text-white font-mono-tabular"
+                >
+                  +0.5 s
+                </button>
+              </div>
+            )}
+
+            <PopupRow
+              icon={BellRing}
+              label={es ? 'Poner como tono' : 'Set as Ringtone'}
+              onClick={() => {
+                onContextDownload(menuTrack);
+                notify(
+                  es
+                    ? 'Audio preparado para usar como tono de llamada'
+                    : 'Audio prepared to set as ringtone'
+                );
+                closeTrackMenu();
+              }}
+            />
+          </div>
+
+          <div className="mx-5 border-t border-white/[0.08]" />
+
+          {/* Group 2: Start radio, Add to playlist, Download (+ Queue remove) */}
+          <div className="py-1.5">
+            {queueMenu && activeSheet === 'queue' && (
+              <PopupRow
+                icon={X}
+                label={es ? 'Quitar de la cola' : 'Remove from queue'}
+                danger
+                onClick={() => {
+                  if (queue[queueMenu.index] === queueMenu.track) {
+                    onRemoveFromQueueIndex(queueMenu.index);
+                  }
+                  closeTrackMenu();
+                }}
+              />
+            )}
+            <PopupRow
+              icon={ListEnd}
+              label={translate(lang, 'playNext')}
+              onClick={() => {
+                onContextPlayNext(menuTrack);
+                closeTrackMenu();
+              }}
+            />
+            <PopupRow
+              icon={ListPlus}
+              label={translate(lang, 'toQueue')}
+              onClick={() => {
+                onContextToQueue(menuTrack);
+                closeTrackMenu();
+              }}
+            />
+            <PopupRow
+              icon={Radio}
+              label={translate(lang, 'startRadio')}
+              onClick={() => {
+                onContextTaste(menuTrack);
+                closeTrackMenu();
+              }}
+            />
+            <PopupRow
+              icon={Plus}
+              label={translate(lang, 'addPlaylist')}
+              onClick={() => {
+                setPopupSection(null);
+                onContextAddToPlaylist(menuTrack);
+              }}
+            />
+            <PopupRow
+              icon={Download}
+              label={translate(lang, 'download')}
+              onClick={() => {
+                onContextDownload(menuTrack);
+                closeTrackMenu();
+              }}
+            />
+          </div>
+
+          <div className="mx-5 border-t border-white/[0.08]" />
+
+          {/* Group 3: Open artist, Open album, Song info */}
+          <div className="py-1.5">
+            <PopupRow
+              icon={Mic}
+              label={es ? 'Abrir artista' : 'Open artist'}
+              sub={menuTrack.artist}
+              onClick={() => {
+                onContextGoArtist(menuTrack);
+                closeTrackMenu();
+              }}
+            />
+            {onContextGoAlbum && (
+              <PopupRow
+                icon={Disc3}
+                label={es ? 'Abrir álbum' : 'Open album'}
+                sub={menuTrack.album || menuTrack.title}
+                onClick={() => {
+                  onContextGoAlbum(menuTrack);
+                  closeTrackMenu();
+                }}
+              />
+            )}
+            <PopupRow
+              icon={Info}
+              label={es ? 'Info de la canción' : 'Song info'}
+              onClick={() =>
+                setPopupSection((prev) => (prev === 'songInfo' ? null : 'songInfo'))
+              }
+            />
+            {popupSection === 'songInfo' && (
+              <div className="mx-5 my-1 p-3 rounded-2xl bg-black/45 border border-white/10 space-y-2.5 text-xs">
+                <div className="flex items-center gap-2.5">
+                  <CoverArt track={menuTrack} alt={menuTrack.title} className="w-10 h-10 shrink-0" rounded="rounded-lg" />
+                  <div className="min-w-0">
+                    <p className="font-semibold text-white truncate">{menuTrack.title}</p>
+                    <p className="text-zinc-400 truncate">{menuTrack.artist}</p>
+                  </div>
+                </div>
+                <div className="grid grid-cols-2 gap-x-3 gap-y-1 text-[11px] text-zinc-300">
+                  <span className="text-zinc-500">{es ? 'Álbum' : 'Album'}</span>
+                  <span className="truncate text-right">{menuTrack.album || '—'}</span>
+                  <span className="text-zinc-500">{es ? 'Duración' : 'Duration'}</span>
+                  <span className="font-mono-tabular text-right">
+                    {menuTrack.duration > 0 ? formatTime(menuTrack.duration) : 'LIVE'}
+                  </span>
+                  <span className="text-zinc-500">{es ? 'Género' : 'Genre'}</span>
+                  <span className="truncate text-right">{menuTrack.genre || '—'}</span>
+                  <span className="text-zinc-500">{es ? 'Fuente' : 'Source'}</span>
+                  <span className="truncate text-right uppercase">{menuTrack.platform || '—'}</span>
+                </div>
+                <div className="flex flex-wrap gap-1.5 pt-1 border-t border-white/10">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onContextLike(menuTrack);
+                      closeTrackMenu();
+                    }}
+                    className="px-2.5 py-1.5 rounded-lg bg-white/[0.08] hover:bg-white/[0.15] text-white inline-flex items-center gap-1"
+                  >
+                    <Heart className={`w-3.5 h-3.5 ${likedTrackIds.has(menuTrack.id) ? 'fill-current text-rose-400' : ''}`} />
+                    <span>{likedTrackIds.has(menuTrack.id) ? (es ? 'Guardada' : 'Liked') : (es ? 'Favorita' : 'Like')}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onContextPlayNext(menuTrack);
+                      closeTrackMenu();
+                    }}
+                    className="px-2.5 py-1.5 rounded-lg bg-white/[0.08] hover:bg-white/[0.15] text-white inline-flex items-center gap-1"
+                  >
+                    <ListEnd className="w-3.5 h-3.5" />
+                    <span>{translate(lang, 'playNext')}</span>
+                  </button>
+                  {isPlayerMenu && (
+                    <button
+                      type="button"
+                      onClick={() => onOpenSheet('editTrack')}
+                      className="px-2.5 py-1.5 rounded-lg bg-white/[0.08] hover:bg-white/[0.15] text-white inline-flex items-center gap-1"
+                    >
+                      <Pencil className="w-3.5 h-3.5" />
+                      <span>{translate(lang, 'editTrack')}</span>
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onContextNotInterested(menuTrack);
+                      closeTrackMenu();
+                    }}
+                    className="px-2.5 py-1.5 rounded-lg bg-rose-500/15 hover:bg-rose-500/25 text-rose-300 inline-flex items-center gap-1"
+                  >
+                    <Ban className="w-3.5 h-3.5" />
+                    <span>{translate(lang, 'notInterested')}</span>
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+
+          <div className="mx-5 border-t border-white/[0.08]" />
+
+          {/* Group 4: Sleep timer, Automix overview, Equalizer, Slowed / Nightcore, Copy log */}
+          <div className="py-1.5">
+            <PopupRow
+              icon={Moon}
+              label={translate(lang, 'timer')}
+              value={sleepLabel || undefined}
+              valueActive={!!sleepLabel}
+              onClick={() => onOpenSheet('timer')}
+            />
+            <PopupRow
+              icon={AudioLines}
+              label={es ? 'Vista Automix' : 'Automix overview'}
+              value={automixSec > 0 ? `${automixSec} s` : undefined}
+              onClick={() =>
+                setPopupSection((prev) => (prev === 'automix' ? null : 'automix'))
+              }
+            />
+            {popupSection === 'automix' && (
+              <div className="mx-5 my-1 p-2 rounded-2xl bg-black/40 border border-white/10 flex flex-wrap gap-1.5">
+                {[0, 3, 6, 9, 12].map((sec) => (
+                  <button
+                    key={sec}
+                    type="button"
+                    onClick={() => {
+                      setAutomixSec(sec);
+                      try {
+                        localStorage.setItem('melodic_automix_sec', String(sec));
+                      } catch {
+                        // Ignore
+                      }
+                      notify(
+                        sec === 0
+                          ? es
+                            ? 'Automix desactivado'
+                            : 'Automix off'
+                          : es
+                          ? `Automix: fundido de ${sec} s`
+                          : `Automix: ${sec}s crossfade`
+                      );
+                      setPopupSection(null);
+                    }}
+                    className={`px-2.5 py-1.5 rounded-xl text-[11px] font-semibold font-mono-tabular transition-colors ${
+                      automixSec === sec
+                        ? 'text-zinc-950'
+                        : 'bg-white/[0.06] text-zinc-200 hover:bg-white/[0.12]'
+                    }`}
+                    style={automixSec === sec ? { backgroundColor: accentColor } : undefined}
+                  >
+                    {sec === 0 ? (es ? 'Off' : 'Off') : `${sec} s`}
+                  </button>
+                ))}
+              </div>
+            )}
+
+            <PopupRow
+              icon={SlidersHorizontal}
+              label={translate(lang, 'equalizer')}
+              value={eqEnabled ? 'ON' : undefined}
+              valueActive={eqEnabled}
+              onClick={() => onOpenSheet('eq')}
+            />
+
+            <PopupRow
+              icon={Timer}
+              label={es ? 'Modo Slowed / Nightcore' : 'Slowed / Nightcore Mode'}
+              value={speedLabel}
+              onClick={() =>
+                setPopupSection((prev) => (prev === 'speedMode' ? null : 'speedMode'))
+              }
+            />
+            {popupSection === 'speedMode' && (
+              <div className="mx-5 my-1 p-2 rounded-2xl bg-black/40 border border-white/10 flex flex-wrap gap-1.5">
+                {(
+                  [
+                    ['normal', es ? 'Normal (1.0×)' : 'Normal (1.0×)'],
+                    ['slowed', 'Slowed (0.85×)'],
+                    ['nightcore', 'Nightcore (1.22×)'],
+                  ] as const
+                ).map(([mode, lbl]) => (
+                  <button
+                    key={mode}
+                    type="button"
+                    onClick={() => {
+                      audioEngine.setPlaybackSpeedMode(mode);
+                      setSpeedMode(mode);
+                      notify(es ? `Velocidad: ${lbl}` : `Speed: ${lbl}`);
+                      setPopupSection(null);
+                    }}
+                    className={`px-2.5 py-1.5 rounded-xl text-[11px] font-semibold transition-colors ${
+                      speedMode === mode
+                        ? 'text-zinc-950'
+                        : 'bg-white/[0.06] text-zinc-200 hover:bg-white/[0.12]'
+                    }`}
+                    style={speedMode === mode ? { backgroundColor: accentColor } : undefined}
+                  >
+                    {lbl}
+                  </button>
+                ))}
+              </div>
+            )}
+
+            <PopupRow
+              icon={Bug}
+              label={es ? 'Copiar registro' : 'Copy log'}
+              onClick={() => void handleCopyTrackLog()}
+            />
+          </div>
+        </div>
+      </div>
+    );
+
+    return typeof document !== 'undefined' ? createPortal(popup, document.body) : popup;
+  }
 
   return (
     <SheetShell

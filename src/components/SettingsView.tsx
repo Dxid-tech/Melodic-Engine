@@ -30,6 +30,7 @@ import {
   ImagePlus,
   Info,
   Layers,
+  MoreVertical,
   Palette,
   Radio,
   RefreshCw,
@@ -151,6 +152,8 @@ interface SettingsViewProps {
   onSetRestoreMode: (m: RestoreMode) => void;
   onToggleInsertPos: () => void;
   onSetContinueQueue: (v: boolean) => void;
+  infinityQueue?: boolean;
+  onToggleInfinityQueue?: () => void;
   onSetAccentColor: (c: string) => void;
   onSetCustomBg: (url: string) => void;
   onUploadCustomBg: (file: File) => void;
@@ -231,6 +234,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   onSetRestoreMode,
   onToggleInsertPos,
   onSetContinueQueue,
+  infinityQueue = true,
+  onToggleInfinityQueue,
   onSetAccentColor,
   onSetCustomBg,
   onUploadCustomBg,
@@ -273,6 +278,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 }) => {
   const [subpage, setSubpage] = useState<SettingsSubpageKey | null>(initialSubpage);
   const [confirmClearSubs, setConfirmClearSubs] = useState(false);
+  const [openSubMenuKey, setOpenSubMenuKey] = useState<string | null>(null);
   const [settingsQuery, setSettingsQuery] = useState('');
   const settingsRootRef = useRef<HTMLDivElement | null>(null);
   const [ytmCookie, setYtmCookie] = useState(() => loadYtmCookie());
@@ -1687,29 +1693,50 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   </p>
                 ) : (
                   <div className="space-y-1.5">
-                    {subscriptions.map((sub) => (
-                      <div
-                        key={`${sub.kind}_${sub.id}`}
-                        className="flex items-center justify-between gap-2 rounded-xl bg-zinc-950/70 border border-white/5 px-3 py-2"
-                      >
-                        <div className="min-w-0">
-                          <p className="text-xs font-semibold text-white truncate">{sub.title}</p>
-                          <p className="text-[11px] text-zinc-400">
-                            {sub.kind === 'artist' ? (es ? 'Artista' : 'Artist') : 'Playlist'}
-                          </p>
+                    {subscriptions.map((sub) => {
+                      const subKey = `${sub.kind}_${sub.id}`;
+                      const menuOpen = openSubMenuKey === subKey;
+                      return (
+                        <div
+                          key={subKey}
+                          className="relative flex items-center justify-between gap-2 rounded-xl bg-zinc-950/70 border border-white/5 px-3 py-2"
+                        >
+                          <div className="min-w-0">
+                            <p className="text-xs font-semibold text-white truncate">{sub.title}</p>
+                            <p className="text-[11px] text-zinc-400">
+                              {sub.kind === 'artist' ? (es ? 'Artista' : 'Artist') : 'Playlist'}
+                            </p>
+                          </div>
+                          {onRemoveSubscription && (
+                            <div className="relative shrink-0">
+                              <button
+                                type="button"
+                                onClick={() => setOpenSubMenuKey((prev) => (prev === subKey ? null : subKey))}
+                                className="w-8 h-8 rounded-full hover:bg-white/10 text-zinc-300 hover:text-white flex items-center justify-center transition-colors"
+                                aria-label={es ? `Opciones de ${sub.title}` : `Options for ${sub.title}`}
+                              >
+                                <MoreVertical className="w-4 h-4" />
+                              </button>
+                              {menuOpen && (
+                                <div className="absolute right-0 mt-1 w-44 rounded-2xl bg-[#141715]/95 backdrop-blur-2xl border border-white/15 shadow-2xl p-1.5 z-30">
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setOpenSubMenuKey(null);
+                                      onRemoveSubscription(sub);
+                                    }}
+                                    className="w-full px-3 py-2 rounded-xl hover:bg-rose-500/15 text-xs font-medium text-rose-300 flex items-center gap-2 text-left transition-colors"
+                                  >
+                                    <Bell className="w-3.5 h-3.5 shrink-0" />
+                                    <span>{es ? 'Quitar suscripción' : 'Unsubscribe'}</span>
+                                  </button>
+                                </div>
+                              )}
+                            </div>
+                          )}
                         </div>
-                        {onRemoveSubscription && (
-                          <button
-                            type="button"
-                            onClick={() => onRemoveSubscription(sub)}
-                            className="w-8 h-8 rounded-full bg-rose-500/15 hover:bg-rose-500/25 text-rose-400 flex items-center justify-center shrink-0"
-                            aria-label={es ? `Eliminar suscripción ${sub.title}` : `Delete subscription ${sub.title}`}
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
-                        )}
-                      </div>
-                    ))}
+                      );
+                    })}
                   </div>
                 )}
               </div>
@@ -1937,6 +1964,57 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         >
           {translate(lang, 'edit')}
         </button>
+      </div>
+
+      {/* Home & Autoplay Quick Section (shown first instead of Library settings) */}
+      <div className="settings-group space-y-2">
+        <p className="settings-group-title text-xs font-semibold text-zinc-400 px-1">
+          {es ? 'Inicio y reproducción' : 'Home & playback'}
+        </p>
+        <div className="divide-y divide-white/5 rounded-2xl bg-zinc-900/60 border border-white/5 overflow-hidden">
+          {onToggleInfinityQueue && (
+            <ToggleRow
+              icon={Radio}
+              label={es ? 'Reproducción automática al tocar canción' : 'Autoplay when tapping a song'}
+              sub={
+                es
+                  ? 'Encadena canciones similares automáticamente sin detenerse'
+                  : 'Automatically queues similar songs without stopping'
+              }
+              active={infinityQueue}
+              onToggle={onToggleInfinityQueue}
+            />
+          )}
+          <ToggleRow
+            icon={Shuffle}
+            label={es ? 'Continuar cola automáticamente' : 'Continue queue automatically'}
+            sub={
+              es
+                ? 'Sigue reproduciendo al terminar la lista actual'
+                : 'Keep playing continuously when the current queue ends'
+            }
+            active={continueQueue}
+            onToggle={() => onSetContinueQueue(!continueQueue)}
+          />
+          <Row
+            icon={Bookmark}
+            label={es ? 'Marcador rápido y suscripciones' : 'Speed dial & subscriptions'}
+            sub={
+              es
+                ? `${displaySettings.showSpeedDial !== false ? 'Visible' : 'Oculto'} · ${displaySettings.speedDialLimit || 9} cuadros · ${subscriptions.length} suscripciones`
+                : `${displaySettings.showSpeedDial !== false ? 'Visible' : 'Hidden'} · ${displaySettings.speedDialLimit || 9} tiles · ${subscriptions.length} subscriptions`
+            }
+            onClick={() => openSub('speed_dial')}
+          />
+          {onBack && (
+            <Row
+              icon={ChevronLeft}
+              label={es ? 'Volver a Inicio' : 'Back to Home'}
+              sub={es ? 'Ir directamente a la pantalla de Inicio' : 'Return directly to the Home screen'}
+              onClick={onBack}
+            />
+          )}
+        </div>
       </div>
 
       {/* Audio Driver (Screenshot 1) */}

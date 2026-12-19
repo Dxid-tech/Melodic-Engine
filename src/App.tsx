@@ -438,7 +438,7 @@ export default function App() {
   const [insertPos, setInsertPos] = useState<'start' | 'end'>(
     () => (localStorage.getItem('melodic_insert_pos') as 'start' | 'end') || 'end'
   );
-  const [continueQueue, setContinueQueue] = useState(() => localStorage.getItem('melodic_continue') === '1');
+  const [continueQueue, setContinueQueue] = useState(() => localStorage.getItem('melodic_continue') !== '0');
   const [tasteGenres, setTasteGenres] = useState<string[]>(() =>
     readJson<string[]>('melodic_taste_genres', ['Lo-Fi', 'Synthwave', 'Electronic'])
   );
@@ -1287,6 +1287,11 @@ export default function App() {
       }
       const playable = tracks.filter((track) => !isUnavailableTrack(track, unavailableVideoIds));
       const playableIndex = tracks.slice(0, clamped).filter((track) => !isUnavailableTrack(track, unavailableVideoIds)).length;
+      if (!keepStation && tracks[clamped]) {
+        stationSeedRef.current = tracks[clamped];
+        stationRoundRef.current = 0;
+        lastAutoExtendKeyRef.current = '';
+      }
       setQueue(playable);
       if (isShuffle) {
         const shuf = generateShuffled(playable, tracks[clamped]);
@@ -1405,7 +1410,29 @@ export default function App() {
         queueRef.current.forEach(addKey);
         shuffledQueueRef.current.forEach(addKey);
 
-        const additions = await fetchSimilarBatch(seed, excludeSet, stationRoundRef.current, 24);
+        let additions: Track[] = [];
+        try {
+          additions = await fetchSimilarBatch(seed, excludeSet, stationRoundRef.current, 24);
+        } catch {
+          additions = [];
+        }
+        if (!additions.length) {
+          additions = getLocalSimilarTracks(seed, excludeSet).slice(0, 18);
+        }
+        if (!additions.length) {
+          // Final fallback: keep autoplay rolling using other available library tracks
+          additions = allTracks
+            .filter((t) => {
+              if (!t || isTrackHidden(t, hiddenTrackIds) || isUnavailableTrack(t, unavailableVideoIdsRef.current)) {
+                return false;
+              }
+              const yt = t.youtubeId || '';
+              const meta = `${String(t.title || '').toLowerCase()}::${String(t.artist || '').toLowerCase()}`;
+              return !excludeSet.has(t.id) && !(yt && excludeSet.has(yt)) && !excludeSet.has(meta);
+            })
+            .sort(() => Math.random() - 0.5)
+            .slice(0, 18);
+        }
         if (!additions.length) return 0;
 
         // Re-verify against latest queue state in case user modified queue during fetch
@@ -1448,7 +1475,7 @@ export default function App() {
         setInfinityLoading(false);
       }
     },
-    [fetchSimilarBatch, generateShuffled, hiddenTrackIds, unavailableVideoIds, playTrackFromList]
+    [allTracks, fetchSimilarBatch, generateShuffled, getLocalSimilarTracks, hiddenTrackIds, unavailableVideoIds, playTrackFromList]
   );
 
   const handleToggleInfinityQueue = useCallback(() => {
@@ -5063,7 +5090,10 @@ export default function App() {
         <div className="space-y-2">
           <button
             type="button"
-            onClick={() => switchMainTab('settings')}
+            onClick={() => {
+              setPendingSettingsSubpage(null);
+              switchMainTab('settings');
+            }}
             className={`w-full min-h-[44px] px-3.5 rounded-xl flex items-center gap-3 text-xs font-medium transition-colors ${
               activeTab === 'settings'
                 ? 'melodic-nav-active text-white'
@@ -5372,7 +5402,10 @@ export default function App() {
               onTogglePlay={handleTogglePlay}
               onToggleLike={toggleLike}
               onOpenPlayer={() => setFullPlayerOpen(true)}
-              onOpenSettings={() => switchMainTab('settings')}
+              onOpenSettings={() => {
+                setPendingSettingsSubpage(null);
+                switchMainTab('settings');
+              }}
               eqEnabled={eqEnabled}
               onOpenEq={() => setActiveSheet('eq')}
               onStartRadio={(t) => void startTrackRadio(t)}
@@ -5418,6 +5451,22 @@ export default function App() {
                 setQueue((prev) => [...prev, ...tracksToAdd]);
                 if (isShuffle) setShuffledQueue((prev) => [...prev, ...tracksToAdd]);
                 showToast(translate(lang, 'addedQueue'));
+              }}
+              onPlayNextTracks={(tracksToInsert) => {
+                if (!tracksToInsert.length) return;
+                setQueue((prev) => {
+                  const next = [...prev];
+                  next.splice(Math.max(0, currentIndex + 1), 0, ...tracksToInsert);
+                  return next;
+                });
+                if (isShuffle) {
+                  setShuffledQueue((prev) => {
+                    const next = [...prev];
+                    next.splice(Math.max(0, currentIndex + 1), 0, ...tracksToInsert);
+                    return next;
+                  });
+                }
+                showToast(translate(lang, 'playNextToast'));
               }}
               refreshTick={refreshTick}
             />
@@ -5655,6 +5704,8 @@ export default function App() {
               restoreMode={restoreMode}
               insertPos={insertPos}
               continueQueue={continueQueue}
+              infinityQueue={infinityQueue}
+              onToggleInfinityQueue={handleToggleInfinityQueue}
               stats={{
                 plays: totalPlays,
                 liked: likedTrackIds.size,
@@ -6288,6 +6339,7 @@ export default function App() {
           patchTrackEverywhere(trackId, patch);
           showToast(resolveLanguage(lang) === 'es' ? 'Pista actualizada' : 'Track updated');
         }}
+        onShowToast={showToast}
       />
 
       {/* Poweramp-Style Local Scan Progress Card */}

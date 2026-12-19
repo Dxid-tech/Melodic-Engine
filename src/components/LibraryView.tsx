@@ -177,6 +177,8 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
   const [confirmDeleteSongs, setConfirmDeleteSongs] = useState(false);
   const [confirmDeleteFolderId, setConfirmDeleteFolderId] = useState<string | null>(null);
   const [confirmClearSubs, setConfirmClearSubs] = useState(false);
+  const [subsHeaderMenuOpen, setSubsHeaderMenuOpen] = useState(false);
+  const [subMenu, setSubMenu] = useState<RemoteCollection | null>(null);
   const [collectionMenu, setCollectionMenu] = useState<{
     title: string;
     subtitle?: string;
@@ -1279,6 +1281,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                             subscriptions.forEach((s) => onToggleSubscribe(s));
                           }
                           setConfirmClearSubs(false);
+                          setSubsHeaderMenuOpen(false);
                         }}
                         className="min-h-[30px] px-3 rounded-full bg-rose-500 hover:bg-rose-400 text-[11px] font-bold text-white"
                       >
@@ -1286,21 +1289,41 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                       </button>
                       <button
                         type="button"
-                        onClick={() => setConfirmClearSubs(false)}
+                        onClick={() => {
+                          setConfirmClearSubs(false);
+                          setSubsHeaderMenuOpen(false);
+                        }}
                         className="min-h-[30px] px-3 rounded-full bg-white/10 text-[11px] font-semibold text-zinc-200"
                       >
                         {es ? 'Cancelar' : 'Cancel'}
                       </button>
                     </div>
                   ) : (
-                    <button
-                      type="button"
-                      onClick={() => setConfirmClearSubs(true)}
-                      className="min-h-[30px] px-3 rounded-full bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/30 text-[11px] font-semibold text-rose-300 inline-flex items-center gap-1.5"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                      <span>{es ? 'Eliminar todas' : 'Delete all'}</span>
-                    </button>
+                    <div className="relative">
+                      <button
+                        type="button"
+                        onClick={() => setSubsHeaderMenuOpen((v) => !v)}
+                        className="w-9 h-9 rounded-full bg-white/[0.06] hover:bg-white/[0.12] border border-white/10 text-zinc-200 hover:text-white flex items-center justify-center transition-colors"
+                        aria-label={es ? 'Opciones de suscripciones' : 'Subscription options'}
+                      >
+                        <MoreVertical className="w-4 h-4" />
+                      </button>
+                      {subsHeaderMenuOpen && (
+                        <div className="absolute right-0 mt-1.5 w-48 rounded-2xl bg-[#141715]/95 backdrop-blur-2xl border border-white/15 shadow-2xl p-1.5 z-30">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setSubsHeaderMenuOpen(false);
+                              setConfirmClearSubs(true);
+                            }}
+                            className="w-full px-3 py-2.5 rounded-xl hover:bg-rose-500/15 text-xs font-medium text-rose-300 flex items-center gap-2.5 text-left transition-colors"
+                          >
+                            <Bell className="w-4 h-4 shrink-0" />
+                            <span>{es ? 'Eliminar todas' : 'Delete all'}</span>
+                          </button>
+                        </div>
+                      )}
+                    </div>
                   )
                 )}
               </div>
@@ -1321,20 +1344,18 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                       rounded="rounded-none"
                     />
                     <div className="absolute inset-0 bg-gradient-to-t from-black/92 via-black/35 to-transparent pointer-events-none" />
-                    {onToggleSubscribe && (
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          onToggleSubscribe(sub);
-                        }}
-                        className="absolute top-1.5 right-1.5 w-8 h-8 rounded-full bg-black/70 backdrop-blur-sm border border-rose-500/35 text-rose-300 hover:bg-rose-500 hover:text-white flex items-center justify-center z-10 transition-colors"
-                        aria-label={es ? `Eliminar suscripción ${sub.title}` : `Delete subscription ${sub.title}`}
-                        title={es ? 'Eliminar suscripción' : 'Delete subscription'}
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
-                    )}
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setSubMenu(sub);
+                      }}
+                      className="absolute top-1.5 right-1.5 w-8 h-8 rounded-full bg-black/65 backdrop-blur-sm border border-white/15 text-white hover:bg-black/90 flex items-center justify-center z-10 transition-colors"
+                      aria-label={es ? `Opciones de ${sub.title}` : `Options for ${sub.title}`}
+                      title={es ? 'Opciones' : 'Options'}
+                    >
+                      <MoreVertical className="w-4 h-4" />
+                    </button>
                     <div className="absolute inset-x-0 bottom-0 p-2 sm:p-2.5 pointer-events-none">
                       <p className="text-xs sm:text-[13px] font-bold text-white truncate leading-tight">
                         {sub.title}
@@ -1844,6 +1865,63 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
               >
                 <X className="w-4 h-4 shrink-0" />
                 <span>{translate(lang, 'remove')}</span>
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
+      {subMenu && (
+        <div
+          className="fixed inset-0 z-[75] flex items-end sm:items-center justify-center bg-black/60 backdrop-blur-[3px] p-3 sm:p-4"
+          onClick={() => setSubMenu(null)}
+        >
+          <div
+            className="w-full max-w-sm rounded-[28px] bg-[#141715]/92 backdrop-blur-2xl border border-white/15 shadow-[0_24px_80px_rgba(0,0,0,0.8)] p-3 space-y-1"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center gap-3 px-2 pb-2.5 mb-1 border-b border-white/10">
+              <div className="w-11 h-11 rounded-xl overflow-hidden bg-zinc-900 shrink-0 border border-white/10">
+                <CoverArt
+                  src={subMenu.cover}
+                  alt={subMenu.title}
+                  className="w-full h-full"
+                  rounded="rounded-xl"
+                />
+              </div>
+              <div className="min-w-0 flex-1">
+                <p className="text-sm font-bold text-white truncate">{subMenu.title}</p>
+                <p className="text-xs text-zinc-400 truncate mt-0.5">
+                  {subMenu.kind === 'artist' ? (es ? 'Artista' : 'Artist') : 'Playlist'}
+                </p>
+              </div>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => {
+                const sub = subMenu;
+                setSubMenu(null);
+                onOpenSubscription?.(sub);
+              }}
+              className="w-full px-3.5 py-3 rounded-2xl hover:bg-white/10 text-sm font-medium text-white flex items-center gap-3 text-left transition-colors"
+            >
+              <ExternalLink className="w-4 h-4 shrink-0" style={{ color: accentColor }} />
+              <span>{es ? 'Abrir colección' : 'Open collection'}</span>
+            </button>
+
+            {onToggleSubscribe && (
+              <button
+                type="button"
+                onClick={() => {
+                  const sub = subMenu;
+                  setSubMenu(null);
+                  onToggleSubscribe(sub);
+                }}
+                className="w-full px-3.5 py-3 rounded-2xl hover:bg-rose-500/15 text-sm font-medium text-rose-300 flex items-center gap-3 text-left transition-colors"
+              >
+                <Bell className="w-4 h-4 shrink-0" />
+                <span>{es ? 'Quitar suscripción' : 'Unsubscribe'}</span>
               </button>
             )}
           </div>

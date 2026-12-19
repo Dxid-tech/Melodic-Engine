@@ -22,6 +22,7 @@ interface YtPlayerInstance {
   stopVideo?: () => void;
   seekTo?: (seconds: number, allowSeekAhead?: boolean) => void;
   setVolume?: (volume: number) => void;
+  setPlaybackRate?: (rate: number) => void;
   getCurrentTime?: () => number;
   getDuration?: () => number;
   getPlayerState?: () => number;
@@ -277,6 +278,7 @@ class MelodicAudioEngine {
   private focusDucked = false;
 
   private volume = 0.9;
+  private playbackSpeedMode: 'normal' | 'slowed' | 'nightcore' = 'normal';
   private mediaSessionEnabled = true;
   private activeLoadSeq = 0;
   private localRecoverySeq = -1;
@@ -1228,6 +1230,7 @@ class MelodicAudioEngine {
     const duckGain = this.focusDucked ? 0.35 : 1.0;
     this.plainAudio.volume = this.volume * normGain * duckGain;
     this.plainAudio.src = src;
+    this.applyPlaybackRateToElement(this.plainAudio);
     this.plainAudio.load();
     if (seekTime > 0) {
       this.plainAudio.addEventListener(
@@ -1411,6 +1414,7 @@ class MelodicAudioEngine {
     }
 
     this.audio.load();
+    this.applyPlaybackRateToElement(this.audio);
     this.audio.play().catch((err: unknown) => {
       if (seq !== this.activeLoadSeq) return;
       const name = (err as { name?: string })?.name || '';
@@ -1691,6 +1695,47 @@ class MelodicAudioEngine {
 
   public getVolume(): number {
     return this.volume;
+  }
+
+  private speedModeToRate(mode: 'normal' | 'slowed' | 'nightcore'): number {
+    if (mode === 'slowed') return 0.85;
+    if (mode === 'nightcore') return 1.22;
+    return 1;
+  }
+
+  private applyPlaybackRateToElement(el: HTMLAudioElement) {
+    const rate = this.speedModeToRate(this.playbackSpeedMode);
+    const preserves = this.playbackSpeedMode === 'normal';
+    try {
+      el.playbackRate = rate;
+      const pitchEl = el as HTMLAudioElement & {
+        preservesPitch?: boolean;
+        mozPreservesPitch?: boolean;
+        webkitPreservesPitch?: boolean;
+      };
+      if ('preservesPitch' in pitchEl) pitchEl.preservesPitch = preserves;
+      if ('mozPreservesPitch' in pitchEl) pitchEl.mozPreservesPitch = preserves;
+      if ('webkitPreservesPitch' in pitchEl) pitchEl.webkitPreservesPitch = preserves;
+    } catch {
+      // Ignore rate error
+    }
+  }
+
+  public getPlaybackSpeedMode(): 'normal' | 'slowed' | 'nightcore' {
+    return this.playbackSpeedMode;
+  }
+
+  public setPlaybackSpeedMode(mode: 'normal' | 'slowed' | 'nightcore') {
+    this.playbackSpeedMode = mode;
+    this.applyPlaybackRateToElement(this.audio);
+    this.applyPlaybackRateToElement(this.plainAudio);
+    if (this.usingYtIframe && this.ytPlayer && this.ytPlayerReady) {
+      try {
+        this.ytPlayer.setPlaybackRate?.(this.speedModeToRate(mode));
+      } catch {
+        // Ignore YT playback rate error
+      }
+    }
   }
 
   private applyFilterGain(filter: BiquadFilterNode, targetDb: number) {

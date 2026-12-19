@@ -8,6 +8,7 @@ import {
   ExternalLink,
   FileText,
   ImagePlus,
+  ListEnd,
   ListPlus,
   MoreVertical,
   Pause,
@@ -87,6 +88,7 @@ interface HomeViewProps {
   isLoadingMultimedia?: boolean;
   onToast?: (msg: string) => void;
   onAddTracksToQueue?: (tracks: Track[]) => void;
+  onPlayNextTracks?: (tracks: Track[]) => void;
   refreshTick?: number;
 }
 
@@ -186,6 +188,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
   onClearCustomBg,
   onToast,
   onAddTracksToQueue,
+  onPlayNextTracks,
   refreshTick = 0,
 }) => {
   const es = resolveLanguage(lang) === 'es';
@@ -716,6 +719,33 @@ export const HomeView: React.FC<HomeViewProps> = ({
     return out;
   }, [allTracks, playlists, quickPicksPool, speedDialItems, speedDialLimit]);
 
+  const handleShuffleSpeedDial = () => {
+    const seen = new Set<string>();
+    const combined: Track[] = [];
+    for (const card of speedDialCards) {
+      for (const tr of card.tracks) {
+        if (!tr?.id || seen.has(tr.id)) continue;
+        seen.add(tr.id);
+        combined.push(tr);
+      }
+    }
+    if (!combined.length) {
+      onToast?.(es ? 'No hay canciones en Marcador rápido' : 'No songs in Speed dial');
+      return;
+    }
+    const shuffled = combined.slice();
+    for (let i = shuffled.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [shuffled[i], shuffled[j]] = [shuffled[j], shuffled[i]];
+    }
+    onPlayQueue(shuffled, 0);
+    onToast?.(
+      es
+        ? `Aleatorio: ${shuffled.length} canciones marcadas`
+        : `Shuffle: ${shuffled.length} pinned songs`
+    );
+  };
+
   const handleHeroPlay = () => {
     if (currentTrackId) {
       onTogglePlay();
@@ -987,11 +1017,27 @@ export const HomeView: React.FC<HomeViewProps> = ({
                     <span className="truncate">{es ? 'Reproducción aleatoria' : 'Shuffle'}</span>
                   </button>
 
+                  {onPlayNextTracks && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const target = artistNewReleases[activeReleaseIdx] || featuredStationTrack;
+                        setHeaderMenuOpen(false);
+                        onPlayNextTracks([target]);
+                      }}
+                      className="w-full px-3 py-2.5 rounded-xl hover:bg-white/10 text-xs font-medium text-white flex items-center gap-2.5 text-left transition-colors"
+                    >
+                      <ListEnd className="w-4 h-4 shrink-0 text-zinc-300" />
+                      <span className="truncate">{translate(lang, 'playNext')}</span>
+                    </button>
+                  )}
+
                   <button
                     type="button"
                     onClick={() => {
+                      const target = artistNewReleases[activeReleaseIdx] || featuredStationTrack;
                       setHeaderMenuOpen(false);
-                      onOpenContext(featuredStationTrack);
+                      onOpenContext(target);
                     }}
                     className="w-full px-3 py-2.5 rounded-xl hover:bg-white/10 text-xs font-medium text-white flex items-center gap-2.5 text-left transition-colors"
                   >
@@ -1303,15 +1349,27 @@ export const HomeView: React.FC<HomeViewProps> = ({
             <h2 className="font-display text-lg sm:text-xl font-bold text-white tracking-tight truncate">
               {es ? 'Marcador rápido' : 'Speed dial'}
             </h2>
-            <button
-              type="button"
-              onClick={() => (onOpenSpeedDialSettings ? onOpenSpeedDialSettings() : onOpenSettings?.())}
-              className="w-9 h-9 rounded-full text-zinc-400 hover:text-white hover:bg-white/10 flex items-center justify-center transition-colors shrink-0"
-              aria-label={es ? 'Opciones de marcador rápido' : 'Speed dial options'}
-              title={es ? 'Opciones de marcador rápido' : 'Speed dial options'}
-            >
-              <MoreVertical className="w-5 h-5" />
-            </button>
+            <div className="flex items-center gap-1.5 shrink-0">
+              <button
+                type="button"
+                onClick={handleShuffleSpeedDial}
+                className="min-h-[34px] px-3 rounded-full bg-white/[0.08] hover:bg-white/[0.15] border border-white/10 text-xs font-semibold text-white inline-flex items-center gap-1.5 transition-colors active:scale-95"
+                aria-label={es ? 'Reproducir marcador rápido en aleatorio' : 'Shuffle speed dial'}
+                title={es ? 'Reproducir todo lo marcado en aleatorio' : 'Shuffle all pinned items'}
+              >
+                <Shuffle className="w-3.5 h-3.5 shrink-0" style={{ color: accentColor }} />
+                <span>{es ? 'Aleatorio' : 'Shuffle'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => (onOpenSpeedDialSettings ? onOpenSpeedDialSettings() : onOpenSettings?.())}
+                className="w-9 h-9 rounded-full text-zinc-400 hover:text-white hover:bg-white/10 flex items-center justify-center transition-colors shrink-0"
+                aria-label={es ? 'Opciones de marcador rápido' : 'Speed dial options'}
+                title={es ? 'Opciones de marcador rápido' : 'Speed dial options'}
+              >
+                <MoreVertical className="w-5 h-5" />
+              </button>
+            </div>
           </div>
 
           <div className="rounded-[28px] bg-[#141418]/92 border border-white/[0.08] p-3 shadow-xl">
@@ -1529,21 +1587,6 @@ export const HomeView: React.FC<HomeViewProps> = ({
                 />
                 <div className="absolute inset-0 bg-gradient-to-t from-black/92 via-black/35 to-transparent pointer-events-none" />
 
-                {onToggleSubscribe && (
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      onToggleSubscribe(sub);
-                    }}
-                    className="absolute top-1.5 left-1.5 w-8 h-8 rounded-full bg-black/65 backdrop-blur-sm border border-rose-500/35 text-rose-300 hover:bg-rose-500 hover:text-white flex items-center justify-center opacity-95 sm:opacity-0 sm:group-hover:opacity-100 focus:opacity-100 transition-all z-10"
-                    aria-label={es ? `Eliminar suscripción ${sub.title}` : `Delete subscription ${sub.title}`}
-                    title={es ? 'Eliminar suscripción' : 'Delete subscription'}
-                  >
-                    <Trash2 className="w-3.5 h-3.5" />
-                  </button>
-                )}
-
                 <button
                   type="button"
                   onClick={(e) => {
@@ -1556,7 +1599,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
                       sub,
                     });
                   }}
-                  className="absolute top-1.5 right-1.5 w-8 h-8 rounded-full bg-black/65 backdrop-blur-sm border border-white/10 text-white hover:bg-black/90 flex items-center justify-center opacity-95 sm:opacity-0 sm:group-hover:opacity-100 focus:opacity-100 transition-opacity z-10"
+                  className="absolute top-1.5 right-1.5 w-8 h-8 rounded-full bg-black/65 backdrop-blur-sm border border-white/15 text-white hover:bg-black/90 flex items-center justify-center opacity-100 sm:opacity-85 sm:group-hover:opacity-100 focus:opacity-100 transition-opacity z-10"
                   aria-label={es ? `Opciones de ${sub.title}` : `Options for ${sub.title}`}
                 >
                   <MoreVertical className="w-3.5 h-3.5" />
@@ -1685,6 +1728,21 @@ export const HomeView: React.FC<HomeViewProps> = ({
                   <Shuffle className="w-4 h-4 shrink-0 text-zinc-300" />
                   <span>{es ? 'Reproducir en aleatorio' : 'Shuffle play'}</span>
                 </button>
+
+                {onPlayNextTracks && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const list = collectionMenu.tracks!;
+                      setCollectionMenu(null);
+                      onPlayNextTracks(list);
+                    }}
+                    className="w-full px-3.5 py-3 rounded-2xl hover:bg-white/10 text-sm font-medium text-white flex items-center gap-3 text-left transition-colors"
+                  >
+                    <ListEnd className="w-4 h-4 shrink-0 text-zinc-300" />
+                    <span>{translate(lang, 'playNext')}</span>
+                  </button>
+                )}
 
                 {onAddTracksToQueue && (
                   <button
